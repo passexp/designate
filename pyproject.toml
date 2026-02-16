@@ -1,0 +1,24 @@
+[project]
+name = "designate-workspace"
+version = "0.0.0"
+requires-python = ">=3.12"
+
+[dependency-groups]
+dev = [
+    "ruff>=0.9",
+]
+
+[tool.uv.workspace]
+members = ["designate", "onorm", "bwd", "runner"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+docstring-code-format = true
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "C90", "I", "UP", "B", "SIM"]
