@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 import pytest
-
 from designate.db.sqlite import SQLiteBackend
 
 
@@ -70,9 +69,7 @@ def test_query_all(db: SQLiteBackend):
 def test_query_with_response_filter(db: SQLiteBackend):
     db.upsert_participant("p1", {"treatment": "A", "response": "yes"})
     db.upsert_participant("p2", {"treatment": "B"})
-    rows = db.query_participants(
-        ["participant_id"], where={"response_is_not_null": True}
-    )
+    rows = db.query_participants(["participant_id"], where={"response_is_not_null": True})
     assert len(rows) == 1
     assert rows[0]["participant_id"] == "p1"
 
