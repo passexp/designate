@@ -1,0 +1,160 @@
+"""Tests for database backends (SQLiteBackend)."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from designate.db.sqlite import SQLiteBackend
+
+
+@pytest.fixture()
+def db():
+    backend = SQLiteBackend(":memory:")
+    yield backend
+    backend.close()
+
+
+# ── Health check ──
+
+
+def test_health_check(db: SQLiteBackend):
+    assert db.health_check()
+
+
+# ── Upsert / Get ──
+
+
+def test_upsert_and_get(db: SQLiteBackend):
+    db.upsert_participant("p1", {"raw_data": {"age": 25}, "treatment": "A"})
+    result = db.get_participant("p1", ["participant_id", "raw_data", "treatment"])
+    assert result is not None
+    assert result["participant_id"] == "p1"
+    assert result["raw_data"] == {"age": 25}
+    assert result["treatment"] == "A"
+
+
+def test_get_missing_participant(db: SQLiteBackend):
+    assert db.get_participant("nonexistent", ["participant_id"]) is None
+
+
+def test_upsert_updates_existing(db: SQLiteBackend):
+    db.upsert_participant("p1", {"treatment": "A"})
+    db.upsert_participant("p1", {"treatment": "B"})
+    result = db.get_participant("p1", ["treatment"])
+    assert result is not None
+    assert result["treatment"] == "B"
+
+
+def test_upsert_preserves_other_fields(db: SQLiteBackend):
+    db.upsert_participant("p1", {"raw_data": {"age": 25}, "treatment": "A"})
+    db.upsert_participant("p1", {"response": "good"})
+    result = db.get_participant("p1", ["raw_data", "treatment", "response"])
+    assert result is not None
+    assert result["raw_data"] == {"age": 25}
+    assert result["treatment"] == "A"
+    assert result["response"] == "good"
+
+
+# ── Query ──
+
+
+def test_query_all(db: SQLiteBackend):
+    db.upsert_participant("p1", {"treatment": "A"})
+    db.upsert_participant("p2", {"treatment": "B"})
+    rows = db.query_participants(["participant_id", "treatment"])
+    assert len(rows) == 2
+
+
+def test_query_with_response_filter(db: SQLiteBackend):
+    db.upsert_participant("p1", {"treatment": "A", "response": "yes"})
+    db.upsert_participant("p2", {"treatment": "B"})
+    rows = db.query_participants(
+        ["participant_id"], where={"response_is_not_null": True}
+    )
+    assert len(rows) == 1
+    assert rows[0]["participant_id"] == "p1"
+
+
+def test_query_with_time_filter(db: SQLiteBackend):
+    t1 = datetime(2025, 1, 1, tzinfo=UTC)
+    t2 = datetime(2025, 6, 1, tzinfo=UTC)
+    t3 = datetime(2025, 12, 1, tzinfo=UTC)
+
+    db.upsert_participant("p1", {"response": "a", "response_time": t1.isoformat()})
+    db.upsert_participant("p2", {"response": "b", "response_time": t3.isoformat()})
+
+    rows = db.query_participants(
+        ["participant_id"],
+        where={"response_time_before": t2, "response_is_not_null": True},
+    )
+    assert len(rows) == 1
+    assert rows[0]["participant_id"] == "p1"
+
+
+def test_query_with_limit(db: SQLiteBackend):
+    for i in range(5):
+        db.upsert_participant(f"p{i}", {"treatment": "A"})
+    rows = db.query_participants(["participant_id"], limit=3)
+    assert len(rows) == 3
+
+
+def test_query_with_order_by(db: SQLiteBackend):
+    db.upsert_participant("p1", {"response": "a", "response_time": "2025-06-01T00:00:00Z"})
+    db.upsert_participant("p2", {"response": "b", "response_time": "2025-01-01T00:00:00Z"})
+    rows = db.query_participants(
+        ["participant_id"],
+        where={"response_is_not_null": True},
+        order_by="response_time",
+    )
+    assert rows[0]["participant_id"] == "p2"
+    assert rows[1]["participant_id"] == "p1"
+
+
+# ── Count ──
+
+
+def test_count_all(db: SQLiteBackend):
+    db.upsert_participant("p1", {"treatment": "A"})
+    db.upsert_participant("p2", {"treatment": "B"})
+    assert db.count_participants() == 2
+
+
+def test_count_with_filter(db: SQLiteBackend):
+    db.upsert_participant("p1", {"response": "yes"})
+    db.upsert_participant("p2", {})
+    assert db.count_participants(where={"response_is_not_null": True}) == 1
+
+
+# ── Checkpoints ──
+
+
+def test_checkpoint_empty(db: SQLiteBackend):
+    assert db.get_latest_checkpoint() is None
+
+
+def test_insert_and_get_checkpoint(db: SQLiteBackend):
+    t = datetime(2025, 8, 24, 4, 47, 52, tzinfo=UTC)
+    db.insert_checkpoint(t)
+    result = db.get_latest_checkpoint()
+    assert result is not None
+    assert result.year == 2025
+
+
+def test_latest_checkpoint_is_most_recent(db: SQLiteBackend):
+    t1 = datetime(2025, 1, 1, tzinfo=UTC)
+    t2 = datetime(2025, 6, 1, tzinfo=UTC)
+    db.insert_checkpoint(t1)
+    db.insert_checkpoint(t2)
+    result = db.get_latest_checkpoint()
+    assert result is not None
+    assert result.month == 6
+
+
+# ── Unknown predicate ──
+
+
+def test_unknown_predicate_raises(db: SQLiteBackend):
+    with pytest.raises(ValueError, match="Unknown predicate"):
+        db.count_participants(where={"bogus_filter": True})
