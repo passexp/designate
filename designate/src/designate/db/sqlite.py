@@ -71,10 +71,16 @@ class SQLiteBackend(DatabaseBackend):
         col_names = ", ".join(cols)
         updates = ", ".join(f"{c} = excluded.{c}" for c in cols if c != "participant_id")
 
-        sql = (
-            f"INSERT INTO participants ({col_names}) VALUES ({placeholders}) "
-            f"ON CONFLICT(participant_id) DO UPDATE SET {updates}"
-        )
+        if updates:
+            sql = (
+                f"INSERT INTO participants ({col_names}) VALUES ({placeholders}) "
+                f"ON CONFLICT(participant_id) DO UPDATE SET {updates}"
+            )
+        else:
+            sql = (
+                f"INSERT INTO participants ({col_names}) VALUES ({placeholders}) "
+                f"ON CONFLICT(participant_id) DO NOTHING"
+            )
         self._conn.execute(sql, vals)
         self._conn.commit()
 
