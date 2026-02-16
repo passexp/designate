@@ -1,5 +1,6 @@
 """Experiment configuration schema and loading."""
 
+from designate.config.loader import load_config
 from designate.config.schema import (
     BalancerConfig,
     CategoricalValidation,
@@ -22,4 +23,5 @@ __all__ = [
     "NormalizationConfig",
     "NumericValidation",
     "TreatmentConfig",
+    "load_config",
 ]
