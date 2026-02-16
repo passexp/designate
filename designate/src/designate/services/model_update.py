@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import pickle
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from designate.config.schema import ExperimentConfig
@@ -45,7 +45,7 @@ class ModelUpdateService:
         Returns:
             The new version string.
         """
-        version_time = datetime.now(timezone.utc)
+        version_time = datetime.now(UTC)
         version = f"v{version_time.strftime('%Y%m%dT%H%M%S')}"
 
         # Query training data — all participants with responses
@@ -90,7 +90,7 @@ class ModelUpdateService:
         if last_checkpoint is None:
             return self.train()
 
-        version_time = datetime.now(timezone.utc)
+        version_time = datetime.now(UTC)
         version = f"v{version_time.strftime('%Y%m%dT%H%M%S')}"
 
         # Query only new data since the last checkpoint

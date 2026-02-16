@@ -3,12 +3,9 @@
 from __future__ import annotations
 
 import json
-import tempfile
 from pathlib import Path
 
 import pytest
-from pydantic import ValidationError
-
 from designate.config.loader import load_config
 from designate.config.schema import (
     CovariateConfig,
@@ -16,7 +13,7 @@ from designate.config.schema import (
     NumericValidation,
     TreatmentConfig,
 )
-
+from pydantic import ValidationError
 
 # ── Fixtures ──
 

@@ -38,10 +38,7 @@ def load_config(path: str | Path) -> ExperimentConfig:
         try:
             import yaml  # type: ignore[import-untyped]
         except ImportError:
-            msg = (
-                f"YAML support requires pyyaml. Install it with: "
-                f"pip install designate-core[yaml]"
-            )
+            msg = "YAML support requires pyyaml. Install it with: pip install designate-core[yaml]"
             raise ImportError(msg) from None
         data = yaml.safe_load(path.read_text())
     else:

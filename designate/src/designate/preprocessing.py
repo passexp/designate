@@ -4,11 +4,10 @@ from __future__ import annotations
 
 from typing import Any
 
-import numpy as np
-from onorm import MinMaxScaler, QuantileTransformer, StandardScaler, Winsorizer
 from onorm.normalization_base import Normalizer
 
 from designate.config.schema import CovariateConfig, ExperimentConfig
+from onorm import MinMaxScaler, QuantileTransformer, StandardScaler, Winsorizer
 
 _NORMALIZER_MAP: dict[str, type[Normalizer]] = {
     "standard": StandardScaler,
@@ -122,13 +121,15 @@ def _encode_categorical(
     if cov_cfg.validation is not None:
         from designate.config.schema import CategoricalValidation
 
-        if isinstance(cov_cfg.validation, CategoricalValidation):
-            if value_str not in cov_cfg.validation.allowed_values:
-                msg = (
-                    f"Invalid value {value_str!r} for categorical covariate {name!r}. "
-                    f"Allowed: {cov_cfg.validation.allowed_values}"
-                )
-                raise ValueError(msg)
+        if (
+            isinstance(cov_cfg.validation, CategoricalValidation)
+            and value_str not in cov_cfg.validation.allowed_values
+        ):
+            msg = (
+                f"Invalid value {value_str!r} for categorical covariate {name!r}. "
+                f"Allowed: {cov_cfg.validation.allowed_values}"
+            )
+            raise ValueError(msg)
 
     encoding = cov_cfg.encoding or "onehot"
 
@@ -146,8 +147,7 @@ def _encode_categorical(
             raise ValueError(msg)
 
         return {
-            f"{name}_{cat}": float(value_str == cat)
-            for cat in cov_cfg.validation.allowed_values
+            f"{name}_{cat}": float(value_str == cat) for cat in cov_cfg.validation.allowed_values
         }
 
     # ordinal
