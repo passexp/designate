@@ -42,7 +42,7 @@ def test_deserialize(balancer):
 
 def test_instantiate_no_args():
     with pytest.raises(TypeError):
-        MultiBWD()
+        MultiBWD()  # type: ignore[missing-argument]
 
 
 def test_assign_one(balancer):
