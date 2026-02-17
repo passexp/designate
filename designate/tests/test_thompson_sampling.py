@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import tempfile
-
 import numpy as np
 import pytest
 from designate.models.thompson_sampling import ThompsonSamplingModel
@@ -115,18 +113,69 @@ def test_dominant_arm_gets_higher_prob():
 # ── Serialization ──
 
 
-def test_save_load_roundtrip():
+def test_to_dict_from_dict_roundtrip():
     m = ThompsonSamplingModel(treatment_labels=["A", "B"], seed=42)
     m.train(covariates={}, treatments=["A", "B"] * 5, responses=[1, 0] * 5)
 
-    with tempfile.NamedTemporaryFile(suffix=".pkl") as f:
-        m.save(f.name)
-        m2 = ThompsonSamplingModel()
-        m2.load(f.name)
+    d = m.to_dict()
+    m2 = ThompsonSamplingModel.from_dict(d)
 
     assert m2.alphas == m.alphas
     assert m2.betas == m.betas
     assert m2.treatment_labels == m.treatment_labels
+
+
+def test_to_dict_is_json_compatible():
+    import json
+
+    m = ThompsonSamplingModel(treatment_labels=["A", "B"], seed=42)
+    m.train(covariates={}, treatments=["A", "B"], responses=[1, 0])
+    d = m.to_dict()
+    # Should roundtrip through JSON without error
+    restored = json.loads(json.dumps(d))
+    m2 = ThompsonSamplingModel.from_dict(restored)
+    assert m2.alphas == m.alphas
+
+
+# ── Partial fit ──
+
+
+def test_partial_fit_single_observation():
+    m = ThompsonSamplingModel(treatment_labels=["A", "B"], seed=42)
+    m.partial_fit({}, "A", response=1)
+    assert m.is_trained()
+    assert m.alphas["A"] == pytest.approx(2.0)  # prior 1.0 + 1.0
+    assert m.betas["A"] == pytest.approx(1.0)  # prior 1.0 + 0.0
+
+
+def test_partial_fit_multiple_observations():
+    m = ThompsonSamplingModel(treatment_labels=["A", "B"], seed=42)
+    for _ in range(5):
+        m.partial_fit({}, "A", response=1)
+        m.partial_fit({}, "B", response=0)
+    assert m.alphas["A"] == pytest.approx(6.0)
+    assert m.betas["B"] == pytest.approx(6.0)
+    assert m.metadata.n_training_samples == 10
+
+
+def test_partial_fit_requires_response():
+    m = ThompsonSamplingModel(treatment_labels=["A", "B"])
+    with pytest.raises(ValueError, match="requires a response"):
+        m.partial_fit({}, "A")
+
+
+def test_partial_fit_discovers_new_arm():
+    m = ThompsonSamplingModel(treatment_labels=["A", "B"], seed=42)
+    m.partial_fit({}, "C", response=1)
+    assert "C" in m.treatment_labels
+    assert "C" in m.alphas
+
+
+def test_partial_fit_inits_from_scratch():
+    m = ThompsonSamplingModel(seed=42)
+    m.partial_fit({}, "X", response=1)
+    assert m.treatment_labels == ["X"]
+    assert m.is_trained()
 
 
 # ── Metadata ──

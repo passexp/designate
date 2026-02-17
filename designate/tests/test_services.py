@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import pickle
+import json
 from collections.abc import Generator
 from datetime import UTC, datetime
 
@@ -54,7 +54,7 @@ def _seed_model(storage: MemoryStorage, treatments: list[str] | None = None) -> 
         treatments = ["A", "B"]
     model = FixedProbabilityModel(treatments=treatments)
     version = "v20260101T000000"
-    storage.save_model(version, pickle.dumps(model))
+    storage.save_model(version, json.dumps(model.to_dict()).encode())
     return version
 
 
@@ -95,7 +95,7 @@ class TestAssignmentService:
         _seed_model(storage)
         v2 = "v20260201T000000"
         model = FixedProbabilityModel(treatments=["A", "B"])
-        storage.save_model(v2, pickle.dumps(model))
+        storage.save_model(v2, json.dumps(model.to_dict()).encode())
 
         svc = AssignmentService(config, db, storage)
         svc.load_model()
@@ -207,7 +207,9 @@ class TestModelUpdateService:
         version = svc.train()
 
         data = storage.load_model(version)
-        model = pickle.loads(data)  # noqa: S301
+        from designate.models import model_from_dict
+
+        model = model_from_dict(json.loads(data))
         assert isinstance(model, FixedProbabilityModel)
 
     def test_train_no_data_raises(self, config, db, storage):

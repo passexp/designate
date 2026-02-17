@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import tempfile
-
 import numpy as np
 import pytest
-from designate.models import get_model_class, register_model
+from designate.models import get_model_class, model_from_dict, register_model
 from designate.models.base import BaseModel, ModelMetadata
 from designate.models.dts import DoubleThompsonSamplingModel
 from designate.models.fixed import FixedProbabilityModel
@@ -37,14 +35,25 @@ class TestRegistry:
             def compute_treatment_probs(self, processed_covariates):
                 return {"A": 1.0}
 
-            def save(self, filepath):
-                pass
+            def to_dict(self):
+                return {"version": "1.0", "class": "DummyModel", "config": {}, "state": {}}
 
-            def load(self, filepath):
-                pass
+            @classmethod
+            def from_dict(cls, data):
+                return cls()
 
         register_model("dummy_test", DummyModel)
         assert get_model_class("dummy_test") is DummyModel
+
+    def test_model_from_dict_dispatches(self):
+        m = FixedProbabilityModel(treatments=["A", "B"])
+        d = m.to_dict()
+        restored = model_from_dict(d)
+        assert isinstance(restored, FixedProbabilityModel)
+
+    def test_model_from_dict_unknown_class_raises(self):
+        with pytest.raises(KeyError, match="Unknown model class"):
+            model_from_dict({"class": "NonexistentModel"})
 
 
 # ── FixedProbabilityModel ──
@@ -99,13 +108,16 @@ class TestFixedProbabilityModel:
         assert meta.model_type == "FixedProbabilityModel"
         assert meta.treatment_labels == ["A", "B"]
 
-    def test_save_load_roundtrip(self):
+    def test_to_dict_from_dict_roundtrip(self):
         m = FixedProbabilityModel(treatments=["A", "B"], treatment_probs={"A": 0.3, "B": 0.7})
-        with tempfile.NamedTemporaryFile(suffix=".pkl") as f:
-            m.save(f.name)
-            m2 = FixedProbabilityModel(treatments=["X", "Y"])
-            m2.load(f.name)
+        d = m.to_dict()
+        m2 = FixedProbabilityModel.from_dict(d)
         assert m2.treatment_probs == pytest.approx({"A": 0.3, "B": 0.7})
+
+    def test_partial_fit_raises(self):
+        m = FixedProbabilityModel(treatments=["A", "B"])
+        with pytest.raises(NotImplementedError):
+            m.partial_fit({}, "A", 1)
 
 
 # ── DoubleThompsonSamplingModel ──
@@ -172,25 +184,36 @@ class TestDoubleThompsonSamplingModel:
         assert meta.hyperparameters is not None
         assert meta.hyperparameters["alpha"] == 0.5
 
-    def test_save_load_roundtrip(self):
+    def test_to_dict_from_dict_roundtrip(self):
         m = DoubleThompsonSamplingModel(seed=42)
         m.train(
             covariates={},
             treatments=["A", "B", "A", "B"],
             responses=[1, 0, 1, 0],
         )
-        with tempfile.NamedTemporaryFile(suffix=".pkl") as f:
-            m.save(f.name)
-            m2 = DoubleThompsonSamplingModel()
-            m2.load(f.name)
+        d = m.to_dict()
+        m2 = DoubleThompsonSamplingModel.from_dict(d)
         assert m2.K == m.K
         np.testing.assert_array_equal(m2.wins, m.wins)
         np.testing.assert_array_equal(m2.losses, m.losses)
+        assert m2.t == m.t
 
-    def test_save_untrained_raises(self):
+    def test_partial_fit(self):
         m = DoubleThompsonSamplingModel(seed=42)
-        with pytest.raises(RuntimeError, match="untrained"):
-            m.save("/tmp/should_not_exist.pkl")
+        m.partial_fit({}, "A,B", response=1)
+        assert m.is_trained()
+        assert m.K == 2
+        assert m.t == 1
+
+    def test_partial_fit_requires_response(self):
+        m = DoubleThompsonSamplingModel(seed=42)
+        with pytest.raises(ValueError, match="requires a response"):
+            m.partial_fit({}, "A,B")
+
+    def test_partial_fit_bad_format(self):
+        m = DoubleThompsonSamplingModel(seed=42)
+        with pytest.raises(ValueError, match="comma-separated pair"):
+            m.partial_fit({}, "A", response=1)
 
     def test_three_treatments(self):
         m = DoubleThompsonSamplingModel(seed=42)
@@ -245,6 +268,25 @@ class TestBaseModelInterface:
     def test_validate_probabilities(self, cls, kwargs):
         m = cls(**kwargs)
         assert m.validate_probabilities({"A": 0.5, "B": 0.5})
+
+    @pytest.mark.parametrize(
+        ("cls", "kwargs"),
+        MODELS_AND_CONFIGS,
+        ids=["fixed", "thompson", "dts"],
+    )
+    def test_to_dict_has_required_keys(self, cls, kwargs):
+        import contextlib
+
+        m = cls(**kwargs)
+        # Some models need training first
+        if not m.is_trained():
+            with contextlib.suppress(ValueError, TypeError):
+                m.train(covariates={}, treatments=["A", "B"], responses=[1, 0])
+        d = m.to_dict()
+        assert "version" in d
+        assert "class" in d
+        assert "config" in d
+        assert "state" in d
 
     def test_validate_probabilities_bad_sum(self):
         m = FixedProbabilityModel(treatments=["A", "B"])
