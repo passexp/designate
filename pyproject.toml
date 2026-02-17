@@ -6,6 +6,7 @@ requires-python = ">=3.12"
 [dependency-groups]
 dev = [
     "ruff>=0.9",
+    "ty>=0.0.17",
 ]
 
 [tool.uv.workspace]
