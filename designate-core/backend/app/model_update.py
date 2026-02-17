@@ -17,7 +17,6 @@ from typing import Dict, List, Any, Type
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from models import BaseModel, FixedProbabilityModel
-from models.tree_model import TreeBasedModel
 from .database import load_training_data, update_model_checkpoint
 
 # Configure logging
@@ -40,7 +39,6 @@ class ModelUpdateService:
         # Model registry
         self.model_registry = {
             'fixed': FixedProbabilityModel,
-            'tree': TreeBasedModel,
         }
         
         # Ensure storage directory exists
