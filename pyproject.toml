@@ -28,3 +28,6 @@ select = ["E", "W", "F", "C90", "I", "UP", "B", "SIM"]
 [tool.ruff.lint.per-file-ignores]
 "**/*.ipynb" = ["E731"]
 "**/tests/**" = ["C901"]
+
+[tool.ty.src]
+exclude = ["onorm/simulation", "**/docs/gen_ref_pages.py", "**/*.ipynb"]
