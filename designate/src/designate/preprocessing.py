@@ -6,7 +6,7 @@ from typing import Any
 
 from onorm.normalization_base import Normalizer
 
-from designate.config.schema import CovariateConfig, ExperimentConfig, NormalizationConfig
+from designate.config.schema import CovariateConfig, ExperimentConfig
 from onorm import MinMaxScaler, Pipeline, QuantileTransformer, StandardScaler, Winsorizer
 
 _NORMALIZER_MAP: dict[str, type[Normalizer]] = {
