@@ -1,2 +1,0 @@
-# Model-specific requirements
-# Add any additional packages needed for this model
