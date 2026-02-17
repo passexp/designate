@@ -131,7 +131,11 @@ def preprocess(raw_covariates: dict[str, Any], participant_id: str) -> dict[str,
     for key, value in raw_covariates.items():
         try:
             # Convert numeric values to float, keep others as-is
-            if isinstance(value, (int, float)) or isinstance(value, str) and value.replace(".", "").replace("-", "").isdigit():
+            if (
+                isinstance(value, (int, float))
+                or isinstance(value, str)
+                and value.replace(".", "").replace("-", "").isdigit()
+            ):
                 processed[key] = float(value)
             else:
                 processed[key] = value
