@@ -1,6 +1,5 @@
 import time
 from abc import ABCMeta
-from typing import List
 
 import numpy as np
 
@@ -9,7 +8,7 @@ from .model import Model
 
 
 class Evaluator(metaclass=ABCMeta):
-    def __init__(self, n, xdgp: XDGP, ydgp: YDGP, models: List[Model]) -> None:
+    def __init__(self, n, xdgp: XDGP, ydgp: YDGP, models: list[Model]) -> None:
         self.n = n
         self.xdgp = xdgp
         self.xdgp.setup(self.n)

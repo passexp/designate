@@ -2,6 +2,7 @@ from abc import ABCMeta
 from typing import Any
 
 import numpy as np
+
 from onorm import Normalizer
 
 

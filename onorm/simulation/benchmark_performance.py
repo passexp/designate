@@ -12,11 +12,13 @@ import subprocess
 import time
 from collections import defaultdict
 from dataclasses import dataclass
-from typing import Any, Dict, List
+from typing import Any
 
 import numpy as np
 import pandas as pd
 from numpy.random import default_rng
+from plotnine import aes, geom_line, ggplot, theme, theme_minimal
+
 from onorm import (
     MinMaxScaler,
     MultivariateNormalizer,
@@ -24,7 +26,6 @@ from onorm import (
     StandardScaler,
     Winsorizer,
 )
-from plotnine import aes, geom_line, ggplot, theme, theme_minimal
 
 
 @dataclass
@@ -60,9 +61,9 @@ class PerformanceBenchmark:
         """
         self.seed = seed
         self.rng = default_rng(seed)
-        self.results: List[BenchmarkResult] = []
+        self.results: list[BenchmarkResult] = []
 
-    def get_normalizers(self, n_dim: int) -> Dict[str, Any]:
+    def get_normalizers(self, n_dim: int) -> dict[str, Any]:
         """Create normalizers for testing."""
         normalizers = {
             "StandardScaler": StandardScaler(n_dim=n_dim),

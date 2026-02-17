@@ -6,12 +6,12 @@ and includes example implementations.
 """
 
 from .base import BaseModel, ModelMetadata
-from .fixed_model import FixedProbabilityModel
 from .double_thompson_sampling import DoubleThompsonSamplingModel
+from .fixed_model import FixedProbabilityModel
 
 __all__ = [
-    'BaseModel',
-    'ModelMetadata',
-    'FixedProbabilityModel',
-    'DoubleThompsonSamplingModel',
+    "BaseModel",
+    "ModelMetadata",
+    "FixedProbabilityModel",
+    "DoubleThompsonSamplingModel",
 ]

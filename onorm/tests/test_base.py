@@ -1,7 +1,8 @@
-from typing import Any, Dict
+from typing import Any
 
 import numpy as np
 import pytest
+
 from onorm import Normalizer
 
 
@@ -30,7 +31,7 @@ def test_normalizer_init_called():
         def reset(self) -> None:
             pass
 
-        def to_dict(self) -> Dict[str, Any]:
+        def to_dict(self) -> dict[str, Any]:
             return {
                 "version": "1.0",
                 "class": "ConcreteNormalizer",
@@ -39,7 +40,7 @@ def test_normalizer_init_called():
             }
 
         @classmethod
-        def from_dict(cls, data: Dict[str, Any]) -> "ConcreteNormalizer":
+        def from_dict(cls, data: dict[str, Any]) -> "ConcreteNormalizer":
             return cls(n_dim=data["config"]["n_dim"])
 
     # Create instance - this should call Normalizer.__init__
