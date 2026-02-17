@@ -10,6 +10,7 @@ from designate.config.schema import (
     ModelConfig,
     NormalizationConfig,
     NumericValidation,
+    OutcomeConfig,
     TreatmentConfig,
 )
 
@@ -22,6 +23,7 @@ __all__ = [
     "ModelConfig",
     "NormalizationConfig",
     "NumericValidation",
+    "OutcomeConfig",
     "TreatmentConfig",
     "load_config",
 ]

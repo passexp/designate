@@ -63,6 +63,25 @@ class CovariateConfig(BaseModel):
         return self
 
 
+class OutcomeConfig(BaseModel):
+    """Configuration for the experiment outcome variable."""
+
+    type: Literal["binary", "continuous", "ordinal"]
+    min: float | None = None
+    max: float | None = None
+
+    @model_validator(mode="after")
+    def check_bounds(self) -> OutcomeConfig:
+        if self.type == "binary":
+            if self.min is not None or self.max is not None:
+                msg = "Binary outcomes have implicit bounds [0, 1]; do not specify min/max"
+                raise ValueError(msg)
+        if self.min is not None and self.max is not None and self.min >= self.max:
+            msg = f"min ({self.min}) must be < max ({self.max})"
+            raise ValueError(msg)
+        return self
+
+
 class ModelConfig(BaseModel):
     """Configuration for the treatment assignment model."""
 
@@ -96,5 +115,6 @@ class ExperimentConfig(BaseModel):
     experiment: ExperimentMetadata
     covariates: dict[str, CovariateConfig]
     treatments: TreatmentConfig
+    outcome: OutcomeConfig | None = None
     model: ModelConfig
     balancer: BalancerConfig | None = None
