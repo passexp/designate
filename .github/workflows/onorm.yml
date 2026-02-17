@@ -17,17 +17,12 @@ jobs:
         with:
           enable-cache: true
 
-      - run: uv sync
-        working-directory: onorm
+      - run: uv sync --all-packages
 
-      - run: uv run ruff check .
-        working-directory: onorm
+      - run: uv run ruff check onorm/
 
-      - run: uv run ruff format --check .
-        working-directory: onorm
+      - run: uv run ruff format --check onorm/
 
-      - run: uv run ty check
-        working-directory: onorm
+      - run: uv run ty check onorm/src/
 
-      - run: uv run pytest
-        working-directory: onorm
+      - run: uv run pytest onorm/tests
