@@ -31,3 +31,9 @@ jobs:
 
       - name: Test designate
         run: uv run pytest designate/tests
+
+      - name: Test runner
+        run: uv run pytest runner/tests
+
+      - name: Integration tests
+        run: uv run pytest integration_tests/
