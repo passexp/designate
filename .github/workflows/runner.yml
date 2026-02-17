@@ -17,14 +17,10 @@ jobs:
         with:
           enable-cache: true
 
-      - run: uv sync
-        working-directory: runner
+      - run: uv sync --all-packages
 
-      - run: uv run ruff check .
-        working-directory: runner
+      - run: uv run ruff check runner/
 
-      - run: uv run ruff format --check .
-        working-directory: runner
+      - run: uv run ruff format --check runner/
 
-      - run: uv run ty check
-        working-directory: runner
+      - run: uv run ty check runner/src/

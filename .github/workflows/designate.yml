@@ -17,17 +17,12 @@ jobs:
         with:
           enable-cache: true
 
-      - run: uv sync
-        working-directory: designate
+      - run: uv sync --all-packages
 
-      - run: uv run ruff check .
-        working-directory: designate
+      - run: uv run ruff check designate/
 
-      - run: uv run ruff format --check .
-        working-directory: designate
+      - run: uv run ruff format --check designate/
 
-      - run: uv run ty check
-        working-directory: designate
+      - run: uv run ty check designate/src/
 
-      - run: uv run pytest
-        working-directory: designate
+      - run: uv run pytest designate/tests

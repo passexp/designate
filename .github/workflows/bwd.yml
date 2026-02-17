@@ -17,17 +17,12 @@ jobs:
         with:
           enable-cache: true
 
-      - run: uv sync
-        working-directory: bwd
+      - run: uv sync --all-packages
 
-      - run: uv run ruff check .
-        working-directory: bwd
+      - run: uv run ruff check bwd/
 
-      - run: uv run ruff format --check .
-        working-directory: bwd
+      - run: uv run ruff format --check bwd/
 
-      - run: uv run ty check
-        working-directory: bwd
+      - run: uv run ty check bwd/src/
 
-      - run: uv run pytest
-        working-directory: bwd
+      - run: uv run pytest bwd/tests
