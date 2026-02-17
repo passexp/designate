@@ -153,7 +153,7 @@ Status values:
 curl http://localhost:8000/metrics
 ```
 
-Returns counters and histograms for assignment latency, training duration, and throughput. See the runner README for field details.
+Returns counters and histograms for assignment latency, training duration, and throughput.
 
 ## Upgrading
 
