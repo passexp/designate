@@ -1,0 +1,33 @@
+name: onorm
+
+on:
+  push:
+    branches: [main]
+    paths: ["onorm/**"]
+  pull_request:
+    paths: ["onorm/**"]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - run: uv sync
+        working-directory: onorm
+
+      - run: uv run ruff check .
+        working-directory: onorm
+
+      - run: uv run ruff format --check .
+        working-directory: onorm
+
+      - run: uv run ty check
+        working-directory: onorm
+
+      - run: uv run pytest
+        working-directory: onorm
