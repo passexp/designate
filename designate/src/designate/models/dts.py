@@ -39,11 +39,11 @@ class DoubleThompsonSamplingModel(BaseModel):
         self.seed = seed
 
         # Initialize state
-        self.K = 0
-        self.wins = None  # [i,j] = times i beat j
-        self.losses = None  # [i,j] = times i lost to j
-        self.t = 0
-        self.treatment_labels = []
+        self.K: int = 0
+        self.wins: np.ndarray = np.empty((0, 0))
+        self.losses: np.ndarray = np.empty((0, 0))
+        self.t: int = 0
+        self.treatment_labels: list[str] = []
 
         if seed is not None:
             np.random.seed(seed)

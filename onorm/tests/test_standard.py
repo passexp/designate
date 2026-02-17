@@ -3,6 +3,7 @@ import json
 import numpy as np
 import pytest
 from numpy.random import default_rng
+
 from onorm import StandardScaler
 
 
@@ -210,9 +211,9 @@ def test_standard_partial_fit_transform(rng):
 
     x_norm_combined = scaler.partial_fit_transform(x)
 
-    assert np.allclose(
-        x_norm_combined, x_norm_separate
-    ), "partial_fit_transform should match separate calls"
+    assert np.allclose(x_norm_combined, x_norm_separate), (
+        "partial_fit_transform should match separate calls"
+    )
 
 
 def test_standard_variance_with_high_ddof(rng):
@@ -233,9 +234,9 @@ def test_standard_variance_with_high_ddof(rng):
 
     # Add third sample (n=3, ddof=2, so n > ddof now)
     scaler.partial_fit(rng.normal(size=n_dim))
-    assert not np.allclose(
-        scaler.variance, np.zeros(n_dim)
-    ), "Variance should be non-zero when n > ddof"
+    assert not np.allclose(scaler.variance, np.zeros(n_dim)), (
+        "Variance should be non-zero when n > ddof"
+    )
 
 
 def test_standard_with_mean_and_std_both_false(rng):
@@ -345,9 +346,9 @@ def test_standard_mixed_variance_features(rng):
     transformed_std = np.std(X_transformed, axis=0, ddof=1)
 
     # All should be close to 1.0
-    assert np.allclose(
-        transformed_std, 1.0, atol=0.1
-    ), "All features should have similar standard deviations after scaling"
+    assert np.allclose(transformed_std, 1.0, atol=0.1), (
+        "All features should have similar standard deviations after scaling"
+    )
 
 
 def test_standard_high_dimensional(rng):
