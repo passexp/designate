@@ -7,12 +7,11 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
-
 from designate.config import load_config
 from designate.db import SQLiteBackend
 from designate.storage import FilesystemStorage
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel
 
 from runner.config import RuntimeConfig
 from runner.orchestration import AsyncOrchestrator
@@ -71,9 +70,9 @@ async def lifespan(app: FastAPI):
 
     # Seed an initial model if none exist
     if storage.get_latest_version() is None:
-        from designate.models import get_model_class
-
         import pickle
+
+        from designate.models import get_model_class
 
         model_cls = get_model_class(experiment.model.type)
         model = model_cls(**experiment.model.hyperparameters)

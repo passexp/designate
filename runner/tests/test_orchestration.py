@@ -19,7 +19,6 @@ from designate.config.schema import (
 from designate.db.sqlite import SQLiteBackend
 from designate.models.fixed import FixedProbabilityModel
 from designate.storage.memory import MemoryStorage
-
 from runner.config import RuntimeConfig
 from runner.orchestration import AsyncOrchestrator
 
