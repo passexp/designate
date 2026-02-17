@@ -183,9 +183,7 @@ def update_assignment_results(
     """
 
     with get_db_connection() as conn, conn.cursor() as cur:
-        cur.execute(
-            query, (treatment, json.dumps(assignment_probs), model_version, participant_id)
-        )
+        cur.execute(query, (treatment, json.dumps(assignment_probs), model_version, participant_id))
         conn.commit()
         logger.info(f"Updated assignment results for participant: {participant_id}")
 
