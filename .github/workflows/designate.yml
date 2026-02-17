@@ -1,0 +1,28 @@
+name: designate
+
+on:
+  push:
+    branches: [main]
+    paths: ["designate/**"]
+  pull_request:
+    paths: ["designate/**"]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - run: uv sync --all-packages
+
+      - run: uv run ruff check designate/
+
+      - run: uv run ruff format --check designate/
+
+      - run: uv run ty check designate/src/
+
+      - run: uv run pytest designate/tests
