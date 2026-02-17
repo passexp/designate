@@ -1,0 +1,25 @@
+name: Publish onorm
+
+on:
+  push:
+    tags: ["onorm-v*"]
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - run: uv build
+        working-directory: onorm
+
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: onorm/dist/

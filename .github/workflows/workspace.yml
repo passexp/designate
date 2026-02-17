@@ -1,0 +1,33 @@
+name: workspace
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - run: uv sync --all-packages
+
+      - run: uv run ruff check .
+
+      - run: uv run ruff format --check .
+
+      - run: uv run ty check designate/src/ onorm/src/ bwd/src/ runner/src/
+
+      - name: Test onorm
+        run: uv run pytest onorm/tests
+
+      - name: Test bwd
+        run: uv run pytest bwd/tests
+
+      - name: Test designate
+        run: uv run pytest designate/tests
