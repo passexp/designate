@@ -3,6 +3,7 @@ import json
 import numpy as np
 import pytest
 from numpy.random import default_rng
+
 from onorm import Winsorizer
 
 
@@ -111,9 +112,9 @@ def test_winsorizer_preserves_middle_values(sample_data):
     x_test = X[50].copy()
     x_transformed = winsorizer.transform(x_test.copy())
 
-    assert np.allclose(
-        x_transformed, x_test, atol=0.5
-    ), "Values within quantile range should be mostly preserved"
+    assert np.allclose(x_transformed, x_test, atol=0.5), (
+        "Values within quantile range should be mostly preserved"
+    )
 
 
 def test_winsorizer_extreme_quantiles(rng):

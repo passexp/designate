@@ -3,6 +3,7 @@ import json
 import numpy as np
 import pytest
 from numpy.random import default_rng
+
 from onorm import MultivariateNormalizer
 
 
@@ -68,9 +69,9 @@ def test_mvnorm_reset():
     # State should be reset
     assert normalizer.n == 0, "n should be reset to 0"
     assert np.allclose(normalizer.muhat, np.zeros(n_dim)), "Mean should be reset"
-    assert np.allclose(
-        normalizer.invsqrtSigmahat, np.eye(n_dim)
-    ), "Inverse sqrt should be reset to identity"
+    assert np.allclose(normalizer.invsqrtSigmahat, np.eye(n_dim)), (
+        "Inverse sqrt should be reset to identity"
+    )
 
 
 def test_mvnorm_initialization():
@@ -157,15 +158,15 @@ def test_mvnorm_decorrelation(correlated_data, fitted_normalizer):
 
     # Check mean
     transformed_mean = np.mean(X_transformed, axis=0)
-    assert np.allclose(
-        transformed_mean, 0, atol=1e-10
-    ), f"Transformed data should have zero mean, got {transformed_mean}"
+    assert np.allclose(transformed_mean, 0, atol=1e-10), (
+        f"Transformed data should have zero mean, got {transformed_mean}"
+    )
 
     # Check covariance
     transformed_cov = np.cov(X_transformed.T, ddof=1)
-    assert np.allclose(
-        transformed_cov, np.eye(n_dim), atol=1e-10
-    ), f"Transformed data should have identity covariance, got:\n{transformed_cov}"
+    assert np.allclose(transformed_cov, np.eye(n_dim), atol=1e-10), (
+        f"Transformed data should have identity covariance, got:\n{transformed_cov}"
+    )
 
 
 def test_mvnorm_singular_covariance():
@@ -182,9 +183,9 @@ def test_mvnorm_singular_covariance():
     assert np.allclose(normalizer.Sigmahat, 0), "Covariance should be zero for constant data"
 
     # invsqrtSigmahat should fall back to identity when Cholesky fails
-    assert np.allclose(
-        normalizer.invsqrtSigmahat, np.eye(n_dim)
-    ), "Should return identity matrix for singular covariance"
+    assert np.allclose(normalizer.invsqrtSigmahat, np.eye(n_dim)), (
+        "Should return identity matrix for singular covariance"
+    )
 
     # Transform should still work (using identity)
     x_test = np.array([4.0, 5.0, 6.0])

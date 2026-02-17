@@ -7,7 +7,7 @@ from typing import Any
 from onorm.normalization_base import Normalizer
 
 from designate.config.schema import CovariateConfig, ExperimentConfig
-from onorm import MinMaxScaler, QuantileTransformer, StandardScaler, Winsorizer
+from onorm import MinMaxScaler, Pipeline, QuantileTransformer, StandardScaler, Winsorizer
 
 _NORMALIZER_MAP: dict[str, type[Normalizer]] = {
     "standard": StandardScaler,
@@ -37,6 +37,54 @@ def build_normalizers(config: ExperimentConfig) -> dict[str, Normalizer]:
             cls = _NORMALIZER_MAP[cov.normalization.method]
             normalizers[name] = cls(n_dim=1)
     return normalizers
+
+
+def build_pipeline(config: ExperimentConfig) -> Pipeline | None:
+    """Build a single multi-dimensional normalizer pipeline from config.
+
+    Unlike :func:`build_normalizers` (which creates per-covariate normalizers),
+    this constructs a single :class:`Pipeline` operating on a vector of all
+    normalizable covariates at once.  The dimension ``n_dim`` is computed from
+    the config — specifically, the number of numeric/integer covariates that
+    have a normalization block.
+
+    All normalizable covariates must share the same normalization method.  If
+    different methods are needed per covariate, use :func:`build_normalizers`
+    instead.
+
+    Args:
+        config: Validated experiment configuration.
+
+    Returns:
+        A ``Pipeline`` wrapping a single normalizer with the correct ``n_dim``,
+        or ``None`` if no covariates require normalization.
+
+    Raises:
+        ValueError: If covariates specify different normalization methods.
+    """
+    names = get_normalizable_names(config)
+    if not names:
+        return None
+
+    n_dim = len(names)
+
+    # Collect distinct methods
+    methods: set[str] = set()
+    for name in names:
+        cov = config.covariates[name]
+        assert cov.normalization is not None  # guaranteed by get_normalizable_names
+        methods.add(cov.normalization.method)
+
+    if len(methods) > 1:
+        msg = (
+            f"build_pipeline requires all covariates to share one normalization method, "
+            f"but found {methods}. Use build_normalizers() for per-covariate normalizers."
+        )
+        raise ValueError(msg)
+
+    method = methods.pop()
+    cls = _NORMALIZER_MAP[method]
+    return Pipeline([cls(n_dim=n_dim)])
 
 
 def get_normalizable_names(config: ExperimentConfig) -> list[str]:

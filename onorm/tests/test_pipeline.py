@@ -3,6 +3,7 @@ import json
 import numpy as np
 import pytest
 from numpy.random import default_rng
+
 from onorm import (
     MinMaxScaler,
     MultivariateNormalizer,
@@ -138,9 +139,9 @@ def test_pipeline_partial_fit_transform(rng):
     pipeline2 = Pipeline([StandardScaler(n_dim=n_dim), MinMaxScaler(n_dim=n_dim)])
     x_combined = pipeline2.partial_fit_transform(x)
 
-    assert np.allclose(
-        x_combined, x_separate, atol=1e-10
-    ), "partial_fit_transform should match separate calls"
+    assert np.allclose(x_combined, x_separate, atol=1e-10), (
+        "partial_fit_transform should match separate calls"
+    )
 
 
 def test_pipeline_maintains_shape(rng):
