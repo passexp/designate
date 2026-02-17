@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pickle
+from collections.abc import Generator
 from datetime import UTC, datetime
 
 import pytest
@@ -36,7 +37,7 @@ def config() -> ExperimentConfig:
 
 
 @pytest.fixture()
-def db() -> SQLiteBackend:
+def db() -> Generator[SQLiteBackend]:
     backend = SQLiteBackend(":memory:")
     yield backend
     backend.close()

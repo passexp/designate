@@ -95,12 +95,12 @@ class PostgresBackend(DatabaseBackend):
                 f"INSERT INTO participants ({col_names}) VALUES ({placeholder_str}) "
                 f"ON CONFLICT (participant_id) DO NOTHING"
             )
-        self._conn.execute(sql, vals)
+        self._conn.execute(sql, vals)  # type: ignore[arg-type]  # dynamic SQL
 
     def get_participant(self, participant_id: str, fields: list[str]) -> dict[str, Any] | None:
         col_expr = ", ".join(fields)
         row = self._conn.execute(
-            f"SELECT {col_expr} FROM participants WHERE participant_id = %s",  # noqa: S608
+            f"SELECT {col_expr} FROM participants WHERE participant_id = %s",  # noqa: S608  # type: ignore[arg-type]
             (participant_id,),
         ).fetchone()
         if row is None:
@@ -128,7 +128,7 @@ class PostgresBackend(DatabaseBackend):
             sql += " LIMIT %s"
             params.append(limit)
 
-        rows = self._conn.execute(sql, params).fetchall()
+        rows = self._conn.execute(sql, params).fetchall()  # type: ignore[arg-type]  # dynamic SQL
         return [_row_to_dict(r, fields) for r in rows]
 
     def count_participants(self, where: dict[str, Any] | None = None) -> int:
@@ -139,7 +139,7 @@ class PostgresBackend(DatabaseBackend):
             clauses, params = _build_where(where)
             sql += " WHERE " + " AND ".join(clauses)
 
-        row = self._conn.execute(sql, params).fetchone()
+        row = self._conn.execute(sql, params).fetchone()  # type: ignore[arg-type]  # dynamic SQL
         return row[0]
 
     # ── Model checkpoints ──

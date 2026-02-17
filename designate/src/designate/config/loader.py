@@ -36,7 +36,7 @@ def load_config(path: str | Path) -> ExperimentConfig:
         data = json.loads(path.read_text())
     elif suffix in (".yaml", ".yml"):
         try:
-            import yaml  # type: ignore[import-untyped]
+            import yaml
         except ImportError:
             msg = "YAML support requires pyyaml. Install it with: pip install designate-core[yaml]"
             raise ImportError(msg) from None

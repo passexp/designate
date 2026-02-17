@@ -8,8 +8,10 @@ from pathlib import Path
 import pytest
 from designate.config.loader import load_config
 from designate.config.schema import (
+    CategoricalValidation,
     CovariateConfig,
     ExperimentConfig,
+    NormalizationConfig,
     NumericValidation,
     OutcomeConfig,
     TreatmentConfig,
@@ -89,7 +91,7 @@ def test_numeric_covariate():
 def test_categorical_covariate_with_encoding():
     cov = CovariateConfig(
         type="categorical",
-        validation={"allowed_values": ["a", "b"]},
+        validation=CategoricalValidation(allowed_values=["a", "b"]),
         encoding="onehot",
     )
     assert cov.encoding == "onehot"
@@ -103,7 +105,7 @@ def test_boolean_covariate():
 def test_integer_covariate_with_normalization():
     cov = CovariateConfig(
         type="integer",
-        normalization={"method": "standard"},
+        normalization=NormalizationConfig(method="standard"),
     )
     assert cov.normalization is not None
 
@@ -118,17 +120,17 @@ def test_encoding_on_non_categorical_raises():
 
 def test_normalization_on_categorical_raises():
     with pytest.raises(ValidationError, match="Normalization only applies"):
-        CovariateConfig(type="categorical", normalization={"method": "standard"})
+        CovariateConfig(type="categorical", normalization=NormalizationConfig(method="standard"))
 
 
 def test_numeric_validation_on_categorical_raises():
     with pytest.raises(ValidationError, match="Numeric validation not allowed"):
-        CovariateConfig(type="categorical", validation={"min": 0, "max": 100})
+        CovariateConfig(type="categorical", validation=NumericValidation(min=0, max=100))
 
 
 def test_categorical_validation_on_numeric_raises():
     with pytest.raises(ValidationError, match="Categorical validation not allowed"):
-        CovariateConfig(type="numeric", validation={"allowed_values": ["a"]})
+        CovariateConfig(type="numeric", validation=CategoricalValidation(allowed_values=["a"]))
 
 
 # ── Numeric range validation ──
