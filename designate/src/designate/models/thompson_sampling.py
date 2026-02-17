@@ -96,7 +96,7 @@ class ThompsonSamplingModel(BaseModel):
         self.alphas = {t: self.prior_alpha for t in self.treatment_labels}
         self.betas = {t: self.prior_beta for t in self.treatment_labels}
 
-        for t, y in zip(treatments, responses):
+        for t, y in zip(treatments, responses, strict=True):
             if t not in self.alphas:
                 continue
             r = self._rescale(float(y))
