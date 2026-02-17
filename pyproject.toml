@@ -15,7 +15,7 @@ members = ["designate", "onorm", "bwd", "runner"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-extend-exclude = ["designate-core", "onorm/simulation"]
+extend-exclude = ["onorm/simulation"]
 
 [tool.ruff.format]
 quote-style = "double"
