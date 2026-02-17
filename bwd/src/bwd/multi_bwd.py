@@ -67,7 +67,7 @@ class MultiBWD:
             self.qs = [1 - q, q]
             self.classes = [0, 1]
         elif isinstance(q, Iterable):
-            self.qs = [pr / sum(q) for pr in q]
+            self.qs = [pr / sum(q) for pr in q]  # ty: ignore[unsupported-operator]
             self.classes = [i for i, q in enumerate(self.qs)]
         num_groups = len(self.qs)
         self.K = num_groups - 1
@@ -142,7 +142,7 @@ class MultiBWD:
         """
         cur_idx = 0
         while isinstance(self.nodes[cur_idx], BWD):
-            assign = self.nodes[cur_idx].assign_next(x)
+            assign = self.nodes[cur_idx].assign_next(x)  # ty: ignore[unresolved-attribute]
             cur_idx = _right(cur_idx) if assign > 0 else _left(cur_idx)
         # At this point, we've reached a leaf node which contains an int
         result = self.nodes[cur_idx]
