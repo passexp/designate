@@ -11,6 +11,7 @@ from designate.config.schema import (
     CovariateConfig,
     ExperimentConfig,
     NumericValidation,
+    OutcomeConfig,
     TreatmentConfig,
 )
 from pydantic import ValidationError
@@ -141,6 +142,60 @@ def test_numeric_min_gt_max_raises():
 def test_numeric_min_equals_max():
     v = NumericValidation(min=5, max=5)
     assert v.min == v.max
+
+
+# ── Outcome config ──
+
+
+def test_outcome_binary():
+    oc = OutcomeConfig(type="binary")
+    assert oc.type == "binary"
+    assert oc.min is None
+    assert oc.max is None
+
+
+def test_outcome_continuous_with_bounds():
+    oc = OutcomeConfig(type="continuous", min=0.0, max=100.0)
+    assert oc.min == 0.0
+    assert oc.max == 100.0
+
+
+def test_outcome_continuous_no_bounds():
+    oc = OutcomeConfig(type="continuous")
+    assert oc.min is None
+
+
+def test_outcome_ordinal():
+    oc = OutcomeConfig(type="ordinal", min=1, max=5)
+    assert oc.type == "ordinal"
+
+
+def test_outcome_binary_with_bounds_raises():
+    with pytest.raises(ValidationError, match="Binary outcomes have implicit bounds"):
+        OutcomeConfig(type="binary", min=0, max=1)
+
+
+def test_outcome_min_ge_max_raises():
+    with pytest.raises(ValidationError, match="min.*must be < max"):
+        OutcomeConfig(type="continuous", min=10, max=5)
+
+
+def test_outcome_min_eq_max_raises():
+    with pytest.raises(ValidationError, match="min.*must be < max"):
+        OutcomeConfig(type="continuous", min=5, max=5)
+
+
+def test_config_with_outcome():
+    data = _minimal_config(outcome={"type": "binary"})
+    config = ExperimentConfig.model_validate(data)
+    assert config.outcome is not None
+    assert config.outcome.type == "binary"
+
+
+def test_config_outcome_optional():
+    data = _minimal_config()
+    config = ExperimentConfig.model_validate(data)
+    assert config.outcome is None
 
 
 # ── Model config ──
