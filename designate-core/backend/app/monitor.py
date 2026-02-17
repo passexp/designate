@@ -315,8 +315,7 @@ class MonitorService:
                     (self.retrain_threshold - current_new_count)
                     / max(
                         1,
-                        current_new_count
-                        / max(1, (datetime.now(UTC) - last_version_time).days),
+                        current_new_count / max(1, (datetime.now(UTC) - last_version_time).days),
                     ),
                 ),
                 "note": "Trend analysis is simplified in this implementation",
