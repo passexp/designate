@@ -12,11 +12,6 @@ dev = [
 [tool.uv.workspace]
 members = ["designate", "onorm", "bwd", "runner"]
 
-[tool.pytest.ini_options]
-# importlib mode avoids namespace collisions between multiple tests/ packages
-# across workspace members (designate/tests, runner/tests, tests/).
-addopts = "--import-mode=importlib"
-
 [tool.ruff]
 line-length = 100
 target-version = "py312"
