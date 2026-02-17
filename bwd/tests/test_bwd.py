@@ -1,9 +1,9 @@
 import numpy as np
 import pytest
+from bwd.serialization import deserialize, serialize
 from numpy.random import default_rng
 
 from bwd import BWD
-from bwd.serialization import deserialize, serialize
 
 rng = default_rng(84698384)  # ASCII for 'test' in decimal, concatenated
 

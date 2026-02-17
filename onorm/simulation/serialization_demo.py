@@ -11,6 +11,7 @@ import json
 import time
 
 import numpy as np
+
 from onorm import MinMaxScaler
 
 
@@ -170,9 +171,7 @@ print("-" * 70)
 for rec in db_records:
     config_size = len(rec["config_json"])
     state_size = len(rec["state_json"])
-    print(
-        f"{rec['id']:<5} {rec['name']:<25} {rec['n_dim']:<8} " f"{config_size:<15} {state_size:<15}"
-    )
+    print(f"{rec['id']:<5} {rec['name']:<25} {rec['n_dim']:<8} {config_size:<15} {state_size:<15}")
 
 # Simulate retrieval
 print(f"\nRetrieving model '{db_records[1]['name']}' from database...")
