@@ -169,6 +169,7 @@ class TestDoubleThompsonSamplingModel:
         meta = m.get_metadata()
         assert meta.model_type == "DoubleThompsonSampling"
         assert meta.n_training_samples == 2  # 4 treatments / 2 = 2 pairs
+        assert meta.hyperparameters is not None
         assert meta.hyperparameters["alpha"] == 0.5
 
     def test_save_load_roundtrip(self):
