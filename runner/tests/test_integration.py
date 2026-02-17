@@ -19,7 +19,7 @@ from designate.config.schema import (
     ModelConfig,
     TreatmentConfig,
 )
-from designate.db.sqlite import SQLiteBackend, _INIT_SQL
+from designate.db.sqlite import _INIT_SQL, SQLiteBackend
 from designate.models.fixed import FixedProbabilityModel
 from designate.storage.memory import MemoryStorage
 from fastapi.testclient import TestClient
@@ -113,9 +113,7 @@ class TestEndToEndFlow:
         assert resp.status_code == 204
 
         # Step 4: Verify database state
-        row = self.db.get_participant(
-            "user-001", ["treatment", "response", "response_time"]
-        )
+        row = self.db.get_participant("user-001", ["treatment", "response", "response_time"])
         assert row is not None
         assert row["treatment"] == assigned_treatment
         assert row["response"] == "42.5"
