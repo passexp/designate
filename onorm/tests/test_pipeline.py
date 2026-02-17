@@ -225,6 +225,7 @@ def test_pipeline_winsorize_before_standardize(rng):
 
     # Check StandardScaler's learned statistics
     scaler = pipeline.normalizers[1]
+    assert isinstance(scaler, StandardScaler)
 
     # Mean should be close to 0 (proper sequential transformation)
     assert np.all(np.abs(scaler.mean) < 5), (
@@ -255,7 +256,7 @@ def test_pipeline_winsorize_before_standardize(rng):
         inputs_to_scaler.append(x.copy())
         return original_partial_fit(x)
 
-    pipeline2.normalizers[1].partial_fit = tracked_partial_fit
+    pipeline2.normalizers[1].partial_fit = tracked_partial_fit  # type: ignore[assignment]
 
     for x in X_test:
         pipeline2.partial_fit(x)

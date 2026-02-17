@@ -24,3 +24,5 @@ jobs:
       - run: uv run ruff format --check runner/
 
       - run: uv run ty check runner/src/
+
+      - run: uv run pytest runner/tests/
