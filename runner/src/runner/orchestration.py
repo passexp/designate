@@ -1,0 +1,182 @@
+"""Async orchestrator wrapping synchronous designate services."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any
+
+from designate.config.schema import ExperimentConfig
+from designate.db.base import DatabaseBackend
+from designate.services.assignment import AssignmentService
+from designate.services.model_update import ModelUpdateService
+from designate.services.monitor import MonitorAction, MonitorService
+from designate.storage.base import StorageBackend
+
+from runner.config import RuntimeConfig
+
+logger = logging.getLogger(__name__)
+
+
+class AsyncOrchestrator:
+    """Async wrapper that coordinates assignment, monitoring, and model refresh.
+
+    Runs two background loops:
+
+    * **Monitor loop** — polls :meth:`MonitorService.check_thresholds` on
+      ``monitor_poll_interval`` and triggers training when thresholds are met.
+    * **Model refresh loop** — polls storage for new model versions on
+      ``model_refresh_interval`` and reloads the assignment service when a
+      newer version appears.
+
+    Assignment is executed in a thread pool so the synchronous
+    :class:`AssignmentService` does not block the event loop.
+    """
+
+    def __init__(
+        self,
+        runtime_config: RuntimeConfig,
+        experiment_config: ExperimentConfig,
+        db: DatabaseBackend,
+        storage: StorageBackend,
+    ) -> None:
+        self._runtime = runtime_config
+        self._experiment = experiment_config
+        self._db = db
+        self._storage = storage
+
+        self._assignment = AssignmentService(experiment_config, db, storage)
+        self._monitor = MonitorService(
+            experiment_config,
+            db,
+            batch_size=runtime_config.batch_size,
+            retrain_threshold=runtime_config.retrain_threshold,
+        )
+        self._updater = ModelUpdateService(experiment_config, db, storage)
+
+        self._pool = ThreadPoolExecutor(max_workers=2)
+        self._monitor_task: asyncio.Task[None] | None = None
+        self._refresh_task: asyncio.Task[None] | None = None
+        self._lock = asyncio.Lock()
+
+    # ── Lifecycle ──────────────────────────────────────────────────────
+
+    async def start(self) -> None:
+        """Load the latest model and start background loops."""
+        loop = asyncio.get_running_loop()
+        await loop.run_in_executor(self._pool, self._assignment.load_model)
+        logger.info(
+            "Loaded model version %s",
+            self._assignment.model_version,
+        )
+
+        self._monitor_task = asyncio.create_task(
+            self._monitor_loop(), name="orchestrator-monitor"
+        )
+        self._refresh_task = asyncio.create_task(
+            self._model_refresh_loop(), name="orchestrator-refresh"
+        )
+        logger.info("AsyncOrchestrator started")
+
+    async def stop(self) -> None:
+        """Cancel background loops and shut down the thread pool."""
+        for task in (self._monitor_task, self._refresh_task):
+            if task is not None:
+                task.cancel()
+
+        for task in (self._monitor_task, self._refresh_task):
+            if task is not None:
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+
+        self._monitor_task = None
+        self._refresh_task = None
+        self._pool.shutdown(wait=False)
+        logger.info("AsyncOrchestrator stopped")
+
+    # ── Public API ─────────────────────────────────────────────────────
+
+    async def submit_and_assign(
+        self, participant_id: str, covariates: dict[str, Any]
+    ) -> str:
+        """Run synchronous assignment in the thread pool.
+
+        Args:
+            participant_id: Unique participant identifier.
+            covariates: Raw covariate dict.
+
+        Returns:
+            The assigned treatment label.
+        """
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(
+            self._pool,
+            self._assignment.assign,
+            participant_id,
+            covariates,
+        )
+
+    @property
+    def model_version(self) -> str | None:
+        """Currently loaded model version."""
+        return self._assignment.model_version
+
+    # ── Background loops ───────────────────────────────────────────────
+
+    async def _monitor_loop(self) -> None:
+        """Periodically check thresholds and trigger training."""
+        loop = asyncio.get_running_loop()
+        while True:
+            await asyncio.sleep(self._runtime.monitor_poll_interval)
+            try:
+                action = await loop.run_in_executor(
+                    self._pool, self._monitor.check_thresholds
+                )
+                if action == MonitorAction.NONE:
+                    continue
+
+                async with self._lock:
+                    if action == MonitorAction.FULL_RETRAIN:
+                        logger.info("Monitor triggered full retrain")
+                        version = await loop.run_in_executor(
+                            self._pool, self._updater.train
+                        )
+                    else:
+                        logger.info("Monitor triggered batch update")
+                        version = await loop.run_in_executor(
+                            self._pool, self._updater.batch_update
+                        )
+
+                    await loop.run_in_executor(
+                        self._pool, self._assignment.load_model, version
+                    )
+                    logger.info("Model updated to %s via monitor", version)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("Error in monitor loop")
+
+    async def _model_refresh_loop(self) -> None:
+        """Periodically check storage for newer model versions."""
+        loop = asyncio.get_running_loop()
+        while True:
+            await asyncio.sleep(self._runtime.model_refresh_interval)
+            try:
+                latest = await loop.run_in_executor(
+                    self._pool, self._storage.get_latest_version
+                )
+                if latest is not None and latest != self._assignment.model_version:
+                    async with self._lock:
+                        # Re-check under lock to avoid redundant reload.
+                        if latest != self._assignment.model_version:
+                            await loop.run_in_executor(
+                                self._pool, self._assignment.load_model, latest
+                            )
+                            logger.info("Model refreshed to %s", latest)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("Error in model refresh loop")
