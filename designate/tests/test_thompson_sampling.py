@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import pickle
 import tempfile
 
 import numpy as np
 import pytest
 from designate.models.thompson_sampling import ThompsonSamplingModel
-
 
 # ── Construction ──
 

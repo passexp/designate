@@ -72,10 +72,9 @@ class OutcomeConfig(BaseModel):
 
     @model_validator(mode="after")
     def check_bounds(self) -> OutcomeConfig:
-        if self.type == "binary":
-            if self.min is not None or self.max is not None:
-                msg = "Binary outcomes have implicit bounds [0, 1]; do not specify min/max"
-                raise ValueError(msg)
+        if self.type == "binary" and (self.min is not None or self.max is not None):
+            msg = "Binary outcomes have implicit bounds [0, 1]; do not specify min/max"
+            raise ValueError(msg)
         if self.min is not None and self.max is not None and self.min >= self.max:
             msg = f"min ({self.min}) must be < max ({self.max})"
             raise ValueError(msg)
