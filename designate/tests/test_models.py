@@ -12,7 +12,6 @@ from designate.models.dts import DoubleThompsonSamplingModel
 from designate.models.fixed import FixedProbabilityModel
 from designate.models.thompson_sampling import ThompsonSamplingModel
 
-
 # ── Registry ──
 
 
