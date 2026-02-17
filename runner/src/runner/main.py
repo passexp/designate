@@ -14,6 +14,7 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
 from runner.config import RuntimeConfig
+from runner.metrics import Metrics
 from runner.orchestration import AsyncOrchestrator
 
 logger = logging.getLogger(__name__)
@@ -52,6 +53,7 @@ class HealthResponse(BaseModel):
 
 _orchestrator: AsyncOrchestrator | None = None
 _db: SQLiteBackend | None = None
+_metrics = Metrics()
 
 
 @asynccontextmanager
@@ -107,11 +109,13 @@ async def submit_covariates(request: SubmitCovariatesRequest) -> TreatmentRespon
     """Submit participant covariates and receive a treatment assignment."""
     assert _orchestrator is not None
     try:
-        treatment = await _orchestrator.submit_and_assign(
-            request.participant_id, request.covariates
-        )
+        with _metrics.time_assignment():
+            treatment = await _orchestrator.submit_and_assign(
+                request.participant_id, request.covariates
+            )
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+    _metrics.set_model_version(_orchestrator.model_version)
     return TreatmentResponse(
         participant_id=request.participant_id,
         treatment=treatment,
@@ -147,6 +151,7 @@ async def submit_response(request: SubmitResponseRequest) -> None:
         request.participant_id,
         {"response": str(request.response), "response_time": response_time.isoformat()},
     )
+    _metrics.record_response()
 
 
 @app.post("/train", response_model=TrainResponse)
@@ -164,12 +169,14 @@ async def train() -> TrainResponse:
         import asyncio
 
         loop = asyncio.get_running_loop()
-        version = await loop.run_in_executor(None, updater.train)
+        with _metrics.time_training():
+            version = await loop.run_in_executor(None, updater.train)
     except RuntimeError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     # Reload the model in the assignment service
     await loop.run_in_executor(None, _orchestrator._assignment.load_model, version)
+    _metrics.set_model_version(version)
     return TrainResponse(version=version)
 
 
@@ -188,3 +195,9 @@ async def schema() -> dict[str, Any]:
     """Return the experiment configuration schema."""
     assert _orchestrator is not None
     return _orchestrator._experiment.model_dump()
+
+
+@app.get("/metrics")
+async def metrics() -> dict[str, Any]:
+    """Return runner metrics snapshot."""
+    return _metrics.snapshot()
