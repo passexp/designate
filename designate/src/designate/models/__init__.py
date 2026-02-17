@@ -3,11 +3,9 @@
 from designate.models.base import BaseModel, ModelMetadata
 from designate.models.dts import DoubleThompsonSamplingModel
 from designate.models.fixed import FixedProbabilityModel
-from designate.models.tree import TreeBasedModel
 
 _MODEL_REGISTRY: dict[str, type[BaseModel]] = {
     "fixed_probability": FixedProbabilityModel,
-    "tree_based": TreeBasedModel,
     "double_thompson_sampling": DoubleThompsonSamplingModel,
 }
 
@@ -46,7 +44,7 @@ __all__ = [
     "DoubleThompsonSamplingModel",
     "FixedProbabilityModel",
     "ModelMetadata",
-    "TreeBasedModel",
+
     "get_model_class",
     "register_model",
 ]
