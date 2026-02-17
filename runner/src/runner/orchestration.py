@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
@@ -71,9 +72,7 @@ class AsyncOrchestrator:
             self._assignment.model_version,
         )
 
-        self._monitor_task = asyncio.create_task(
-            self._monitor_loop(), name="orchestrator-monitor"
-        )
+        self._monitor_task = asyncio.create_task(self._monitor_loop(), name="orchestrator-monitor")
         self._refresh_task = asyncio.create_task(
             self._model_refresh_loop(), name="orchestrator-refresh"
         )
@@ -87,10 +86,8 @@ class AsyncOrchestrator:
 
         for task in (self._monitor_task, self._refresh_task):
             if task is not None:
-                try:
+                with contextlib.suppress(asyncio.CancelledError):
                     await task
-                except asyncio.CancelledError:
-                    pass
 
         self._monitor_task = None
         self._refresh_task = None
@@ -99,9 +96,7 @@ class AsyncOrchestrator:
 
     # ── Public API ─────────────────────────────────────────────────────
 
-    async def submit_and_assign(
-        self, participant_id: str, covariates: dict[str, Any]
-    ) -> str:
+    async def submit_and_assign(self, participant_id: str, covariates: dict[str, Any]) -> str:
         """Run synchronous assignment in the thread pool.
 
         Args:
@@ -132,27 +127,19 @@ class AsyncOrchestrator:
         while True:
             await asyncio.sleep(self._runtime.monitor_poll_interval)
             try:
-                action = await loop.run_in_executor(
-                    self._pool, self._monitor.check_thresholds
-                )
+                action = await loop.run_in_executor(self._pool, self._monitor.check_thresholds)
                 if action == MonitorAction.NONE:
                     continue
 
                 async with self._lock:
                     if action == MonitorAction.FULL_RETRAIN:
                         logger.info("Monitor triggered full retrain")
-                        version = await loop.run_in_executor(
-                            self._pool, self._updater.train
-                        )
+                        version = await loop.run_in_executor(self._pool, self._updater.train)
                     else:
                         logger.info("Monitor triggered batch update")
-                        version = await loop.run_in_executor(
-                            self._pool, self._updater.batch_update
-                        )
+                        version = await loop.run_in_executor(self._pool, self._updater.batch_update)
 
-                    await loop.run_in_executor(
-                        self._pool, self._assignment.load_model, version
-                    )
+                    await loop.run_in_executor(self._pool, self._assignment.load_model, version)
                     logger.info("Model updated to %s via monitor", version)
             except asyncio.CancelledError:
                 raise
@@ -165,9 +152,7 @@ class AsyncOrchestrator:
         while True:
             await asyncio.sleep(self._runtime.model_refresh_interval)
             try:
-                latest = await loop.run_in_executor(
-                    self._pool, self._storage.get_latest_version
-                )
+                latest = await loop.run_in_executor(self._pool, self._storage.get_latest_version)
                 if latest is not None and latest != self._assignment.model_version:
                     async with self._lock:
                         # Re-check under lock to avoid redundant reload.

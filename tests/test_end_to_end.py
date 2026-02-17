@@ -8,15 +8,82 @@ Flow: load config → construct services (SQLite + MemoryStorage) →
 from __future__ import annotations
 
 import pickle
+from collections.abc import Generator
 from datetime import UTC, datetime
 
 import numpy as np
+import pytest
+from designate.config.schema import (
+    CategoricalValidation,
+    CovariateConfig,
+    ExperimentConfig,
+    ExperimentMetadata,
+    ModelConfig,
+    NormalizationConfig,
+    TreatmentConfig,
+)
+from designate.db.sqlite import SQLiteBackend
 from designate.models.fixed import FixedProbabilityModel
 from designate.preprocessing import build_normalizers, build_pipeline, preprocess_covariates
 from designate.services.assignment import AssignmentService
 from designate.services.model_update import ModelUpdateService
 from designate.services.monitor import MonitorAction, MonitorService
 from designate.storage.memory import MemoryStorage
+
+# ── Fixtures ──
+
+
+@pytest.fixture()
+def simple_config() -> ExperimentConfig:
+    return ExperimentConfig(
+        experiment=ExperimentMetadata(name="integration-test"),
+        covariates={"age": CovariateConfig(type="numeric")},
+        treatments=TreatmentConfig(labels=["A", "B"]),
+        model=ModelConfig(type="fixed_probability", hyperparameters={"treatments": ["A", "B"]}),
+    )
+
+
+@pytest.fixture()
+def rich_config() -> ExperimentConfig:
+    return ExperimentConfig(
+        experiment=ExperimentMetadata(name="rich-integration-test"),
+        covariates={
+            "age": CovariateConfig(
+                type="numeric",
+                normalization=NormalizationConfig(method="standard"),
+            ),
+            "income": CovariateConfig(
+                type="numeric",
+                normalization=NormalizationConfig(method="standard"),
+            ),
+            "gender": CovariateConfig(
+                type="categorical",
+                encoding="onehot",
+                validation=CategoricalValidation(allowed_values=["M", "F"]),
+            ),
+            "active": CovariateConfig(type="boolean"),
+        },
+        treatments=TreatmentConfig(labels=["control", "treatment"]),
+        model=ModelConfig(
+            type="fixed_probability",
+            hyperparameters={"treatments": ["control", "treatment"]},
+        ),
+    )
+
+
+@pytest.fixture()
+def db() -> Generator[SQLiteBackend]:
+    backend = SQLiteBackend(":memory:")
+    yield backend
+    backend.close()
+
+
+@pytest.fixture()
+def storage() -> MemoryStorage:
+    return MemoryStorage()
+
+
+# ── Helpers ──
 
 
 def _seed_model(storage: MemoryStorage, treatments: list[str] | None = None) -> str:
@@ -250,7 +317,7 @@ class TestCrossPackageFlow:
         """Storage lists versions in chronological order."""
         _seed_model(storage)
 
-        for i, ts in enumerate(["20260201T000000", "20260301T000000"]):
+        for ts in ["20260201T000000", "20260301T000000"]:
             model = FixedProbabilityModel(treatments=["A", "B"])
             storage.save_model(f"v{ts}", pickle.dumps(model))
 

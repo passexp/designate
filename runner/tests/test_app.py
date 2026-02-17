@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import pickle
-from datetime import UTC, datetime
-from unittest.mock import patch
+from pathlib import Path
 
 import pytest
 from designate.config.schema import (
@@ -18,7 +17,6 @@ from designate.db.sqlite import SQLiteBackend
 from designate.models.fixed import FixedProbabilityModel
 from designate.storage.memory import MemoryStorage
 from fastapi.testclient import TestClient
-
 from runner.config import RuntimeConfig
 from runner.orchestration import AsyncOrchestrator
 
@@ -50,7 +48,7 @@ def _make_app():
     storage.save_model("v20260101T000000", pickle.dumps(model))
 
     runtime = RuntimeConfig(
-        config_path="/tmp/test.yaml",
+        config_path=Path("/tmp/test.yaml"),
         monitor_poll_interval=999,
         model_refresh_interval=999,
     )
