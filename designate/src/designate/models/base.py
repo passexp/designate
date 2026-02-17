@@ -1,5 +1,5 @@
 """
-Base model interface for PASSEXP treatment assignment models.
+Base model interface for treatment assignment models.
 
 This module defines the abstract base class that all treatment assignment
 models must implement, ensuring a consistent interface for model training,
@@ -34,11 +34,12 @@ class ModelMetadata:
 
 
 class BaseModel(ABC):
-    """
-    Abstract base class for all treatment assignment models.
+    """Abstract base class for all treatment assignment models.
 
-    All models must implement this interface to ensure compatibility
-    with the PASSEXP inference and training infrastructure.
+    All models must implement ``train``, ``compute_treatment_probs``,
+    ``to_dict``, and ``from_dict``.  Models that support online updates
+    should override ``partial_fit`` (the default raises
+    ``NotImplementedError``).
     """
 
     def __init__(self):
@@ -59,69 +60,73 @@ class BaseModel(ABC):
         responses: list[Any] | None = None,
         **kwargs,
     ) -> None:
-        """
-        Train the model on historical data.
+        """Train the model on historical data (batch).
 
         Args:
             covariates: Dictionary mapping feature names to lists of values.
                        Each list should have the same length as treatments.
-                       For models that don't use covariates, this can be ignored.
             treatments: List of assigned treatments for each participant.
-            responses: Optional list of participant responses for each participant.
-                      Some models may use this for response-aware training.
+            responses: Optional list of participant responses.
             **kwargs: Additional model-specific training parameters.
-
-        Raises:
-            ValueError: If input data is invalid or inconsistent.
         """
         pass
+
+    def partial_fit(
+        self,
+        covariates: dict[str, Any],
+        treatment: str,
+        response: Any = None,
+    ) -> None:
+        """Update model state with a single observation.
+
+        This is the online-learning entry point.  Models that are naturally
+        online (Thompson Sampling, DTS, BWD) should override this method.
+        Models that cannot support incremental updates should leave the
+        default, which raises ``NotImplementedError``.
+
+        Args:
+            covariates: Covariate values for one participant.
+            treatment: The treatment that was assigned.
+            response: The observed outcome (may be ``None`` for models
+                that don't use responses).
+        """
+        raise NotImplementedError(
+            f"{self.__class__.__name__} does not support online updates via partial_fit"
+        )
 
     @abstractmethod
     def compute_treatment_probs(self, processed_covariates: dict[str, Any]) -> dict[str, float]:
-        """
-        Compute treatment assignment probabilities for a single participant.
+        """Compute treatment assignment probabilities for a single participant.
 
         Args:
-            processed_covariates: Dictionary of preprocessed covariate values
-                                 for a single participant. Models that don't
-                                 use covariates can ignore this parameter.
+            processed_covariates: Dictionary of preprocessed covariate values.
 
         Returns:
-            Dictionary mapping treatment labels to assignment probabilities.
-            Probabilities should sum to 1.0.
-
-        Raises:
-            ValueError: If the model hasn't been trained yet.
-            ValueError: If the covariates are invalid or missing required features.
+            Dictionary mapping treatment labels to probabilities summing to 1.0.
         """
         pass
 
     @abstractmethod
-    def save(self, filepath: str) -> None:
-        """
-        Save the trained model to disk.
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize the model to a JSON-compatible dictionary.
 
-        Args:
-            filepath: Path where the model should be saved.
-                     Can be a .pkl file or model-specific format.
-
-        Raises:
-            IOError: If the file cannot be written.
-            RuntimeError: If the model hasn't been trained yet.
+        Returns:
+            Dictionary with keys ``"version"``, ``"class"``, ``"config"``,
+            and ``"state"``.  Config holds hyperparameters; state holds
+            learned parameters.
         """
         pass
 
+    @classmethod
     @abstractmethod
-    def load(self, filepath: str) -> None:
-        """
-        Load a trained model from disk.
+    def from_dict(cls, data: dict[str, Any]) -> "BaseModel":
+        """Reconstruct a model from a dictionary produced by ``to_dict``.
 
         Args:
-            filepath: Path to the saved model file.
+            data: Dictionary previously returned by ``to_dict()``.
 
-        Raises:
-            IOError: If the file cannot be read.
-            ValueError: If the file format is invalid or corrupted.
+        Returns:
+            A fully restored model instance.
         """
         pass
 
@@ -134,8 +139,7 @@ class BaseModel(ABC):
         return self._is_trained
 
     def validate_probabilities(self, probs: dict[str, float]) -> bool:
-        """
-        Validate that probabilities sum to 1 and are non-negative.
+        """Validate that probabilities sum to 1 and are non-negative.
 
         Args:
             probs: Dictionary of treatment probabilities.
@@ -157,11 +161,10 @@ class BaseModel(ABC):
         return True
 
     def export_for_assignment(self, output_dir: str, version: str) -> None:
-        """
-        Export the model in a format suitable for the assignment service.
+        """Export the model in a format suitable for the assignment service.
 
-        This method generates the necessary files for hot-swap deployment,
-        including the model file, version info, and requirements.
+        Writes ``model.json``, ``version.txt``, and ``metadata.json`` to
+        *output_dir*.
 
         Args:
             output_dir: Directory where assignment files should be written.
@@ -170,14 +173,14 @@ class BaseModel(ABC):
         if not self._is_trained:
             raise RuntimeError("Cannot export untrained model")
 
-        # Create output directory if it doesn't exist
         os.makedirs(output_dir, exist_ok=True)
         logger.info(f"Exporting model to {output_dir}")
 
         try:
-            # Save the pickled model
-            model_path = os.path.join(output_dir, "model.pkl")
-            self.save(model_path)
+            # Save model as JSON via to_dict
+            model_path = os.path.join(output_dir, "model.json")
+            with open(model_path, "w") as f:
+                json.dump(self.to_dict(), f, indent=2)
             logger.debug(f"Saved model to {model_path}")
 
             # Write version file
@@ -206,11 +209,5 @@ class BaseModel(ABC):
         except Exception as e:
             logger.error(f"Error exporting model: {e}")
             raise RuntimeError(f"Failed to export model: {e}") from e
-
-        # Write requirements file (can be extended by subclasses)
-        requirements_path = os.path.join(output_dir, "requirements-model.txt")
-        with open(requirements_path, "w") as f:
-            f.write("# Model-specific requirements\n")
-            f.write("# Add any additional packages needed for this model\n")
 
         logger.info(f"Model exported successfully to {output_dir}")

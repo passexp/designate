@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-import pickle
 from datetime import UTC, datetime
 from typing import Any
 
@@ -66,8 +65,8 @@ class ModelUpdateService:
         model = model_cls(**self._config.model.hyperparameters)
         model.train(covariates=covariates, treatments=treatments, responses=responses)
 
-        # Persist
-        self._storage.save_model(version, pickle.dumps(model))
+        # Persist as JSON via to_dict
+        self._storage.save_model(version, json.dumps(model.to_dict()).encode())
         self._db.insert_checkpoint(version_time)
 
         logger.info(
@@ -115,8 +114,8 @@ class ModelUpdateService:
         model = model_cls(**self._config.model.hyperparameters)
         model.train(covariates=covariates, treatments=treatments, responses=responses)
 
-        # Persist
-        self._storage.save_model(version, pickle.dumps(model))
+        # Persist as JSON via to_dict
+        self._storage.save_model(version, json.dumps(model.to_dict()).encode())
         self._db.insert_checkpoint(version_time)
 
         logger.info(

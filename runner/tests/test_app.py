@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import pickle
+import json
 from pathlib import Path
 
 import pytest
@@ -45,7 +45,7 @@ def _make_app():
 
     storage = MemoryStorage()
     model = FixedProbabilityModel(treatments=["A", "B"])
-    storage.save_model("v20260101T000000", pickle.dumps(model))
+    storage.save_model("v20260101T000000", json.dumps(model.to_dict()).encode())
 
     runtime = RuntimeConfig(
         config_path=Path("/tmp/test.yaml"),

@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import logging
-import pickle
 import random
 from typing import Any
 
 from designate.config.schema import ExperimentConfig
 from designate.db.base import DatabaseBackend
+from designate.models import model_from_dict
 from designate.models.base import BaseModel
 from designate.preprocessing import preprocess_covariates
 from designate.storage.base import StorageBackend
@@ -58,7 +59,7 @@ class AssignmentService:
                 raise RuntimeError(msg)
 
         data = self._storage.load_model(version)
-        model = pickle.loads(data)  # noqa: S301
+        model = model_from_dict(json.loads(data))
 
         if not isinstance(model, BaseModel):
             msg = f"Loaded object is not a BaseModel: {type(model)}"
