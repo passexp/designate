@@ -1,5 +1,6 @@
 __version__ = "0.3.0"
 
+from .hashing import FeatureHasher as FeatureHasher
 from .minmax import MinMaxScaler as MinMaxScaler
 from .mvnorm import MultivariateNormalizer as MultivariateNormalizer
 from .normalization_base import Normalizer as Normalizer
@@ -10,6 +11,7 @@ from .winsorize import Winsorizer as Winsorizer
 
 __all__ = [
     "__version__",
+    "FeatureHasher",
     "MinMaxScaler",
     "MultivariateNormalizer",
     "Normalizer",
