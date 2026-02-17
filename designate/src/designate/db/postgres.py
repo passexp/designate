@@ -83,9 +83,7 @@ class PostgresBackend(DatabaseBackend):
 
         col_names = ", ".join(cols)
         placeholder_str = ", ".join(placeholders)
-        updates = ", ".join(
-            f"{c} = EXCLUDED.{c}" for c in cols if c != "participant_id"
-        )
+        updates = ", ".join(f"{c} = EXCLUDED.{c}" for c in cols if c != "participant_id")
 
         if updates:
             sql = (
@@ -206,4 +204,4 @@ def _build_where(predicates: dict[str, Any]) -> tuple[list[str], list[Any]]:
 
 def _row_to_dict(row: tuple[Any, ...], fields: list[str]) -> dict[str, Any]:
     """Convert a psycopg row tuple to a dict."""
-    return dict(zip(fields, row))
+    return dict(zip(fields, row, strict=True))

@@ -20,7 +20,6 @@ from designate.services.model_update import ModelUpdateService
 from designate.services.monitor import MonitorAction, MonitorService
 from designate.storage.memory import MemoryStorage
 
-
 # ── Fixtures ──
 
 
