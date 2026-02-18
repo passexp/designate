@@ -7,7 +7,6 @@ Uses TestClient with in-memory SQLite and MemoryStorage.
 
 from __future__ import annotations
 
-from designate.models.serialization import serialize_model
 import sqlite3
 from pathlib import Path
 
@@ -21,6 +20,7 @@ from designate.config.schema import (
 )
 from designate.db.sqlite import _INIT_SQL, SQLiteBackend
 from designate.models.fixed import FixedProbabilityModel
+from designate.models.serialization import serialize_model
 from designate.storage.memory import MemoryStorage
 from fastapi.testclient import TestClient
 from runner.config import RuntimeConfig
