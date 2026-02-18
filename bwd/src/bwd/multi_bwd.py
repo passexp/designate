@@ -209,15 +209,16 @@ class MultiBWD:
         dict
             Dictionary mapping node indices to their states
         """
-        return {idx: node.state for idx, node in self.nodes.items() if isinstance(node, BWD)}
+        return {str(idx): node.state for idx, node in self.nodes.items() if isinstance(node, BWD)}
 
     def update_state(self, **node_state_dict: Any) -> None:
-        """Update the state of BWD nodes in the tree
+        """Update the state of BWD nodes in the tree.
 
         Parameters
         ----------
         **node_state_dict : dict
-            Dictionary mapping node indices (as strings) to state dictionaries
+            Dictionary mapping node indices (as strings, since JSON keys
+            are always strings) to state dictionaries.
         """
         for node, state in node_state_dict.items():
             node_obj = self.nodes[int(node)]

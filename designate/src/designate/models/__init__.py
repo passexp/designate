@@ -3,6 +3,7 @@
 from typing import Any
 
 from designate.models.base import BaseModel, ModelMetadata
+from designate.models.bwd_model import BWDModel
 from designate.models.dts import DoubleThompsonSamplingModel
 from designate.models.fixed import FixedProbabilityModel
 from designate.models.serialization import deserialize_model, peek_envelope, serialize_model
@@ -12,6 +13,7 @@ _MODEL_REGISTRY: dict[str, type[BaseModel]] = {
     "fixed_probability": FixedProbabilityModel,
     "double_thompson_sampling": DoubleThompsonSamplingModel,
     "thompson_sampling": ThompsonSamplingModel,
+    "bwd": BWDModel,
 }
 
 # Mapping from class name (as written by to_dict) to concrete class.
@@ -19,6 +21,7 @@ _CLASS_REGISTRY: dict[str, type[BaseModel]] = {
     "FixedProbabilityModel": FixedProbabilityModel,
     "DoubleThompsonSamplingModel": DoubleThompsonSamplingModel,
     "ThompsonSamplingModel": ThompsonSamplingModel,
+    "BWDModel": BWDModel,
 }
 
 
@@ -76,6 +79,7 @@ def model_from_dict(data: dict[str, Any]) -> BaseModel:
 
 
 __all__ = [
+    "BWDModel",
     "BaseModel",
     "DoubleThompsonSamplingModel",
     "FixedProbabilityModel",
