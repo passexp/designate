@@ -87,7 +87,7 @@ class AssignmentService:
                 norm_data = self._storage.load_normalizer(version)
                 self._pipeline = Pipeline.from_json(norm_data.decode())
                 logger.debug("Loaded normalizer pipeline for version %s", version)
-            except (KeyError, NotImplementedError):
+            except KeyError:
                 # No persisted normalizer — start fresh
                 self._pipeline = build_pipeline(self._config)
                 logger.debug(

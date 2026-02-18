@@ -59,7 +59,7 @@ def test_bwd_random_reduces_imbalance():
     """Test that BWDRandom achieves lower imbalance than pure randomization on average"""
     n_test = 1000
     d_test = 5
-    n_runs = 5
+    n_runs = 20
 
     bwd_norms = []
     rand_norms = []
@@ -68,8 +68,8 @@ def test_bwd_random_reduces_imbalance():
         rng_test = default_rng(10000 + seed)
         X_test = rng_test.normal(size=(n_test, d_test))
 
-        # BWDRandom assignments
-        balancer_test = BWDRandom(N=n_test, D=d_test)
+        # BWDRandom assignments — use instance seed for determinism
+        balancer_test = BWDRandom(N=n_test, D=d_test, seed=20000 + seed)
         imbalance_bwd = np.zeros(d_test)
 
         for x in X_test:

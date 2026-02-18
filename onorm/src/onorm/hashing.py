@@ -1,4 +1,6 @@
+import hashlib
 import json
+import struct
 from typing import Any
 
 import numpy as np
@@ -84,7 +86,8 @@ class FeatureHasher(Normalizer):
     def _hash_pair(self, key: tuple[int, ...]) -> tuple[int, int]:
         """Hash a key to a (bucket, sign) pair.
 
-        Uses Python's built-in hash with seed mixing for deterministic results.
+        Uses a deterministic hash (SHA-256) that is independent of
+        PYTHONHASHSEED, ensuring consistent results across processes.
 
         Parameters
         ----------
@@ -96,7 +99,8 @@ class FeatureHasher(Normalizer):
         tuple[int, int]
             (bucket_index, sign) where sign is +1 or -1.
         """
-        h = hash(key + (self.seed,))
+        packed = struct.pack(f">{len(key) + 1}q", *key, self.seed)
+        h = int.from_bytes(hashlib.sha256(packed).digest()[:8], "big")
         bucket = h % self.n_features_out
         sign = 1 if (h // self.n_features_out) % 2 == 0 else -1
         return bucket, sign

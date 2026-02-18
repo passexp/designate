@@ -12,6 +12,7 @@ from typing import Any
 import numpy as np
 
 from .base import BaseModel
+from .thompson_sampling import _restore_rng_state, _serialize_rng_state
 
 logger = logging.getLogger(__name__)
 
@@ -43,8 +44,7 @@ class DoubleThompsonSamplingModel(BaseModel):
         self.t: int = 0
         self.treatment_labels: list[str] = []
 
-        if seed is not None:
-            np.random.seed(seed)
+        self._rng = np.random.default_rng(seed)
 
     def train(
         self,
@@ -196,6 +196,7 @@ class DoubleThompsonSamplingModel(BaseModel):
                 "t": self.t,
                 "is_trained": self._is_trained,
                 "n_training_samples": self.metadata.n_training_samples,
+                "rng_state": _serialize_rng_state(self._rng),
             },
         }
 
@@ -221,6 +222,8 @@ class DoubleThompsonSamplingModel(BaseModel):
         instance.losses = np.array(state["losses"])
         instance.t = state["t"]
         instance._is_trained = state["is_trained"]
+        if "rng_state" in state:
+            _restore_rng_state(instance._rng, state["rng_state"])
         if instance._is_trained:
             instance._update_metadata(state["n_training_samples"])
 
@@ -276,13 +279,13 @@ class DoubleThompsonSamplingModel(BaseModel):
         win_counts = np.sum(sampled > 0.5, axis=1)[candidates]
 
         final = candidates[win_counts == np.max(win_counts)]
-        return np.random.choice(final)
+        return self._rng.choice(final)
 
     def _select_second_arm(self, arm1: int) -> int:
         """Phase 2: Select second candidate based on first."""
         prefs = np.array(
             [
-                np.random.beta(self.wins[j, arm1], self.losses[j, arm1]) if j != arm1 else 0
+                self._rng.beta(self.wins[j, arm1], self.losses[j, arm1]) if j != arm1 else 0
                 for j in range(self.K)
             ]
         )
@@ -309,7 +312,7 @@ class DoubleThompsonSamplingModel(BaseModel):
 
         for i in range(self.K):
             for j in range(i + 1, self.K):
-                p = np.random.beta(self.wins[i, j], self.losses[i, j])
+                p = self._rng.beta(self.wins[i, j], self.losses[i, j])
                 sampled[i, j] = p
                 sampled[j, i] = 1 - p
 
