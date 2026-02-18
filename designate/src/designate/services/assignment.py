@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import random
 from typing import Any
 
 import numpy as np
@@ -125,13 +124,10 @@ class AssignmentService:
             for i, name in enumerate(self._normalizable_names):
                 processed[name] = float(x_norm[i])
 
-        # Compute probabilities
-        probs = self._model.compute_treatment_probs(processed)
-
-        # Sample treatment
-        treatments = list(probs.keys())
-        weights = [probs[t] for t in treatments]
-        treatment = random.choices(treatments, weights=weights, k=1)[0]
+        # Assign treatment — models that couple assignment with state
+        # update (BWD) override assign_treatment directly; bandit models
+        # use the default compute_treatment_probs → random.choices path.
+        treatment = self._model.assign_treatment(processed)
 
         # Persist
         self._db.upsert_participant(
@@ -140,7 +136,6 @@ class AssignmentService:
                 "raw_data": covariates,
                 "processed_data": processed,
                 "treatment": treatment,
-                "assignment_probs": probs,
                 "model_version": self._model_version,
             },
         )

@@ -184,7 +184,7 @@ class BWD:
         """
         return {
             "N": self.N,
-            "D": self.D,
+            "D": self.D - int(self.intercept),
             "delta": self.delta,
             "q": self.q,
             "intercept": self.intercept,
