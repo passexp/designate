@@ -9,7 +9,8 @@ from typing import Any
 
 from designate.config.schema import ExperimentConfig
 from designate.db.base import DatabaseBackend
-from designate.models import get_model_class, model_from_dict
+from designate.models import get_model_class
+from designate.models.serialization import deserialize_model, serialize_model
 from designate.storage.base import StorageBackend
 
 logger = logging.getLogger(__name__)
@@ -65,8 +66,8 @@ class ModelUpdateService:
         model = model_cls(**self._config.model.hyperparameters)
         model.train(covariates=covariates, treatments=treatments, responses=responses)
 
-        # Persist as JSON via to_dict
-        self._storage.save_model(version, json.dumps(model.to_dict()).encode())
+        # Persist via envelope serialization
+        self._storage.save_model(version, serialize_model(model))
         self._db.insert_checkpoint(version_time)
 
         logger.info(
@@ -100,7 +101,7 @@ class ModelUpdateService:
             return self.train()
 
         data = self._storage.load_model(latest_version)
-        model = model_from_dict(json.loads(data))
+        model = deserialize_model(data)
 
         version_time = datetime.now(UTC)
         version = f"v{version_time.strftime('%Y%m%dT%H%M%S')}"
@@ -140,7 +141,7 @@ class ModelUpdateService:
             return self.train()
 
         # Persist updated model
-        self._storage.save_model(version, json.dumps(model.to_dict()).encode())
+        self._storage.save_model(version, serialize_model(model))
         self._db.insert_checkpoint(version_time)
 
         logger.info(

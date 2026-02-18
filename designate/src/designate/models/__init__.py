@@ -5,6 +5,7 @@ from typing import Any
 from designate.models.base import BaseModel, ModelMetadata
 from designate.models.dts import DoubleThompsonSamplingModel
 from designate.models.fixed import FixedProbabilityModel
+from designate.models.serialization import deserialize_model, peek_envelope, serialize_model
 from designate.models.thompson_sampling import ThompsonSamplingModel
 
 _MODEL_REGISTRY: dict[str, type[BaseModel]] = {
@@ -80,7 +81,10 @@ __all__ = [
     "FixedProbabilityModel",
     "ModelMetadata",
     "ThompsonSamplingModel",
+    "deserialize_model",
     "get_model_class",
     "model_from_dict",
+    "peek_envelope",
     "register_model",
+    "serialize_model",
 ]
