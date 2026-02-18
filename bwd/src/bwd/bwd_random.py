@@ -2,9 +2,10 @@
 
 import numpy as np
 
+from .bwd import _restore_rng_state, _serialize_rng_state
 from .exceptions import SampleSizeExpendedError
 
-SERIALIZED_ATTRIBUTES = ["N", "D", "delta", "q", "intercept", "phi"]
+SERIALIZED_ATTRIBUTES = ["N", "D", "delta", "q", "intercept", "phi", "seed"]
 
 
 class BWDRandom:
@@ -33,6 +34,7 @@ class BWDRandom:
         q: float = 0.5,
         intercept: bool = True,
         phi: float = 1,
+        seed: int | None = None,
     ) -> None:
         """
         Parameters
@@ -50,6 +52,8 @@ class BWDRandom:
         phi : float, optional
             Robustness parameter. A value of 1 focuses entirely on balance, while a value
             approaching zero does pure randomization, by default 1
+        seed : int or None, optional
+            Random seed for reproducibility, by default None
         """
         self.q = q
         self.intercept = intercept
@@ -60,6 +64,8 @@ class BWDRandom:
         self.value_plus = 2 * (1 - self.q)
         self.value_minus = -2 * self.q
         self.phi = phi
+        self.seed = seed
+        self._rng = np.random.default_rng(seed)
         self.reset()
 
     def set_alpha(self, N: int) -> None:
@@ -102,7 +108,7 @@ class BWDRandom:
 
         p_i = self.q * (1 - self.phi * dot / self.alpha)
 
-        if np.random.rand() < p_i:
+        if self._rng.random() < p_i:
             value = self.value_plus
             assignment = 1
         else:
@@ -147,6 +153,7 @@ class BWDRandom:
             "q": self.q,
             "intercept": self.intercept,
             "phi": self.phi,
+            "seed": self.seed,
         }
 
     @property
@@ -158,9 +165,12 @@ class BWDRandom:
         dict
             Dictionary containing w_i and iterations
         """
-        return {"w_i": self.w_i, "iterations": self.iterations}
+        state = {"w_i": self.w_i, "iterations": self.iterations}
+        if self.seed is not None:
+            state["rng_state"] = _serialize_rng_state(self._rng)
+        return state
 
-    def update_state(self, w_i, iterations):
+    def update_state(self, w_i, iterations, rng_state=None):
         """Update the state of the balancer
 
         Parameters
@@ -169,9 +179,13 @@ class BWDRandom:
             Current imbalance vector
         iterations : int
             Current iteration count
+        rng_state : dict, optional
+            Serialized RNG state for reproducibility
         """
         self.w_i = np.array(w_i)
         self.iterations = iterations
+        if rng_state is not None:
+            _restore_rng_state(self._rng, rng_state)
 
     def reset(self):
         """Reset the balancer to initial state
