@@ -20,6 +20,7 @@ class FilesystemStorage(StorageBackend):
     """
 
     MODEL_FILENAME = "model.bin"
+    NORMALIZER_FILENAME = "normalizer.json"
 
     def __init__(self, root_dir: str | Path) -> None:
         self._root = Path(root_dir)
@@ -48,3 +49,14 @@ class FilesystemStorage(StorageBackend):
             for d in self._root.iterdir()
             if d.is_dir() and (d / self.MODEL_FILENAME).exists()
         )
+
+    def save_normalizer(self, version: str, data: bytes) -> None:
+        version_dir = self._root / version
+        version_dir.mkdir(parents=True, exist_ok=True)
+        (version_dir / self.NORMALIZER_FILENAME).write_bytes(data)
+
+    def load_normalizer(self, version: str) -> bytes:
+        path = self._root / version / self.NORMALIZER_FILENAME
+        if not path.exists():
+            raise KeyError(version)
+        return path.read_bytes()
