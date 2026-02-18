@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 from datetime import UTC, datetime
 from typing import Any
@@ -125,8 +124,6 @@ class ModelUpdateService:
         try:
             for row in rows:
                 processed = row["processed_data"]
-                if isinstance(processed, str):
-                    processed = json.loads(processed)
                 model.partial_fit(
                     covariates=processed,
                     treatment=row.get("treatment", "unknown"),
@@ -163,8 +160,6 @@ def _prepare_training_data(
 
     for row in rows:
         processed = row["processed_data"]
-        if isinstance(processed, str):
-            processed = json.loads(processed)
 
         for key, value in processed.items():
             covariates.setdefault(key, []).append(value)
