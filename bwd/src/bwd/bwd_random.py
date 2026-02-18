@@ -2,6 +2,7 @@
 
 import numpy as np
 
+from .bwd import _restore_rng_state, _serialize_rng_state
 from .exceptions import SampleSizeExpendedError
 
 SERIALIZED_ATTRIBUTES = ["N", "D", "delta", "q", "intercept", "phi", "seed"]
@@ -164,9 +165,12 @@ class BWDRandom:
         dict
             Dictionary containing w_i and iterations
         """
-        return {"w_i": self.w_i, "iterations": self.iterations}
+        state = {"w_i": self.w_i, "iterations": self.iterations}
+        if self.seed is not None:
+            state["rng_state"] = _serialize_rng_state(self._rng)
+        return state
 
-    def update_state(self, w_i, iterations):
+    def update_state(self, w_i, iterations, rng_state=None):
         """Update the state of the balancer
 
         Parameters
@@ -175,9 +179,13 @@ class BWDRandom:
             Current imbalance vector
         iterations : int
             Current iteration count
+        rng_state : dict, optional
+            Serialized RNG state for reproducibility
         """
         self.w_i = np.array(w_i)
         self.iterations = iterations
+        if rng_state is not None:
+            _restore_rng_state(self._rng, rng_state)
 
     def reset(self):
         """Reset the balancer to initial state
