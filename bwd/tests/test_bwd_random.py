@@ -68,9 +68,8 @@ def test_bwd_random_reduces_imbalance():
         rng_test = default_rng(10000 + seed)
         X_test = rng_test.normal(size=(n_test, d_test))
 
-        # BWDRandom assignments — seed global RNG for determinism
-        np.random.seed(20000 + seed)
-        balancer_test = BWDRandom(N=n_test, D=d_test)
+        # BWDRandom assignments — use instance seed for determinism
+        balancer_test = BWDRandom(N=n_test, D=d_test, seed=20000 + seed)
         imbalance_bwd = np.zeros(d_test)
 
         for x in X_test:

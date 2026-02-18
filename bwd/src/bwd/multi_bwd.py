@@ -37,6 +37,7 @@ class MultiBWD:
         q: float | Iterable[float] = 0.5,
         intercept: bool = True,
         phi: float = 1.0,
+        seed: int | None = None,
     ):
         """
         Parameters
@@ -55,12 +56,17 @@ class MultiBWD:
         phi : float, optional
             Robustness parameter. A value of 1 focuses entirely on balance, while a value
             approaching zero does pure randomization, by default 1.0
+        seed : int or None, optional
+            Random seed for reproducibility. Child BWD nodes get deterministic
+            derived seeds, by default None
         """
         self.N = N
         self.D = D
         self.delta = delta
         self.intercept = intercept
         self.phi = phi
+        self.seed = seed
+        self._child_rng = np.random.default_rng(seed)
 
         if isinstance(q, float):
             q = q if q < 0.5 else 1 - q
@@ -122,8 +128,10 @@ class MultiBWD:
                 left_weight = self.weights[left]
                 right_weight = self.weights[right]
                 pr_right = right_weight / (left_weight + right_weight)
+                child_seed = int(self._child_rng.integers(2**31)) if seed is not None else None
                 self.nodes[parent] = BWD(
-                    N=N, D=D, intercept=intercept, delta=delta, q=pr_right, phi=phi
+                    N=N, D=D, intercept=intercept, delta=delta, q=pr_right, phi=phi,
+                    seed=child_seed,
                 )
                 self.weights[parent] = left_weight + right_weight
 
@@ -184,6 +192,7 @@ class MultiBWD:
             "q": self.qs,
             "intercept": self.intercept,
             "phi": self.phi,
+            "seed": self.seed,
         }
 
     @property

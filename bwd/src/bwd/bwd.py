@@ -4,7 +4,7 @@ import numpy as np
 
 from .exceptions import SampleSizeExpendedError
 
-SERIALIZED_ATTRIBUTES = ["N", "D", "delta", "q", "intercept", "phi"]
+SERIALIZED_ATTRIBUTES = ["N", "D", "delta", "q", "intercept", "phi", "seed"]
 
 
 class BWD:
@@ -48,6 +48,7 @@ class BWD:
         q: float = 0.5,
         intercept: bool = True,
         phi: float = 1,
+        seed: int | None = None,
     ) -> None:
         """
         Parameters
@@ -65,6 +66,8 @@ class BWD:
         phi : float, optional
             Robustness parameter. A value of 1 focuses entirely on balance, while a value
             approaching zero does pure randomization, by default 1
+        seed : int or None, optional
+            Random seed for reproducibility, by default None
         """
         self.q = q
         self.intercept = intercept
@@ -74,6 +77,8 @@ class BWD:
         self.value_plus = 2 * (1 - self.q)
         self.value_minus = -2 * self.q
         self.phi = phi
+        self.seed = seed
+        self._rng = np.random.default_rng(seed)
         self.reset()
 
     def set_alpha(self, N: int) -> None:
@@ -116,7 +121,7 @@ class BWD:
 
         p_i = self.q * (1 - self.phi * dot / self.alpha)
 
-        if np.random.rand() < p_i:
+        if self._rng.random() < p_i:
             value = self.value_plus
             assignment = 1
         else:
@@ -161,6 +166,7 @@ class BWD:
             "q": self.q,
             "intercept": self.intercept,
             "phi": self.phi,
+            "seed": self.seed,
         }
 
     @property
