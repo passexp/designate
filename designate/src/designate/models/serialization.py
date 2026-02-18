@@ -7,12 +7,7 @@ formats.
 
 Envelope structure::
 
-    {
-        "format_version": "1.0",
-        "format": "json",
-        "class": "ThompsonSamplingModel",
-        "payload": { ... }
-    }
+    {"format_version": "1.0", "format": "json", "class": "ThompsonSamplingModel", "payload": {...}}
 
 For ``format="json"`` the payload is the inline dict from ``to_dict()``.
 For binary formats (e.g. ``"joblib"``), the payload is a base64-encoded
@@ -66,7 +61,6 @@ def deserialize_model(data: bytes) -> BaseModel:
         KeyError: If the model class is not recognised.
         ValueError: If the envelope format is unsupported.
     """
-    from designate.models import model_from_dict
 
     parsed = json.loads(data)
     return deserialize_dict(parsed)

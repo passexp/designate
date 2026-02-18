@@ -7,7 +7,6 @@ import random
 from typing import Any
 
 import numpy as np
-from onorm import Pipeline
 
 from designate.config.schema import ExperimentConfig
 from designate.db.base import DatabaseBackend
@@ -15,6 +14,7 @@ from designate.models.base import BaseModel
 from designate.models.serialization import deserialize_model
 from designate.preprocessing import build_pipeline, get_normalizable_names, preprocess_covariates
 from designate.storage.base import StorageBackend
+from onorm import Pipeline
 
 logger = logging.getLogger(__name__)
 
@@ -90,7 +90,9 @@ class AssignmentService:
             except (KeyError, NotImplementedError):
                 # No persisted normalizer — start fresh
                 self._pipeline = build_pipeline(self._config)
-                logger.debug("No persisted normalizer for version %s, using fresh pipeline", version)
+                logger.debug(
+                    "No persisted normalizer for version %s, using fresh pipeline", version
+                )
 
         logger.info("Loaded model version %s (%s)", version, model.metadata.model_type)
 

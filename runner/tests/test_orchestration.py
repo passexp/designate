@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from designate.models.serialization import serialize_model
 from collections.abc import Generator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -18,6 +17,7 @@ from designate.config.schema import (
 )
 from designate.db.sqlite import SQLiteBackend
 from designate.models.fixed import FixedProbabilityModel
+from designate.models.serialization import serialize_model
 from designate.storage.memory import MemoryStorage
 from runner.config import RuntimeConfig
 from runner.orchestration import AsyncOrchestrator
