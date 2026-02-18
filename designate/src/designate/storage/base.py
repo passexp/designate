@@ -8,9 +8,9 @@ from abc import ABC, abstractmethod
 class StorageBackend(ABC):
     """Interface for storing and retrieving serialized model artifacts.
 
-    The primary interface stores model blobs (``save_model`` / ``load_model``).
-    Backends may optionally store auxiliary artifacts like normalizer pipelines
-    via ``save_normalizer`` / ``load_normalizer``.
+    Backends must implement storage for both model blobs
+    (``save_model`` / ``load_model``) and normalizer pipelines
+    (``save_normalizer`` / ``load_normalizer``).
     """
 
     @abstractmethod
@@ -44,6 +44,7 @@ class StorageBackend(ABC):
     def list_versions(self) -> list[str]:
         """Return all stored version identifiers, sorted oldest to newest."""
 
+    @abstractmethod
     def save_normalizer(self, version: str, data: bytes) -> None:
         """Save a serialized normalizer pipeline alongside a model version.
 
@@ -51,8 +52,8 @@ class StorageBackend(ABC):
             version: Version identifier (should match a model version).
             data: Serialized normalizer bytes (typically JSON).
         """
-        raise NotImplementedError
 
+    @abstractmethod
     def load_normalizer(self, version: str) -> bytes:
         """Load a serialized normalizer pipeline for a model version.
 
@@ -65,4 +66,3 @@ class StorageBackend(ABC):
         Raises:
             KeyError: If the version or normalizer does not exist.
         """
-        raise NotImplementedError
