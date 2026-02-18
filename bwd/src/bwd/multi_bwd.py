@@ -130,7 +130,12 @@ class MultiBWD:
                 pr_right = right_weight / (left_weight + right_weight)
                 child_seed = int(self._child_rng.integers(2**31)) if seed is not None else None
                 self.nodes[parent] = BWD(
-                    N=N, D=D, intercept=intercept, delta=delta, q=pr_right, phi=phi,
+                    N=N,
+                    D=D,
+                    intercept=intercept,
+                    delta=delta,
+                    q=pr_right,
+                    phi=phi,
                     seed=child_seed,
                 )
                 self.weights[parent] = left_weight + right_weight
