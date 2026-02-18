@@ -6,7 +6,6 @@ and exploitation through confidence bounds and Thompson sampling.
 """
 
 import logging
-import pickle
 from datetime import UTC, datetime
 from typing import Any
 
@@ -18,8 +17,7 @@ logger = logging.getLogger(__name__)
 
 
 class DoubleThompsonSamplingModel(BaseModel):
-    """
-    Double Thompson Sampling for adaptive pairwise comparisons.
+    """Double Thompson Sampling for adaptive pairwise comparisons.
 
     Two-phase algorithm:
     1. Select first candidate using confidence bounds
@@ -64,6 +62,7 @@ class DoubleThompsonSamplingModel(BaseModel):
         self.K = len(self.treatment_labels)
         self.wins = np.ones((self.K, self.K))  # Beta(1,1) priors
         self.losses = np.ones((self.K, self.K))
+        self.t = 0
 
         # Create treatment index mapping
         idx_map = {t: i for i, t in enumerate(self.treatment_labels)}
@@ -82,6 +81,8 @@ class DoubleThompsonSamplingModel(BaseModel):
             elif responses[i + 1] > responses[i]:
                 self._update_wins(idx2, idx1)
 
+            self.t += 1
+
         # Update metadata
         self._update_metadata(len(treatments) // 2)
         self._is_trained = True
@@ -90,21 +91,78 @@ class DoubleThompsonSamplingModel(BaseModel):
             f"DTS trained: {self.K} treatments, {self.metadata.n_training_samples} comparisons"
         )
 
+    def partial_fit(
+        self,
+        covariates: dict[str, Any],
+        treatment: str,
+        response: Any = None,
+    ) -> None:
+        """Update with a single pairwise comparison result.
+
+        For DTS, ``treatment`` should be a string like ``"A,B"`` encoding
+        the pair, and ``response`` should be ``1`` if the first arm won,
+        ``-1`` if the second arm won, or ``0`` for a tie.
+
+        Args:
+            covariates: Ignored.
+            treatment: Comma-separated pair, e.g. ``"A,B"``.
+            response: ``1`` (first wins), ``-1`` (second wins), ``0`` (tie).
+        """
+        if response is None:
+            raise ValueError("DTS partial_fit requires a response (1, -1, or 0)")
+
+        parts = treatment.split(",")
+        if len(parts) != 2:
+            raise ValueError(f"Expected comma-separated pair, got {treatment!r}")
+        arm_a, arm_b = parts[0].strip(), parts[1].strip()
+
+        # Auto-init or expand treatment set
+        new_labels = sorted(set(self.treatment_labels) | {arm_a, arm_b})
+        if new_labels != self.treatment_labels:
+            self._expand_to_labels(new_labels)
+
+        idx_map = {t: i for i, t in enumerate(self.treatment_labels)}
+        idx_a, idx_b = idx_map[arm_a], idx_map[arm_b]
+
+        result = int(response)
+        if result > 0:
+            self._update_wins(idx_a, idx_b)
+        elif result < 0:
+            self._update_wins(idx_b, idx_a)
+
+        self.t += 1
+        self.metadata.n_training_samples += 1
+        self._is_trained = True
+
+    def _expand_to_labels(self, new_labels: list[str]) -> None:
+        """Expand win/loss matrices to accommodate new treatment labels."""
+        old_k = self.K
+        new_k = len(new_labels)
+        old_idx = {t: i for i, t in enumerate(self.treatment_labels)}
+
+        new_wins = np.ones((new_k, new_k))
+        new_losses = np.ones((new_k, new_k))
+
+        # Copy existing data into new positions
+        for old_label, old_i in old_idx.items():
+            new_i = new_labels.index(old_label)
+            for old_label2, old_j in old_idx.items():
+                new_j = new_labels.index(old_label2)
+                new_wins[new_i, new_j] = self.wins[old_i, old_j] if old_k > 0 else 1.0
+                new_losses[new_i, new_j] = self.losses[old_i, old_j] if old_k > 0 else 1.0
+
+        self.treatment_labels = new_labels
+        self.K = new_k
+        self.wins = new_wins
+        self.losses = new_losses
+
     def compute_treatment_probs(self, processed_covariates: dict[str, Any]) -> dict[str, float]:
         """Compute treatment selection probabilities."""
         if not self._is_trained:
             raise ValueError("Model must be trained first")
 
-        # Sample treatment pairs
         pair_counts = self._sample_pairs()
-
-        # Convert to individual treatment probabilities
-        probs = self._pairs_to_treatment_probs(pair_counts)
-
-        # Don't add metadata to probability dictionary
-        # Only return treatment probabilities
-
-        return probs
+        return self._pairs_to_treatment_probs(pair_counts)
 
     def get_pairwise_probabilities(self) -> dict[str, float]:
         """Get current pairwise win probability estimates."""
@@ -120,21 +178,53 @@ class DoubleThompsonSamplingModel(BaseModel):
             if i != j
         }
 
-    def save(self, filepath: str) -> None:
-        """Save model to disk."""
-        if not self._is_trained:
-            raise RuntimeError("Cannot save untrained model")
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize to a dictionary."""
+        return {
+            "version": "1.0",
+            "class": "DoubleThompsonSamplingModel",
+            "config": {
+                "alpha": self.alpha,
+                "n_mc": self.n_mc,
+                "seed": self.seed,
+            },
+            "state": {
+                "K": self.K,
+                "treatment_labels": self.treatment_labels,
+                "wins": self.wins.tolist(),
+                "losses": self.losses.tolist(),
+                "t": self.t,
+                "is_trained": self._is_trained,
+                "n_training_samples": self.metadata.n_training_samples,
+            },
+        }
 
-        with open(filepath, "wb") as f:
-            pickle.dump(self, f)
-        logger.info(f"DTS model saved to {filepath}")
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "DoubleThompsonSamplingModel":
+        """Reconstruct from a dictionary."""
+        if data.get("class") != "DoubleThompsonSamplingModel":
+            raise ValueError(
+                f"Cannot deserialize {data.get('class')} as DoubleThompsonSamplingModel"
+            )
 
-    def load(self, filepath: str) -> None:
-        """Load model from disk."""
-        with open(filepath, "rb") as f:
-            loaded = pickle.load(f)
-        self.__dict__.update(loaded.__dict__)
-        logger.info(f"DTS model loaded from {filepath}")
+        config = data["config"]
+        instance = cls(
+            alpha=config["alpha"],
+            n_mc=config["n_mc"],
+            seed=config["seed"],
+        )
+
+        state = data["state"]
+        instance.K = state["K"]
+        instance.treatment_labels = state["treatment_labels"]
+        instance.wins = np.array(state["wins"])
+        instance.losses = np.array(state["losses"])
+        instance.t = state["t"]
+        instance._is_trained = state["is_trained"]
+        if instance._is_trained:
+            instance._update_metadata(state["n_training_samples"])
+
+        return instance
 
     # --- Private helper methods ---
 
@@ -172,7 +262,6 @@ class DoubleThompsonSamplingModel(BaseModel):
 
     def _select_first_arm(self) -> int:
         """Phase 1: Select first candidate using confidence bounds."""
-        # Calculate confidence bounds
         win_rates = self.wins / (self.wins + self.losses)
         n_comps = np.maximum(self.wins + self.losses, 1e-10)
         conf_width = np.sqrt(self.alpha * np.log(max(self.t, 1)) / n_comps)
@@ -180,11 +269,9 @@ class DoubleThompsonSamplingModel(BaseModel):
         upper = win_rates + conf_width
         np.fill_diagonal(upper, 0)
 
-        # Find candidates with highest average upper bound
         zeta = np.mean(upper > 0.5, axis=1)
         candidates = np.where(zeta == np.max(zeta))[0]
 
-        # Thompson sampling among candidates
         sampled = self._sample_beta_matrix()
         win_counts = np.sum(sampled > 0.5, axis=1)[candidates]
 
@@ -193,7 +280,6 @@ class DoubleThompsonSamplingModel(BaseModel):
 
     def _select_second_arm(self, arm1: int) -> int:
         """Phase 2: Select second candidate based on first."""
-        # Sample preferences for arm1 (match R implementation exactly)
         prefs = np.array(
             [
                 np.random.beta(self.wins[j, arm1], self.losses[j, arm1]) if j != arm1 else 0
@@ -201,7 +287,6 @@ class DoubleThompsonSamplingModel(BaseModel):
             ]
         )
 
-        # Find competitive candidates (lower bound < 0.5)
         win_rates = self.wins / (self.wins + self.losses)
         n_comps = np.maximum(self.wins + self.losses, 1e-10)
         conf_width = np.sqrt(self.alpha * np.log(max(self.t, 1)) / n_comps)
@@ -212,7 +297,6 @@ class DoubleThompsonSamplingModel(BaseModel):
         if len(candidates) == 0:
             candidates = np.arange(self.K)[np.arange(self.K) != arm1]
 
-        # Select candidate with highest sampled preference
         if len(candidates) > 0:
             best = candidates[np.argmax(prefs[candidates])]
             return best
@@ -225,7 +309,6 @@ class DoubleThompsonSamplingModel(BaseModel):
 
         for i in range(self.K):
             for j in range(i + 1, self.K):
-                # Match R implementation exactly: use raw wins/losses without +1
                 p = np.random.beta(self.wins[i, j], self.losses[i, j])
                 sampled[i, j] = p
                 sampled[j, i] = 1 - p
@@ -234,7 +317,6 @@ class DoubleThompsonSamplingModel(BaseModel):
 
     def _pairs_to_treatment_probs(self, pair_counts: np.ndarray) -> dict[str, float]:
         """Convert pair selection counts to treatment probabilities."""
-        # Sum appearances in selected pairs
         individual = np.zeros(self.K)
         total = np.sum(pair_counts)
 
@@ -246,7 +328,6 @@ class DoubleThompsonSamplingModel(BaseModel):
                         individual[i] += prob / 2
                         individual[j] += prob / 2
 
-        # Normalize
         if np.sum(individual) > 0:
             individual /= np.sum(individual)
         else:

@@ -72,13 +72,13 @@ async def lifespan(app: FastAPI):
 
     # Seed an initial model if none exist
     if storage.get_latest_version() is None:
-        import pickle
+        import json
 
         from designate.models import get_model_class
 
         model_cls = get_model_class(experiment.model.type)
         model = model_cls(**experiment.model.hyperparameters)
-        storage.save_model("v00000000T000000", pickle.dumps(model))
+        storage.save_model("v00000000T000000", json.dumps(model.to_dict()).encode())
         logger.info("Seeded initial model v00000000T000000")
 
     await orch.start()

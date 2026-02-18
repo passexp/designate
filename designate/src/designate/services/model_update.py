@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import json
 import logging
-import pickle
 from datetime import UTC, datetime
 from typing import Any
 
 from designate.config.schema import ExperimentConfig
 from designate.db.base import DatabaseBackend
-from designate.models import get_model_class
+from designate.models import get_model_class, model_from_dict
 from designate.storage.base import StorageBackend
 
 logger = logging.getLogger(__name__)
@@ -20,7 +19,7 @@ class ModelUpdateService:
     """Train models from database data and persist to storage.
 
     This service is **synchronous** — the runner decides when to call
-    ``train()`` or ``batch_update()`` (e.g. in response to a
+    ``train()`` or ``incremental_update()`` (e.g. in response to a
     ``MonitorAction``).
 
     Args:
@@ -66,8 +65,8 @@ class ModelUpdateService:
         model = model_cls(**self._config.model.hyperparameters)
         model.train(covariates=covariates, treatments=treatments, responses=responses)
 
-        # Persist
-        self._storage.save_model(version, pickle.dumps(model))
+        # Persist as JSON via to_dict
+        self._storage.save_model(version, json.dumps(model.to_dict()).encode())
         self._db.insert_checkpoint(version_time)
 
         logger.info(
@@ -79,9 +78,14 @@ class ModelUpdateService:
         return version
 
     def batch_update(self) -> str:
-        """Incremental update: retrain on data since last checkpoint.
+        """Incremental update using partial_fit on the existing model.
 
-        Falls back to full retrain if no prior checkpoint exists.
+        Loads the latest model from storage, calls ``partial_fit()`` for
+        each new observation since the last checkpoint, and saves the
+        updated model as a new version.
+
+        Falls back to full retrain if no prior checkpoint or model exists,
+        or if the model does not support ``partial_fit``.
 
         Returns:
             The new version string.
@@ -89,6 +93,14 @@ class ModelUpdateService:
         last_checkpoint = self._db.get_latest_checkpoint()
         if last_checkpoint is None:
             return self.train()
+
+        # Load existing model
+        latest_version = self._storage.get_latest_version()
+        if latest_version is None:
+            return self.train()
+
+        data = self._storage.load_model(latest_version)
+        model = model_from_dict(json.loads(data))
 
         version_time = datetime.now(UTC)
         version = f"v{version_time.strftime('%Y%m%dT%H%M%S')}"
@@ -108,19 +120,31 @@ class ModelUpdateService:
             msg = "No new data since last checkpoint"
             raise RuntimeError(msg)
 
-        covariates, treatments, responses = _prepare_training_data(rows)
+        # Try incremental update via partial_fit
+        try:
+            for row in rows:
+                processed = row["processed_data"]
+                if isinstance(processed, str):
+                    processed = json.loads(processed)
+                model.partial_fit(
+                    covariates=processed,
+                    treatment=row.get("treatment", "unknown"),
+                    response=row.get("response"),
+                )
+        except NotImplementedError:
+            # Model doesn't support partial_fit — fall back to full retrain
+            logger.info(
+                "Model %s does not support partial_fit, falling back to full retrain",
+                self._config.model.type,
+            )
+            return self.train()
 
-        # Instantiate and train (batch update still produces a new model)
-        model_cls = get_model_class(self._config.model.type)
-        model = model_cls(**self._config.model.hyperparameters)
-        model.train(covariates=covariates, treatments=treatments, responses=responses)
-
-        # Persist
-        self._storage.save_model(version, pickle.dumps(model))
+        # Persist updated model
+        self._storage.save_model(version, json.dumps(model.to_dict()).encode())
         self._db.insert_checkpoint(version_time)
 
         logger.info(
-            "Batch-updated %s model version %s on %d new samples",
+            "Incrementally updated %s model version %s with %d new observations",
             self._config.model.type,
             version,
             len(rows),

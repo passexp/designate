@@ -7,7 +7,7 @@ Flow: load config → construct services (SQLite + MemoryStorage) →
 
 from __future__ import annotations
 
-import pickle
+import json
 from collections.abc import Generator
 from datetime import UTC, datetime
 
@@ -91,7 +91,7 @@ def _seed_model(storage: MemoryStorage, treatments: list[str] | None = None) -> 
         treatments = ["A", "B"]
     model = FixedProbabilityModel(treatments=treatments)
     version = "v20260101T000000"
-    storage.save_model(version, pickle.dumps(model))
+    storage.save_model(version, json.dumps(model.to_dict()).encode())
     return version
 
 
@@ -246,7 +246,7 @@ class TestCrossPackageFlow:
     def test_preprocess_then_assign(self, rich_config, db, storage):
         """Config with normalization + categoricals goes through full assignment."""
         model = FixedProbabilityModel(treatments=["control", "treatment"])
-        storage.save_model("v20260101T000000", pickle.dumps(model))
+        storage.save_model("v20260101T000000", json.dumps(model.to_dict()).encode())
 
         svc = AssignmentService(rich_config, db, storage)
         svc.load_model()
@@ -267,7 +267,7 @@ class TestCrossPackageFlow:
     def test_multi_participant_with_varied_covariates(self, rich_config, db, storage):
         """Multiple participants with different covariate values."""
         model = FixedProbabilityModel(treatments=["control", "treatment"])
-        storage.save_model("v20260101T000000", pickle.dumps(model))
+        storage.save_model("v20260101T000000", json.dumps(model.to_dict()).encode())
 
         svc = AssignmentService(rich_config, db, storage)
         svc.load_model()
@@ -307,7 +307,9 @@ class TestCrossPackageFlow:
 
         # Load from storage and verify it's a valid model
         data = storage.load_model(version)
-        model = pickle.loads(data)  # noqa: S301
+        from designate.models import model_from_dict
+
+        model = model_from_dict(json.loads(data))
         assert isinstance(model, FixedProbabilityModel)
         probs = model.compute_treatment_probs({"age": 30.0})
         assert set(probs.keys()) == {"A", "B"}
@@ -319,7 +321,7 @@ class TestCrossPackageFlow:
 
         for ts in ["20260201T000000", "20260301T000000"]:
             model = FixedProbabilityModel(treatments=["A", "B"])
-            storage.save_model(f"v{ts}", pickle.dumps(model))
+            storage.save_model(f"v{ts}", json.dumps(model.to_dict()).encode())
 
         versions = storage.list_versions()
         assert versions == ["v20260101T000000", "v20260201T000000", "v20260301T000000"]
