@@ -7,7 +7,7 @@ Uses TestClient with in-memory SQLite and MemoryStorage.
 
 from __future__ import annotations
 
-import pickle
+import json
 import sqlite3
 from pathlib import Path
 
@@ -51,7 +51,7 @@ def _make_test_app():
 
     storage = MemoryStorage()
     model = FixedProbabilityModel(treatments=["control", "treatment"])
-    storage.save_model("v20260101T000000", pickle.dumps(model))
+    storage.save_model("v20260101T000000", json.dumps(model.to_dict()).encode())
 
     runtime = RuntimeConfig(
         config_path=Path("/tmp/test.yaml"),

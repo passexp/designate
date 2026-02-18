@@ -47,7 +47,7 @@ The Docker Compose setup overrides this to point at the bundled PostgreSQL servi
 
 ### `STORAGE_PATH`
 
-Directory where model artifacts (pickled model state) are stored. Each model version is a separate file named by its version timestamp.
+Directory where model artifacts (JSON model state) are stored. Each model version is a separate file named by its version timestamp.
 
 In Docker, this is backed by a named volume at `/data/model_storage`.
 

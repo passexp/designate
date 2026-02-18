@@ -1,5 +1,7 @@
 """Treatment assignment models."""
 
+from typing import Any
+
 from designate.models.base import BaseModel, ModelMetadata
 from designate.models.dts import DoubleThompsonSamplingModel
 from designate.models.fixed import FixedProbabilityModel
@@ -9,6 +11,13 @@ _MODEL_REGISTRY: dict[str, type[BaseModel]] = {
     "fixed_probability": FixedProbabilityModel,
     "double_thompson_sampling": DoubleThompsonSamplingModel,
     "thompson_sampling": ThompsonSamplingModel,
+}
+
+# Mapping from class name (as written by to_dict) to concrete class.
+_CLASS_REGISTRY: dict[str, type[BaseModel]] = {
+    "FixedProbabilityModel": FixedProbabilityModel,
+    "DoubleThompsonSamplingModel": DoubleThompsonSamplingModel,
+    "ThompsonSamplingModel": ThompsonSamplingModel,
 }
 
 
@@ -39,6 +48,30 @@ def register_model(name: str, cls: type[BaseModel]) -> None:
         cls: A ``BaseModel`` subclass.
     """
     _MODEL_REGISTRY[name] = cls
+    _CLASS_REGISTRY[cls.__name__] = cls
+
+
+def model_from_dict(data: dict[str, Any]) -> BaseModel:
+    """Reconstruct a model from a ``to_dict()`` dictionary.
+
+    Dispatches to the correct ``from_dict`` classmethod based on the
+    ``"class"`` key in *data*.
+
+    Args:
+        data: Dictionary previously returned by ``BaseModel.to_dict()``.
+
+    Returns:
+        A fully restored model instance.
+
+    Raises:
+        KeyError: If the class name is not recognised.
+    """
+    class_name = data.get("class", "")
+    if class_name not in _CLASS_REGISTRY:
+        available = ", ".join(sorted(_CLASS_REGISTRY))
+        msg = f"Unknown model class {class_name!r}. Available: {available}"
+        raise KeyError(msg)
+    return _CLASS_REGISTRY[class_name].from_dict(data)
 
 
 __all__ = [
@@ -48,5 +81,6 @@ __all__ = [
     "ModelMetadata",
     "ThompsonSamplingModel",
     "get_model_class",
+    "model_from_dict",
     "register_model",
 ]

@@ -4,7 +4,6 @@ Fixed probability model.
 This model assigns treatments with pre-specified fixed probabilities.
 """
 
-import pickle
 from datetime import UTC, datetime
 from typing import Any
 
@@ -12,10 +11,9 @@ from .base import BaseModel, ModelMetadata
 
 
 class FixedProbabilityModel(BaseModel):
-    """
-    A model that assigns treatments with fixed, pre-specified probabilities.
+    """A model that assigns treatments with fixed, pre-specified probabilities.
 
-    This model is primarily useful for testing and debugging.
+    This model is primarily useful for A/B testing and infrastructure testing.
     """
 
     def __init__(
@@ -23,8 +21,7 @@ class FixedProbabilityModel(BaseModel):
         treatments: list[str] | None = None,
         treatment_probs: dict[str, float] | None = None,
     ):
-        """
-        Initialize with fixed probabilities.
+        """Initialize with fixed probabilities.
 
         Args:
             treatments: List of treatment labels.
@@ -35,37 +32,28 @@ class FixedProbabilityModel(BaseModel):
         """
         super().__init__()
 
-        # Set default treatments if not provided
         if treatments is None:
             treatments = ["Control", "Treatment1", "Treatment2"]
 
-        # Validate treatments list
         if not treatments or not isinstance(treatments, list):
             raise ValueError("treatments must be a non-empty list")
 
-        # Validate unique treatments
         if len(treatments) != len(set(treatments)):
             raise ValueError("treatments must contain unique values")
 
-        # Set treatment probabilities
         if treatment_probs is not None:
-            # Validate treatment_probs matches treatments
             if set(treatment_probs.keys()) != set(treatments):
                 raise ValueError(
                     f"treatment_probs keys {set(treatment_probs.keys())} "
                     f"must match treatments {set(treatments)}"
                 )
-
             self.treatment_probs = treatment_probs.copy()
         else:
-            # Default to equal probabilities
             prob = 1.0 / len(treatments)
             self.treatment_probs = {t: prob for t in treatments}
 
-        # Validate probabilities sum to 1.0
         self.validate_probabilities(self.treatment_probs)
 
-        # Update metadata
         self.metadata = ModelMetadata(
             version="initialized",
             trained_at=datetime.now(UTC),
@@ -87,45 +75,32 @@ class FixedProbabilityModel(BaseModel):
         responses: list[Any] | None = None,
         **kwargs,
     ) -> None:
-        """
-        No-op training for fixed probability model.
-
-        The FixedProbabilityModel doesn't need training as probabilities
-        are set at initialization. This method exists only to satisfy
-        the BaseModel interface.
-
-        Args:
-            covariates: Ignored.
-            treatments: Ignored.
-            responses: Ignored.
-            **kwargs: Ignored.
-        """
-        # Fixed probability model doesn't need training
-        # Probabilities are already set in __init__
+        """No-op — probabilities are set at initialization."""
         pass
 
     def compute_treatment_probs(self, processed_covariates: dict[str, Any]) -> dict[str, float]:
-        """
-        Return the fixed probabilities.
-
-        Args:
-            processed_covariates: Ignored for this model.
-
-        Returns:
-            The fixed probability dictionary.
-        """
+        """Return the fixed probabilities."""
         return self.treatment_probs.copy()
 
-    def save(self, filepath: str) -> None:
-        """Save the model to disk."""
-        with open(filepath, "wb") as f:
-            pickle.dump(self, f)
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize to a dictionary."""
+        return {
+            "version": "1.0",
+            "class": "FixedProbabilityModel",
+            "config": {
+                "treatments": list(self.treatment_probs.keys()),
+                "treatment_probs": self.treatment_probs.copy(),
+            },
+            "state": {},
+        }
 
-    def load(self, filepath: str) -> None:
-        """Load the model from disk."""
-        with open(filepath, "rb") as f:
-            loaded_model = pickle.load(f)
-
-        self.treatment_probs = loaded_model.treatment_probs
-        self.metadata = loaded_model.metadata
-        self._is_trained = loaded_model._is_trained
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "FixedProbabilityModel":
+        """Reconstruct from a dictionary."""
+        if data.get("class") != "FixedProbabilityModel":
+            raise ValueError(f"Cannot deserialize {data.get('class')} as FixedProbabilityModel")
+        config = data["config"]
+        return cls(
+            treatments=config["treatments"],
+            treatment_probs=config["treatment_probs"],
+        )

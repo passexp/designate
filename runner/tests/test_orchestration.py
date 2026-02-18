@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-import pickle
+import json
 from collections.abc import Generator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -74,7 +74,7 @@ def storage() -> MemoryStorage:
 def _seed_model(storage: MemoryStorage) -> str:
     model = FixedProbabilityModel(treatments=["A", "B"])
     version = "v20260101T000000"
-    storage.save_model(version, pickle.dumps(model))
+    storage.save_model(version, json.dumps(model.to_dict()).encode())
     return version
 
 
@@ -159,7 +159,7 @@ class TestAsyncOrchestrator:
 
             # Externally save a newer model
             newer = FixedProbabilityModel(treatments=["A", "B"])
-            storage.save_model("v20260201T000000", pickle.dumps(newer))
+            storage.save_model("v20260201T000000", json.dumps(newer.to_dict()).encode())
 
             # Wait for refresh loop
             await asyncio.sleep(0.5)

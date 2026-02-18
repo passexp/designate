@@ -5,7 +5,6 @@ Implements standard Thompson Sampling with Beta-Binomial conjugate posteriors
 for binary outcomes and a rescaled variant for bounded continuous outcomes.
 """
 
-import pickle
 from datetime import UTC, datetime
 from typing import Any
 
@@ -15,8 +14,7 @@ from .base import BaseModel
 
 
 class ThompsonSamplingModel(BaseModel):
-    """
-    Standard Thompson Sampling for adaptive treatment assignment.
+    """Standard Thompson Sampling for adaptive treatment assignment.
 
     Maintains independent Beta(alpha, beta) posteriors per treatment arm.
     Supports binary outcomes directly and bounded continuous outcomes via
@@ -107,6 +105,40 @@ class ThompsonSamplingModel(BaseModel):
         self._update_metadata(len(treatments))
         self._is_trained = True
 
+    def partial_fit(
+        self,
+        covariates: dict[str, Any],
+        treatment: str,
+        response: Any = None,
+    ) -> None:
+        """Update posteriors with a single observation.
+
+        Args:
+            covariates: Ignored (Thompson Sampling is covariate-free).
+            treatment: The treatment that was assigned.
+            response: The observed outcome. Required.
+        """
+        if response is None:
+            msg = "ThompsonSamplingModel requires a response for partial_fit"
+            raise ValueError(msg)
+
+        # Auto-init labels on first observation if needed
+        if not self.treatment_labels:
+            self._init_posteriors([treatment])
+        elif treatment not in self.alphas:
+            # New treatment arm discovered — add it with priors
+            self.treatment_labels.append(treatment)
+            self.alphas[treatment] = self.prior_alpha
+            self.betas[treatment] = self.prior_beta
+
+        r = self._rescale(float(response))
+        r = max(0.0, min(1.0, r))
+        self.alphas[treatment] += r
+        self.betas[treatment] += 1.0 - r
+
+        self.metadata.n_training_samples += 1
+        self._is_trained = True
+
     def compute_treatment_probs(self, processed_covariates: dict[str, Any]) -> dict[str, float]:
         """Sample from Beta posteriors and return probabilities.
 
@@ -135,16 +167,52 @@ class ThompsonSamplingModel(BaseModel):
         total = sum(counts.values())
         return {t: counts[t] / total for t in labels}
 
-    def save(self, filepath: str) -> None:
-        """Save model to disk."""
-        with open(filepath, "wb") as f:
-            pickle.dump(self, f)
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize to a dictionary."""
+        return {
+            "version": "1.0",
+            "class": "ThompsonSamplingModel",
+            "config": {
+                "treatment_labels": self.treatment_labels,
+                "prior_alpha": self.prior_alpha,
+                "prior_beta": self.prior_beta,
+                "outcome_min": self.outcome_min,
+                "outcome_max": self.outcome_max,
+                "seed": self.seed,
+            },
+            "state": {
+                "alphas": self.alphas.copy(),
+                "betas": self.betas.copy(),
+                "is_trained": self._is_trained,
+                "n_training_samples": self.metadata.n_training_samples,
+            },
+        }
 
-    def load(self, filepath: str) -> None:
-        """Load model from disk."""
-        with open(filepath, "rb") as f:
-            loaded = pickle.load(f)
-        self.__dict__.update(loaded.__dict__)
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "ThompsonSamplingModel":
+        """Reconstruct from a dictionary."""
+        if data.get("class") != "ThompsonSamplingModel":
+            raise ValueError(f"Cannot deserialize {data.get('class')} as ThompsonSamplingModel")
+
+        config = data["config"]
+        instance = cls(
+            treatment_labels=config["treatment_labels"],
+            prior_alpha=config["prior_alpha"],
+            prior_beta=config["prior_beta"],
+            outcome_min=config["outcome_min"],
+            outcome_max=config["outcome_max"],
+            seed=config["seed"],
+        )
+
+        state = data["state"]
+        instance.alphas = state["alphas"].copy()
+        instance.betas = state["betas"].copy()
+        instance._is_trained = state["is_trained"]
+        instance.metadata.n_training_samples = state["n_training_samples"]
+        if instance._is_trained:
+            instance._update_metadata(state["n_training_samples"])
+
+        return instance
 
     def _update_metadata(self, n_samples: int) -> None:
         self.metadata.n_training_samples = n_samples
