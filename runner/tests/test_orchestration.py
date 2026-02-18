@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 from collections.abc import Generator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -18,6 +17,7 @@ from designate.config.schema import (
 )
 from designate.db.sqlite import SQLiteBackend
 from designate.models.fixed import FixedProbabilityModel
+from designate.models.serialization import serialize_model
 from designate.storage.memory import MemoryStorage
 from runner.config import RuntimeConfig
 from runner.orchestration import AsyncOrchestrator
@@ -74,7 +74,7 @@ def storage() -> MemoryStorage:
 def _seed_model(storage: MemoryStorage) -> str:
     model = FixedProbabilityModel(treatments=["A", "B"])
     version = "v20260101T000000"
-    storage.save_model(version, json.dumps(model.to_dict()).encode())
+    storage.save_model(version, serialize_model(model))
     return version
 
 
@@ -159,7 +159,7 @@ class TestAsyncOrchestrator:
 
             # Externally save a newer model
             newer = FixedProbabilityModel(treatments=["A", "B"])
-            storage.save_model("v20260201T000000", json.dumps(newer.to_dict()).encode())
+            storage.save_model("v20260201T000000", serialize_model(newer))
 
             # Wait for refresh loop
             await asyncio.sleep(0.5)

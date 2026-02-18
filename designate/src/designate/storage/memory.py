@@ -15,6 +15,7 @@ class MemoryStorage(StorageBackend):
     def __init__(self) -> None:
         self._store: dict[str, bytes] = {}
         self._order: list[str] = []
+        self._normalizers: dict[str, bytes] = {}
 
     def save_model(self, version: str, data: bytes) -> None:
         if version not in self._store:
@@ -31,3 +32,11 @@ class MemoryStorage(StorageBackend):
 
     def list_versions(self) -> list[str]:
         return list(self._order)
+
+    def save_normalizer(self, version: str, data: bytes) -> None:
+        self._normalizers[version] = data
+
+    def load_normalizer(self, version: str) -> bytes:
+        if version not in self._normalizers:
+            raise KeyError(version)
+        return self._normalizers[version]

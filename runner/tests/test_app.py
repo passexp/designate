@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
@@ -15,6 +14,7 @@ from designate.config.schema import (
 )
 from designate.db.sqlite import SQLiteBackend
 from designate.models.fixed import FixedProbabilityModel
+from designate.models.serialization import serialize_model
 from designate.storage.memory import MemoryStorage
 from fastapi.testclient import TestClient
 from runner.config import RuntimeConfig
@@ -45,7 +45,7 @@ def _make_app():
 
     storage = MemoryStorage()
     model = FixedProbabilityModel(treatments=["A", "B"])
-    storage.save_model("v20260101T000000", json.dumps(model.to_dict()).encode())
+    storage.save_model("v20260101T000000", serialize_model(model))
 
     runtime = RuntimeConfig(
         config_path=Path("/tmp/test.yaml"),
