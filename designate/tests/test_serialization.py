@@ -9,7 +9,6 @@ from designate.models.dts import DoubleThompsonSamplingModel
 from designate.models.fixed import FixedProbabilityModel
 from designate.models.serialization import (
     FORMAT_VERSION,
-    deserialize_dict,
     deserialize_model,
     peek_envelope,
     serialize_model,
@@ -59,24 +58,6 @@ class TestSerializeModel:
         assert restored.to_dict() == original.to_dict()
 
 
-class TestDeserializeLegacy:
-    """Backwards compatibility with bare to_dict() format."""
-
-    def test_legacy_bare_dict(self):
-        model = FixedProbabilityModel(treatments=["A", "B"])
-        legacy_data = json.dumps(model.to_dict()).encode()
-        restored = deserialize_model(legacy_data)
-
-        assert isinstance(restored, FixedProbabilityModel)
-        assert restored.to_dict() == model.to_dict()
-
-    def test_legacy_via_deserialize_dict(self):
-        model = ThompsonSamplingModel(treatment_labels=["A", "B"], seed=0)
-        restored = deserialize_dict(model.to_dict())
-
-        assert isinstance(restored, ThompsonSamplingModel)
-
-
 class TestDeserializeErrors:
     def test_unsupported_format_raises(self):
         envelope = {
@@ -98,6 +79,12 @@ class TestDeserializeErrors:
         with pytest.raises(KeyError, match="Unknown model class"):
             deserialize_model(json.dumps(envelope).encode())
 
+    def test_bare_dict_without_envelope_raises(self):
+        model = FixedProbabilityModel(treatments=["A", "B"])
+        bare_data = json.dumps(model.to_dict()).encode()
+        with pytest.raises(ValueError, match="Missing 'format_version'"):
+            deserialize_model(bare_data)
+
 
 class TestPeekEnvelope:
     def test_peek_envelope_format(self):
@@ -109,11 +96,8 @@ class TestPeekEnvelope:
         assert meta["format"] == "json"
         assert meta["class"] == "FixedProbabilityModel"
 
-    def test_peek_legacy_format(self):
+    def test_peek_bare_dict_raises(self):
         model = FixedProbabilityModel(treatments=["A", "B"])
-        legacy_data = json.dumps(model.to_dict()).encode()
-        meta = peek_envelope(legacy_data)
-
-        assert meta["format_version"] == "legacy"
-        assert meta["format"] == "json"
-        assert meta["class"] == "FixedProbabilityModel"
+        bare_data = json.dumps(model.to_dict()).encode()
+        with pytest.raises(ValueError, match="Missing 'format_version'"):
+            peek_envelope(bare_data)

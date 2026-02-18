@@ -46,76 +46,57 @@ def serialize_model(model: BaseModel) -> bytes:
 def deserialize_model(data: bytes) -> BaseModel:
     """Deserialize an envelope back into a model instance.
 
-    Supports both the new envelope format and the legacy bare-dict
-    format (``to_dict()`` output stored directly) for backwards
-    compatibility.
-
     Args:
-        data: Bytes previously returned by ``serialize_model``, or
-            legacy JSON bytes from ``json.dumps(model.to_dict()).encode()``.
+        data: Bytes previously returned by ``serialize_model``.
 
     Returns:
         A fully restored model instance.
 
     Raises:
         KeyError: If the model class is not recognised.
-        ValueError: If the envelope format is unsupported.
+        ValueError: If the envelope format or version is unsupported.
     """
-
     parsed = json.loads(data)
-    return deserialize_dict(parsed)
-
-
-def deserialize_dict(parsed: dict[str, Any]) -> BaseModel:
-    """Deserialize a parsed dict (envelope or legacy) into a model.
-
-    Args:
-        parsed: A dict — either an envelope with ``format_version`` or
-            a legacy ``to_dict()`` output.
-
-    Returns:
-        A fully restored model instance.
-
-    Raises:
-        KeyError: If the model class is not recognised.
-        ValueError: If the envelope format is unsupported.
-    """
-    from designate.models import model_from_dict
 
     if "format_version" not in parsed:
-        # Legacy format: bare to_dict() output
-        return model_from_dict(parsed)
+        msg = "Missing 'format_version' key — not a valid envelope."
+        raise ValueError(msg)
 
-    fmt = parsed.get("format", "json")
+    return _decode_envelope(parsed)
+
+
+def _decode_envelope(envelope: dict[str, Any]) -> BaseModel:
+    """Decode a parsed envelope dict into a model."""
+    from designate.models import model_from_dict
+
+    fmt = envelope.get("format", "json")
     if fmt != "json":
         msg = f"Unsupported envelope format: {fmt!r}. Only 'json' is currently supported."
         raise ValueError(msg)
 
-    return model_from_dict(parsed["payload"])
+    return model_from_dict(envelope["payload"])
 
 
 def peek_envelope(data: bytes) -> dict[str, str]:
     """Read envelope metadata without fully deserializing the model.
 
     Returns a dict with ``format_version``, ``format``, and ``class``
-    keys.  For legacy (non-envelope) data, returns a dict with
-    ``format_version`` set to ``"legacy"`` and ``class`` read from the
-    bare dict.
+    keys.
 
     Args:
         data: Bytes as stored in a ``StorageBackend``.
 
     Returns:
         Metadata dict.
+
+    Raises:
+        ValueError: If the data is not a valid envelope.
     """
     parsed = json.loads(data)
 
     if "format_version" not in parsed:
-        return {
-            "format_version": "legacy",
-            "format": "json",
-            "class": parsed.get("class", "unknown"),
-        }
+        msg = "Missing 'format_version' key — not a valid envelope."
+        raise ValueError(msg)
 
     return {
         "format_version": parsed["format_version"],
