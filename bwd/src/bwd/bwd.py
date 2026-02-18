@@ -26,6 +26,7 @@ def _restore_rng_state(rng: np.random.Generator, data: dict) -> None:
         "uinteger": data["uinteger"],
     }
 
+
 SERIALIZED_ATTRIBUTES = ["N", "D", "delta", "q", "intercept", "phi", "seed"]
 
 
