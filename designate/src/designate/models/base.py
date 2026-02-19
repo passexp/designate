@@ -9,6 +9,7 @@ inference, and serialization.
 import json
 import logging
 import os
+import random
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -105,6 +106,26 @@ class BaseModel(ABC):
             Dictionary mapping treatment labels to probabilities summing to 1.0.
         """
         pass
+
+    def assign_treatment(self, covariates: dict[str, Any]) -> str:
+        """Assign a treatment for a single participant.
+
+        The default implementation calls ``compute_treatment_probs`` and
+        samples from the resulting distribution.  Models where assignment
+        is inseparable from state update (e.g. BWD) should override this
+        method and raise ``NotImplementedError`` from
+        ``compute_treatment_probs`` instead.
+
+        Args:
+            covariates: Preprocessed (and normalized) covariate values.
+
+        Returns:
+            The assigned treatment label.
+        """
+        probs = self.compute_treatment_probs(covariates)
+        treatments = list(probs.keys())
+        weights = [probs[t] for t in treatments]
+        return random.choices(treatments, weights=weights, k=1)[0]
 
     @abstractmethod
     def to_dict(self) -> dict[str, Any]:

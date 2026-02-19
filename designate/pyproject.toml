@@ -8,7 +8,6 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "onorm>=0.3",
-    "bwd>=0.2",
     "numpy>=1.22",
     "pydantic>=2.5",
 ]
@@ -26,4 +25,3 @@ packages = ["src/designate"]
 
 [tool.uv.sources]
 onorm = { workspace = true }
-bwd = { workspace = true }
