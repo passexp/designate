@@ -34,12 +34,15 @@ def serialize_model(model: BaseModel) -> bytes:
         UTF-8 encoded JSON bytes containing the envelope.
     """
     model_dict = model.to_dict()
+    fmt = model_dict.pop("format", "json")
     envelope: dict[str, Any] = {
         "format_version": FORMAT_VERSION,
-        "format": "json",
+        "format": fmt,
         "class": model_dict["class"],
-        "payload": model_dict,
+        "payload": model_dict if fmt == "json" else model_dict["payload"],
     }
+    if fmt != "json":
+        envelope["config"] = model_dict.get("config", {})
     return json.dumps(envelope).encode()
 
 
@@ -70,11 +73,20 @@ def _decode_envelope(envelope: dict[str, Any]) -> BaseModel:
     from designate.models import model_from_dict
 
     fmt = envelope.get("format", "json")
-    if fmt != "json":
-        msg = f"Unsupported envelope format: {fmt!r}. Only 'json' is currently supported."
-        raise ValueError(msg)
+    if fmt == "json":
+        return model_from_dict(envelope["payload"])
 
-    return model_from_dict(envelope["payload"])
+    if fmt == "joblib":
+        # Reconstruct the dict that JoblibModel.from_dict expects
+        data = {
+            "class": envelope["class"],
+            "config": envelope.get("config", {}),
+            "payload": envelope["payload"],
+        }
+        return model_from_dict(data)
+
+    msg = f"Unsupported envelope format: {fmt!r}. Supported: 'json', 'joblib'."
+    raise ValueError(msg)
 
 
 def peek_envelope(data: bytes) -> dict[str, str]:
