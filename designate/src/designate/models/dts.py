@@ -12,7 +12,7 @@ from typing import Any
 import numpy as np
 
 from .base import BaseModel
-from .thompson_sampling import _restore_rng_state, _serialize_rng_state
+from .rng import restore_rng_state, serialize_rng_state
 
 logger = logging.getLogger(__name__)
 
@@ -196,7 +196,7 @@ class DoubleThompsonSamplingModel(BaseModel):
                 "t": self.t,
                 "is_trained": self._is_trained,
                 "n_training_samples": self.metadata.n_training_samples,
-                "rng_state": _serialize_rng_state(self._rng),
+                "rng_state": serialize_rng_state(self._rng),
             },
         }
 
@@ -223,7 +223,7 @@ class DoubleThompsonSamplingModel(BaseModel):
         instance.t = state["t"]
         instance._is_trained = state["is_trained"]
         if "rng_state" in state:
-            _restore_rng_state(instance._rng, state["rng_state"])
+            restore_rng_state(instance._rng, state["rng_state"])
         if instance._is_trained:
             instance._update_metadata(state["n_training_samples"])
 

@@ -339,10 +339,18 @@ class TestBWDModel:
             results.add(t)
         assert results == {"A", "B"}
 
-    def test_compute_treatment_probs_raises(self):
+    def test_compute_treatment_probs_returns_valid(self):
         m = BWDModel(treatment_labels=["A", "B"], D=2, seed=42)
-        with pytest.raises(NotImplementedError, match="assign_treatment"):
-            m.compute_treatment_probs({"x1": 0.5, "x2": -0.3})
+        probs = m.compute_treatment_probs({"x1": 0.5, "x2": -0.3})
+        assert set(probs.keys()) == {"A", "B"}
+        assert sum(probs.values()) == pytest.approx(1.0)
+        assert all(0 <= p <= 1 for p in probs.values())
+
+    def test_compute_treatment_probs_is_readonly(self):
+        m = BWDModel(treatment_labels=["A", "B"], D=2, seed=42)
+        p1 = m.compute_treatment_probs({"x1": 0.5, "x2": -0.3})
+        p2 = m.compute_treatment_probs({"x1": 0.5, "x2": -0.3})
+        assert p1 == p2
 
     def test_to_dict_from_dict_roundtrip(self):
         m = BWDModel(treatment_labels=["A", "B"], D=2, seed=42)
@@ -369,7 +377,7 @@ class TestBWDModel:
         assert d["version"] == "1.0"
         assert d["class"] == "BWDModel"
         assert "treatment_labels" in d["config"]
-        assert "balancer" in d["state"]
+        assert "nodes" in d["state"]
 
     def test_from_dict_wrong_class_raises(self):
         with pytest.raises(ValueError, match="Cannot deserialize"):
@@ -393,6 +401,23 @@ class TestBWDModel:
         d = m.to_dict()
         restored = model_from_dict(d)
         assert isinstance(restored, BWDModel)
+
+    def test_auto_expansion(self):
+        m = BWDModel(treatment_labels=["A", "B"], D=2, seed=42)
+        for i in range(50):
+            t = m.assign_treatment({"x1": float(i % 5), "x2": float(-(i % 5))})
+            assert t in ("A", "B")
+
+    def test_compute_treatment_probs_multi(self):
+        m = BWDModel(
+            treatment_labels=["A", "B", "C"],
+            D=2,
+            q=[0.33, 0.33, 0.34],
+            seed=42,
+        )
+        probs = m.compute_treatment_probs({"x1": 0.5, "x2": -0.3})
+        assert set(probs.keys()) == {"A", "B", "C"}
+        assert sum(probs.values()) == pytest.approx(1.0)
 
     def test_multi_treatment_roundtrip(self):
         m = BWDModel(
