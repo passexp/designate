@@ -6,6 +6,7 @@ from designate.models.base import BaseModel, ModelMetadata
 from designate.models.bwd_model import BWDModel
 from designate.models.dts import DoubleThompsonSamplingModel
 from designate.models.fixed import FixedProbabilityModel
+from designate.models.joblib_model import JoblibModel
 from designate.models.serialization import deserialize_model, peek_envelope, serialize_model
 from designate.models.thompson_sampling import ThompsonSamplingModel
 
@@ -14,6 +15,7 @@ _MODEL_REGISTRY: dict[str, type[BaseModel]] = {
     "double_thompson_sampling": DoubleThompsonSamplingModel,
     "thompson_sampling": ThompsonSamplingModel,
     "bwd": BWDModel,
+    "joblib": JoblibModel,
 }
 
 # Mapping from class name (as written by to_dict) to concrete class.
@@ -22,6 +24,7 @@ _CLASS_REGISTRY: dict[str, type[BaseModel]] = {
     "DoubleThompsonSamplingModel": DoubleThompsonSamplingModel,
     "ThompsonSamplingModel": ThompsonSamplingModel,
     "BWDModel": BWDModel,
+    "JoblibModel": JoblibModel,
 }
 
 
@@ -83,6 +86,7 @@ __all__ = [
     "BaseModel",
     "DoubleThompsonSamplingModel",
     "FixedProbabilityModel",
+    "JoblibModel",
     "ModelMetadata",
     "ThompsonSamplingModel",
     "deserialize_model",
