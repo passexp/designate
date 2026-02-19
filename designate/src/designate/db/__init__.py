@@ -1,9 +1,9 @@
 """Database backends for participant and checkpoint storage."""
 
-from designate.db.base import DatabaseBackend
+from designate.db.base import DatabaseBackend, Dialect
 from designate.db.sqlite import SQLiteBackend
 
-__all__ = ["DatabaseBackend", "PostgresBackend", "SQLiteBackend"]
+__all__ = ["DatabaseBackend", "Dialect", "PostgresBackend", "SQLiteBackend"]
 
 
 def __getattr__(name: str):
