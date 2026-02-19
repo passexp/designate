@@ -10,7 +10,7 @@ dev = [
 ]
 
 [tool.uv.workspace]
-members = ["designate", "onorm", "bwd", "runner"]
+members = ["designate", "onorm", "runner"]
 
 [tool.ruff]
 line-length = 100
