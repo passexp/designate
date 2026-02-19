@@ -2,9 +2,41 @@
 
 from __future__ import annotations
 
+import json
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
+
+# Columns that store JSON data (serialized as TEXT in SQLite, JSONB in Postgres)
+JSON_COLUMNS = frozenset({"raw_data", "processed_data", "assignment_probs"})
+
+
+@dataclass(frozen=True, slots=True)
+class Dialect:
+    """SQL dialect differences between backends.
+
+    Attributes:
+        placeholder: Parameter placeholder (``"?"`` for SQLite, ``"%s"`` for Postgres).
+        json_placeholder: Placeholder for JSON columns (``"?"`` for SQLite,
+            ``"%s::jsonb"`` for Postgres).
+        serialize_datetime: Whether datetimes must be converted to ISO strings
+            before binding (SQLite) vs passed as native objects (Postgres).
+        deserialize_json: Whether JSON columns in result rows need explicit
+            ``json.loads`` (SQLite TEXT) vs auto-deserialized (Postgres JSONB).
+        deserialize_datetime: Whether datetime columns in result rows need
+            ``datetime.fromisoformat`` (SQLite TEXT) vs are already datetime
+            objects (Postgres TIMESTAMPTZ).
+        row_key_access: Whether result rows support key access (``row[field]``)
+            vs positional-only (``row[index]``).
+    """
+
+    placeholder: str
+    json_placeholder: str
+    serialize_datetime: bool
+    deserialize_json: bool
+    deserialize_datetime: bool
+    row_key_access: bool
 
 
 class DatabaseBackend(ABC):
@@ -20,11 +52,16 @@ class DatabaseBackend(ABC):
     - ``created_after: datetime`` — participant created after the given time.
 
     Each backend maps these to its native query language.
+
+    Subclasses must set ``_dialect`` and ``_conn`` before calling any of the
+    concrete methods defined here.
     """
+
+    _dialect: Dialect
+    _conn: Any
 
     # ── Participant CRUD ──
 
-    @abstractmethod
     def upsert_participant(self, participant_id: str, fields: dict[str, Any]) -> None:
         """Insert or update a participant record.
 
@@ -33,15 +70,52 @@ class DatabaseBackend(ABC):
         ``response_time``).  Only the provided keys are written; existing
         values for other columns are preserved on update.
         """
+        d = self._dialect
+        cols = ["participant_id"]
+        placeholders = [d.placeholder]
+        vals: list[Any] = [participant_id]
 
-    @abstractmethod
+        for col, val in fields.items():
+            cols.append(col)
+            if col in JSON_COLUMNS:
+                placeholders.append(d.json_placeholder)
+                vals.append(json.dumps(val))
+            else:
+                placeholders.append(d.placeholder)
+                vals.append(val)
+
+        col_names = ", ".join(cols)
+        placeholder_str = ", ".join(placeholders)
+        updates = ", ".join(f"{c} = EXCLUDED.{c}" for c in cols if c != "participant_id")
+
+        if updates:
+            sql = (
+                f"INSERT INTO participants ({col_names}) VALUES ({placeholder_str}) "
+                f"ON CONFLICT (participant_id) DO UPDATE SET {updates}"
+            )
+        else:
+            sql = (
+                f"INSERT INTO participants ({col_names}) VALUES ({placeholder_str}) "
+                f"ON CONFLICT (participant_id) DO NOTHING"
+            )
+        self._conn.execute(sql, vals)
+        self._commit()
+
     def get_participant(self, participant_id: str, fields: list[str]) -> dict[str, Any] | None:
         """Retrieve specific fields for a participant.
 
         Returns ``None`` if the participant does not exist.
         """
+        col_expr = ", ".join(fields)
+        ph = self._dialect.placeholder
+        row = self._conn.execute(
+            f"SELECT {col_expr} FROM participants WHERE participant_id = {ph}",  # noqa: S608
+            (participant_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        return self._row_to_dict(row, fields)
 
-    @abstractmethod
     def query_participants(
         self,
         fields: list[str],
@@ -57,23 +131,117 @@ class DatabaseBackend(ABC):
             order_by: Column name to sort by.
             limit: Maximum number of rows to return.
         """
+        col_expr = ", ".join(fields)
+        sql = f"SELECT {col_expr} FROM participants"  # noqa: S608
+        params: list[Any] = []
 
-    @abstractmethod
+        if where:
+            clauses, params = self._build_where(where)
+            sql += " WHERE " + " AND ".join(clauses)
+
+        if order_by:
+            sql += f" ORDER BY {order_by}"
+        if limit is not None:
+            sql += f" LIMIT {self._dialect.placeholder}"
+            params.append(limit)
+
+        rows = self._conn.execute(sql, params).fetchall()
+        return [self._row_to_dict(r, fields) for r in rows]
+
     def count_participants(self, where: dict[str, Any] | None = None) -> int:
         """Count participants matching the given predicates."""
+        sql = "SELECT COUNT(*) FROM participants"
+        params: list[Any] = []
+
+        if where:
+            clauses, params = self._build_where(where)
+            sql += " WHERE " + " AND ".join(clauses)
+
+        row = self._conn.execute(sql, params).fetchone()
+        return row[0]
 
     # ── Model checkpoints ──
 
-    @abstractmethod
     def insert_checkpoint(self, version_time: datetime) -> None:
         """Record a new model version checkpoint."""
+        d = self._dialect
+        bound = version_time.isoformat() if d.serialize_datetime else version_time
+        self._conn.execute(
+            f"INSERT INTO model_checkpoints (version_time) VALUES ({d.placeholder})",
+            (bound,),
+        )
+        self._commit()
 
-    @abstractmethod
     def get_latest_checkpoint(self) -> datetime | None:
         """Return the most recent checkpoint timestamp, or ``None`` if empty."""
+        row = self._conn.execute(
+            "SELECT version_time FROM model_checkpoints ORDER BY version_time DESC LIMIT 1"
+        ).fetchone()
+        if row is None:
+            return None
+        val = row[0]
+        return datetime.fromisoformat(val) if self._dialect.deserialize_datetime else val
 
     # ── Utility ──
 
     @abstractmethod
     def health_check(self) -> bool:
         """Test database connectivity.  Returns ``True`` if healthy."""
+
+    def close(self) -> None:
+        """Close the database connection."""
+        self._conn.close()
+
+    # ── Internal helpers ──
+
+    def _commit(self) -> None:
+        """Commit the current transaction.  Override for autocommit backends."""
+        self._conn.commit()
+
+    def _build_where(self, predicates: dict[str, Any]) -> tuple[list[str], list[Any]]:
+        """Map named predicates to SQL WHERE clauses."""
+        d = self._dialect
+        clauses: list[str] = []
+        params: list[Any] = []
+
+        for key, value in predicates.items():
+            if key == "response_is_not_null" and value:
+                clauses.append("response IS NOT NULL")
+            elif key in _PREDICATE_COLUMNS:
+                clauses.append(f"{_PREDICATE_COLUMNS[key]} {d.placeholder}")
+                bound = (
+                    value.isoformat()
+                    if d.serialize_datetime and isinstance(value, datetime)
+                    else value
+                )
+                params.append(bound)
+            else:
+                msg = f"Unknown predicate: {key}"
+                raise ValueError(msg)
+
+        return clauses, params
+
+    def _row_to_dict(self, row: Any, fields: list[str]) -> dict[str, Any]:
+        """Convert a database row to a dict, deserializing JSON columns if needed."""
+        if self._dialect.row_key_access:
+            result: dict[str, Any] = {}
+            for field in fields:
+                val = row[field]
+                if (
+                    self._dialect.deserialize_json
+                    and field in JSON_COLUMNS
+                    and isinstance(val, str)
+                ):
+                    val = json.loads(val)
+                result[field] = val
+            return result
+        return dict(zip(fields, row, strict=True))
+
+
+# Mapping from predicate name → "column operator" fragment
+_PREDICATE_COLUMNS: dict[str, str] = {
+    "response_time_before": "response_time <",
+    "response_time_after": "response_time >",
+    "created_before": "created_at <",
+    "created_after": "created_at >",
+}
