@@ -256,8 +256,8 @@ class StandardScaler(Normalizer):
 
         state = data["state"]
         instance.n = state["n"]
-        instance.mean = np.frombuffer(base64.b64decode(state["mean"]), dtype=np.float64)
-        instance.M = np.frombuffer(base64.b64decode(state["M"]), dtype=np.float64)
+        instance.mean = np.frombuffer(base64.b64decode(state["mean"]), dtype=np.float64).copy()
+        instance.M = np.frombuffer(base64.b64decode(state["M"]), dtype=np.float64).copy()
 
         return instance
 

@@ -207,9 +207,13 @@ class MultivariateNormalizer(Normalizer):
 
         state = data["state"]
         instance.n = state["n"]
-        instance.muhat = np.frombuffer(base64.b64decode(state["muhat"]), dtype=np.float64)
-        instance._M = np.frombuffer(base64.b64decode(state["_M"]), dtype=np.float64).reshape(
-            (config["n_dim"], config["n_dim"])
+        instance.muhat = np.frombuffer(
+            base64.b64decode(state["muhat"]), dtype=np.float64
+        ).copy()
+        instance._M = (
+            np.frombuffer(base64.b64decode(state["_M"]), dtype=np.float64)
+            .copy()
+            .reshape((config["n_dim"], config["n_dim"]))
         )
 
         return instance
