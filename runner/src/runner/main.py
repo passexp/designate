@@ -131,9 +131,7 @@ async def submit_covariates(request: SubmitCovariatesRequest, raw: Request) -> T
     metrics = _get_metrics(raw)
     try:
         with metrics.time_assignment():
-            treatment = await orch.submit_and_assign(
-                request.participant_id, request.covariates
-            )
+            treatment = await orch.submit_and_assign(request.participant_id, request.covariates)
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     metrics.set_model_version(orch.model_version)
