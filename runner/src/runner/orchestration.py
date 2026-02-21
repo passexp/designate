@@ -114,6 +114,18 @@ class AsyncOrchestrator:
             covariates,
         )
 
+    async def manual_train(self) -> str:
+        """Run a full retrain under the orchestrator lock.
+
+        Returns the new model version string.
+        """
+        loop = asyncio.get_running_loop()
+        async with self._lock:
+            version = await loop.run_in_executor(self._pool, self._updater.train)
+            await loop.run_in_executor(self._pool, self._assignment.load_model, version)
+            logger.info("Manual train completed, model updated to %s", version)
+        return version
+
     @property
     def model_version(self) -> str | None:
         """Currently loaded model version."""
