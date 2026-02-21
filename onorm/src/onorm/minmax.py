@@ -79,6 +79,7 @@ class MinMaxScaler(Normalizer):
         x : np.ndarray
             A 1-D array of shape (n_dim,) representing a new observation.
         """
+        self._validate_input(x)
         self._update_min(x)
         self._update_max(x)
 
@@ -101,6 +102,7 @@ class MinMaxScaler(Normalizer):
         If min == max for a feature (constant feature), returns 0 for that
         feature to avoid division by zero.
         """
+        self._validate_input(x)
         denom = self.max - self.min
         mask = denom > np.finfo(np.float64).eps
         result = np.zeros_like(x)

@@ -26,7 +26,7 @@ def _minimal_config(**overrides) -> dict:
         "experiment": {"name": "test-exp"},
         "covariates": {"x": {"type": "numeric"}},
         "treatments": {"labels": ["A", "B"]},
-        "model": {"type": "fixed"},
+        "model": {"type": "fixed_probability"},
     }
     base.update(overrides)
     return base
@@ -204,9 +204,17 @@ def test_config_outcome_optional():
 
 
 def test_model_config_with_hyperparameters():
-    data = _minimal_config(model={"type": "dts", "hyperparameters": {"alpha": 0.5}})
+    data = _minimal_config(
+        model={"type": "double_thompson_sampling", "hyperparameters": {"alpha": 0.5}}
+    )
     config = ExperimentConfig.model_validate(data)
     assert config.model.hyperparameters["alpha"] == 0.5
+
+
+def test_model_config_unknown_type_raises():
+    data = _minimal_config(model={"type": "nonexistent"})
+    with pytest.raises(ValidationError, match="Unknown model type"):
+        ExperimentConfig.model_validate(data)
 
 
 def test_model_config_defaults_empty_hyperparameters():

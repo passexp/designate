@@ -42,6 +42,12 @@ class FilesystemStorage(StorageBackend):
         return versions[-1] if versions else None
 
     def list_versions(self) -> list[str]:
+        """Return version strings in chronological order.
+
+        Versions are sorted lexicographically, which produces correct temporal
+        ordering for the ``vYYYYMMDDTHHMMSS`` format used throughout designate.
+        Other version formats (e.g. ``v1``, ``v10``) will **not** sort correctly.
+        """
         if not self._root.exists():
             return []
         return sorted(

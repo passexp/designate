@@ -147,6 +147,7 @@ class StandardScaler(Normalizer):
         x : np.ndarray
             A 1-D array of shape (n_dim,) representing a new observation.
         """
+        self._validate_input(x)
         self.n += 1
         delta_old = self._update_mean(x)
         self._update_variance(x, delta_old)
@@ -171,6 +172,7 @@ class StandardScaler(Normalizer):
         - Returns zeros if n <= ddof (insufficient observations)
         - For constant features (zero variance), only centering is applied
         """
+        self._validate_input(x)
         if self.n <= self.ddof:
             # Not enough observations for variance estimate
             return np.zeros_like(x)

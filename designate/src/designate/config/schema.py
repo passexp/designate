@@ -87,6 +87,16 @@ class ModelConfig(BaseModel):
     type: str
     hyperparameters: dict[str, Any] = Field(default_factory=dict)
 
+    @model_validator(mode="after")
+    def check_model_type(self) -> ModelConfig:
+        from designate.models import _MODEL_REGISTRY
+
+        if self.type not in _MODEL_REGISTRY:
+            available = ", ".join(sorted(_MODEL_REGISTRY))
+            msg = f"Unknown model type {self.type!r}. Available: {available}"
+            raise ValueError(msg)
+        return self
+
 
 class BalancerConfig(BaseModel):
     """Configuration for the covariate-adaptive balancer."""

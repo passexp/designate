@@ -90,6 +90,7 @@ class MultivariateNormalizer(Normalizer):
         ----------
         [Welford's online algorithm](https://en.wikipedia.org/wiki/Algorithms_for_calculating_variance#Welford's_online_algorithm)
         """
+        self._validate_input(x)
         delta_old = x - self.muhat
         self.n += 1
         self._update_muhat(delta_old)
@@ -171,6 +172,7 @@ class MultivariateNormalizer(Normalizer):
         np.ndarray
             Decorrelated and standardized array of shape (n_dim,).
         """
+        self._validate_input(x)
         return (self.invsqrtSigmahat @ (x - self.muhat)).reshape(-1)
 
     def to_dict(self) -> dict[str, Any]:

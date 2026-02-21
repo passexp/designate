@@ -35,5 +35,8 @@ htmlcov/
 # Environment
 .env
 
+# mkdocs
+site/
+
 # Old directories (pre-refactor)
 balancer-package/
