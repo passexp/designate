@@ -490,3 +490,65 @@ def test_mvnorm_serialization_preserves_covariance(correlated_data):
     original_transform = normalizer.transform(x_test.copy())
     restored_transform = restored.transform(x_test.copy())
     assert np.allclose(original_transform, restored_transform)
+
+
+def test_mvnorm_serialize_then_continue_fitting():
+    """Deserialized normalizer can continue learning via partial_fit."""
+    rng = default_rng(99)
+    n_dim = 3
+    true_cov = np.array([[2.0, 0.5, 0.3], [0.5, 1.5, 0.4], [0.3, 0.4, 1.0]])
+    X = rng.multivariate_normal([1.0, 2.0, 3.0], true_cov, size=200)
+    X1, X2 = X[:100], X[100:]
+
+    # Fit first half, serialize, deserialize
+    normalizer = MultivariateNormalizer(n_dim=n_dim)
+    for x in X1:
+        normalizer.partial_fit(x)
+    restored = MultivariateNormalizer.from_dict(normalizer.to_dict())
+
+    # Continue fitting both on second half
+    reference = MultivariateNormalizer(n_dim=n_dim)
+    for x in X:
+        reference.partial_fit(x)
+    for x in X2:
+        normalizer.partial_fit(x)
+        restored.partial_fit(x)
+
+    # All should produce identical transforms
+    x_test = rng.multivariate_normal([1.0, 2.0, 3.0], true_cov)
+    ref_out = reference.transform(x_test.copy())
+    orig_out = normalizer.transform(x_test.copy())
+    rest_out = restored.transform(x_test.copy())
+
+    assert np.allclose(ref_out, orig_out)
+    assert np.allclose(ref_out, rest_out)
+    assert normalizer.n == restored.n == 200
+    assert np.allclose(reference.Sigmahat, restored.Sigmahat)
+
+
+def test_mvnorm_double_roundtrip():
+    """Serialize → deserialize → partial_fit → serialize → deserialize."""
+    rng = default_rng(123)
+    n_dim = 3
+    X = rng.normal(size=(150, n_dim))
+
+    normalizer = MultivariateNormalizer(n_dim=n_dim)
+    for x in X[:50]:
+        normalizer.partial_fit(x)
+
+    n1 = MultivariateNormalizer.from_dict(normalizer.to_dict())
+    for x in X[50:100]:
+        n1.partial_fit(x)
+
+    n2 = MultivariateNormalizer.from_dict(n1.to_dict())
+    for x in X[100:]:
+        n2.partial_fit(x)
+
+    ref = MultivariateNormalizer(n_dim=n_dim)
+    for x in X:
+        ref.partial_fit(x)
+
+    x_test = rng.normal(size=n_dim)
+    assert np.allclose(ref.transform(x_test.copy()), n2.transform(x_test.copy()))
+    assert ref.n == n2.n == 150
+    assert np.allclose(ref.Sigmahat, n2.Sigmahat)

@@ -569,3 +569,63 @@ def test_standard_serialization_with_options(rng):
     restored_result = restored.transform(x_test.copy())
 
     assert np.allclose(original, restored_result)
+
+
+def test_standard_serialize_then_continue_fitting(rng):
+    """Deserialized scaler can continue learning via partial_fit."""
+    n_dim = 3
+    X = rng.normal(loc=5, scale=2, size=(200, n_dim))
+    X1, X2 = X[:100], X[100:]
+
+    # Fit on first half, serialize, deserialize
+    scaler = StandardScaler(n_dim=n_dim)
+    for x in X1:
+        scaler.partial_fit(x)
+    restored = StandardScaler.from_dict(scaler.to_dict())
+
+    # Continue fitting both on second half
+    reference = StandardScaler(n_dim=n_dim)
+    for x in X:
+        reference.partial_fit(x)
+    for x in X2:
+        scaler.partial_fit(x)
+        restored.partial_fit(x)
+
+    # All three should produce identical transforms
+    x_test = rng.normal(loc=5, scale=2, size=n_dim)
+    ref_out = reference.transform(x_test.copy())
+    orig_out = scaler.transform(x_test.copy())
+    rest_out = restored.transform(x_test.copy())
+
+    assert np.allclose(ref_out, orig_out)
+    assert np.allclose(ref_out, rest_out)
+    assert scaler.n == restored.n == 200
+
+
+def test_standard_double_roundtrip(rng):
+    """Serialize → deserialize → partial_fit → serialize → deserialize."""
+    n_dim = 3
+    X = rng.normal(size=(150, n_dim))
+
+    scaler = StandardScaler(n_dim=n_dim)
+    for x in X[:50]:
+        scaler.partial_fit(x)
+
+    # First roundtrip
+    s1 = StandardScaler.from_dict(scaler.to_dict())
+    for x in X[50:100]:
+        s1.partial_fit(x)
+
+    # Second roundtrip
+    s2 = StandardScaler.from_dict(s1.to_dict())
+    for x in X[100:]:
+        s2.partial_fit(x)
+
+    # Reference: fit all at once
+    ref = StandardScaler(n_dim=n_dim)
+    for x in X:
+        ref.partial_fit(x)
+
+    x_test = rng.normal(size=n_dim)
+    assert np.allclose(ref.transform(x_test.copy()), s2.transform(x_test.copy()))
+    assert ref.n == s2.n == 150
