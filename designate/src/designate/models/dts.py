@@ -224,8 +224,15 @@ class DoubleThompsonSamplingModel(BaseModel):
         instance._is_trained = state["is_trained"]
         if "rng_state" in state:
             restore_rng_state(instance._rng, state["rng_state"])
-        if instance._is_trained:
-            instance._update_metadata(state["n_training_samples"])
+        # Restore metadata without overwriting trained_at with now()
+        instance.metadata.n_training_samples = state["n_training_samples"]
+        instance.metadata.treatment_labels = instance.treatment_labels
+        instance.metadata.model_type = "DoubleThompsonSampling"
+        instance.metadata.hyperparameters = {
+            "alpha": instance.alpha,
+            "n_mc": instance.n_mc,
+            "seed": instance.seed,
+        }
 
         return instance
 
@@ -265,9 +272,12 @@ class DoubleThompsonSamplingModel(BaseModel):
 
     def _select_first_arm(self) -> int:
         """Phase 1: Select first candidate using confidence bounds."""
+        if self.t <= 1:
+            return int(self._rng.integers(self.K))
+
         win_rates = self.wins / (self.wins + self.losses)
         n_comps = np.maximum(self.wins + self.losses, 1e-10)
-        conf_width = np.sqrt(self.alpha * np.log(max(self.t, 1)) / n_comps)
+        conf_width = np.sqrt(self.alpha * np.log(self.t) / n_comps)
 
         upper = win_rates + conf_width
         np.fill_diagonal(upper, 0)
@@ -292,7 +302,7 @@ class DoubleThompsonSamplingModel(BaseModel):
 
         win_rates = self.wins / (self.wins + self.losses)
         n_comps = np.maximum(self.wins + self.losses, 1e-10)
-        conf_width = np.sqrt(self.alpha * np.log(max(self.t, 1)) / n_comps)
+        conf_width = np.sqrt(self.alpha * np.log(max(self.t, 1)) / n_comps) if self.t > 1 else 0.0
         lower = win_rates - conf_width
 
         candidates = np.where((lower[:, arm1] < 0.5) & (np.arange(self.K) != arm1))[0]

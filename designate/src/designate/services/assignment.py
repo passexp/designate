@@ -121,6 +121,12 @@ class AssignmentService:
             msg = "No model loaded — call load_model() first"
             raise RuntimeError(msg)
 
+        # Reject duplicate submissions — return existing assignment
+        existing = self._db.get_participant(participant_id, ["treatment", "model_version"])
+        if existing is not None and existing.get("treatment") is not None:
+            logger.info("Returning existing assignment for participant %s", participant_id)
+            return existing["treatment"]
+
         # Preprocess (validate + encode) — pure function, no shared state
         processed = preprocess_covariates(covariates, self._config)
 

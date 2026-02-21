@@ -132,6 +132,9 @@ class QuantileTransformer(Normalizer):
         """
         result = x.copy()
         for i in range(self.n_dim):
+            if self.digests[i].n_values == 0:
+                result[i] = 0.0  # No data yet — return zero
+                continue
             # Get CDF value for this observation
             cdf_value = self.digests[i].cdf(x[i].item())
 

@@ -117,7 +117,8 @@ class _Walker:
         if abs(dot) > self.alpha:
             # Would restart — after restart dot becomes 0 → p = q
             return self.q
-        return self.q * (1.0 - self.phi * dot / self.alpha)
+        p = self.q * (1.0 - self.phi * dot / self.alpha)
+        return max(0.0, min(1.0, p))
 
     # ── Assignment (mutates state) ───────────────────────────────
 
@@ -127,7 +128,7 @@ class _Walker:
         xf = self._expand_x(x)
         self._maybe_restart(xf)
         dot = float(xf @ self.w)
-        p = self.q * (1.0 - self.phi * dot / self.alpha)
+        p = max(0.0, min(1.0, self.q * (1.0 - self.phi * dot / self.alpha)))
 
         if self._rng.random() < p:
             self.w += self._value_plus * xf

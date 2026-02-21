@@ -210,11 +210,19 @@ class ThompsonSamplingModel(BaseModel):
         instance.alphas = state["alphas"].copy()
         instance.betas = state["betas"].copy()
         instance._is_trained = state["is_trained"]
-        instance.metadata.n_training_samples = state["n_training_samples"]
         if "rng_state" in state:
             restore_rng_state(instance._rng, state["rng_state"])
-        if instance._is_trained:
-            instance._update_metadata(state["n_training_samples"])
+        # Restore metadata without overwriting trained_at with now()
+        instance.metadata.n_training_samples = state["n_training_samples"]
+        instance.metadata.treatment_labels = instance.treatment_labels
+        instance.metadata.model_type = "ThompsonSampling"
+        instance.metadata.hyperparameters = {
+            "prior_alpha": instance.prior_alpha,
+            "prior_beta": instance.prior_beta,
+            "outcome_min": instance.outcome_min,
+            "outcome_max": instance.outcome_max,
+            "seed": instance.seed,
+        }
 
         return instance
 
