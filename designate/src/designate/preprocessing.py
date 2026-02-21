@@ -151,10 +151,23 @@ def _encode_covariate(
 
     # numeric / integer
     try:
-        return {name: float(value)}
+        fval = float(value)
     except (ValueError, TypeError) as exc:
         msg = f"Cannot convert covariate {name!r} value {value!r} to float"
         raise ValueError(msg) from exc
+
+    if cov_cfg.validation is not None:
+        from designate.config.schema import NumericValidation
+
+        if isinstance(cov_cfg.validation, NumericValidation):
+            if cov_cfg.validation.min is not None and fval < cov_cfg.validation.min:
+                msg = f"Covariate {name!r} value {fval} is below minimum {cov_cfg.validation.min}"
+                raise ValueError(msg)
+            if cov_cfg.validation.max is not None and fval > cov_cfg.validation.max:
+                msg = f"Covariate {name!r} value {fval} is above maximum {cov_cfg.validation.max}"
+                raise ValueError(msg)
+
+    return {name: fval}
 
 
 def _encode_categorical(

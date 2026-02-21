@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from designate.config import load_config
-from designate.db import SQLiteBackend
+from designate.db import DatabaseBackend, SQLiteBackend
 from designate.storage import FilesystemStorage
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
@@ -52,7 +52,7 @@ class HealthResponse(BaseModel):
 # ── App state (set during lifespan) ───────────────────────────────
 
 _orchestrator: AsyncOrchestrator | None = None
-_db: SQLiteBackend | None = None
+_db: DatabaseBackend | None = None
 _metrics = Metrics()
 
 
@@ -65,7 +65,14 @@ async def lifespan(app: FastAPI):
     logging.basicConfig(level=runtime.log_level)
 
     experiment = load_config(runtime.config_path)
-    db = SQLiteBackend(runtime.database_url.removeprefix("sqlite:///"))
+    db: DatabaseBackend
+    url = runtime.database_url
+    if url.startswith("postgresql://") or url.startswith("postgres://"):
+        from designate.db import PostgresBackend
+
+        db = PostgresBackend(url)
+    else:
+        db = SQLiteBackend(url.removeprefix("sqlite:///"))
     storage = FilesystemStorage(runtime.storage_path)
 
     orch = AsyncOrchestrator(runtime, experiment, db, storage)

@@ -170,7 +170,7 @@ def _prepare_training_data(
         for key, value in processed.items():
             covariates.setdefault(key, []).append(value)
 
-        treatments.append(row.get("treatment", "unknown"))
-        responses.append(row.get("response"))
+        treatments.append(row["treatment"])
+        responses.append(row["response"])
 
     return covariates, treatments, responses
