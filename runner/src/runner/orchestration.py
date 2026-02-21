@@ -56,7 +56,7 @@ class AsyncOrchestrator:
         )
         self._updater = ModelUpdateService(experiment_config, db, storage)
 
-        self._pool = ThreadPoolExecutor(max_workers=2)
+        self._pool = ThreadPoolExecutor(max_workers=runtime_config.max_workers)
         self._monitor_task: asyncio.Task[None] | None = None
         self._refresh_task: asyncio.Task[None] | None = None
         self._lock = asyncio.Lock()

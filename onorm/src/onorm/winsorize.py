@@ -83,6 +83,7 @@ class Winsorizer(Normalizer):
         x : np.ndarray
             A 1-D array of shape (n_dim,) representing a new observation.
         """
+        self._validate_input(x)
         for i, xi in enumerate(x):
             self.digests[i].update(xi.item())
 
@@ -102,6 +103,7 @@ class Winsorizer(Normalizer):
             lower quantile value, and values above the upper quantile are set to
             the upper quantile value.
         """
+        self._validate_input(x)
         result = x.copy()
         for i in range(self.n_dim):
             if self.digests[i].n_values == 0:
