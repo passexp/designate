@@ -210,6 +210,7 @@ class BWDModel(BaseModel):
         intercept: bool = True,
         phi: float = 1.0,
         seed: int | None = None,
+        initial_N: int = 128,
     ) -> None:
         """
         Args:
@@ -221,6 +222,11 @@ class BWDModel(BaseModel):
             intercept: Whether to add an intercept term to covariates.
             phi: Robustness parameter (1 = full balance, 0 = pure random).
             seed: Random seed for reproducibility.
+            initial_N: Initial horizon for the balancing walk.  The walk
+                auto-expands by doubling when exhausted, but starting with
+                a larger horizon gives tighter alpha bounds from the first
+                assignment.  The paper's analysis assumes a fixed horizon,
+                so auto-expansion provides weaker theoretical guarantees.
         """
         super().__init__()
         if len(treatment_labels) < 2:
@@ -234,6 +240,7 @@ class BWDModel(BaseModel):
         self.intercept = intercept
         self.phi = phi
         self.seed = seed
+        self.initial_N = initial_N
 
         self._rng = np.random.default_rng(seed)
         self._nodes: dict[int, _Walker | int] = {}
@@ -267,7 +274,7 @@ class BWDModel(BaseModel):
         if K == 2:
             self._nodes = {
                 0: _Walker(
-                    N=1,
+                    N=self.initial_N,
                     D=self.D,
                     delta=self.delta,
                     q=qs[1],
@@ -328,7 +335,7 @@ class BWDModel(BaseModel):
                 pr_right = rw / (lw + rw)
                 child_seed = int(child_rng.integers(2**31)) if self.seed is not None else None
                 self._nodes[par] = _Walker(
-                    N=1,
+                    N=self.initial_N,
                     D=self.D,
                     delta=self.delta,
                     q=pr_right,
@@ -413,6 +420,7 @@ class BWDModel(BaseModel):
                 "intercept": self.intercept,
                 "phi": self.phi,
                 "seed": self.seed,
+                "initial_N": self.initial_N,
             },
             "state": {
                 "nodes": node_states,
@@ -438,6 +446,7 @@ class BWDModel(BaseModel):
             intercept=config["intercept"],
             phi=config["phi"],
             seed=config["seed"],
+            initial_N=config.get("initial_N", 128),
         )
 
         state = data["state"]
