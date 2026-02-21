@@ -104,6 +104,8 @@ class Winsorizer(Normalizer):
         """
         result = x.copy()
         for i in range(self.n_dim):
+            if self.digests[i].n_values == 0:
+                continue  # No data yet — return input unchanged
             result[i] = np.clip(
                 result[i],
                 self.digests[i].quantile(self.clip_q[0]),

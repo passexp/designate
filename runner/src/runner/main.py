@@ -178,8 +178,14 @@ async def health() -> HealthResponse:
         raise HTTPException(status_code=503, detail="Service not initialized")
     db_ok = _db.health_check()
     model_version = _orchestrator.model_version if _orchestrator else None
-    status = "healthy" if db_ok else "degraded"
-    return HealthResponse(status=status, model_version=model_version, database=db_ok)
+    if not db_ok:
+        raise HTTPException(
+            status_code=503,
+            detail=HealthResponse(
+                status="degraded", model_version=model_version, database=False
+            ).model_dump(),
+        )
+    return HealthResponse(status="healthy", model_version=model_version, database=True)
 
 
 @app.get("/schema")
