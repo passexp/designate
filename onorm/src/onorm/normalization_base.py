@@ -76,8 +76,7 @@ class Normalizer(metaclass=ABCMeta):
 
         Notes
         -----
-        This method modifies the input array in-place for efficiency. If you need
-        to preserve the original array, pass a copy: `transform(x.copy())`.
+        This method returns a new array and does not modify the input.
         """
         raise NotImplementedError
 
