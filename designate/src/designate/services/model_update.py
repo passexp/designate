@@ -130,10 +130,16 @@ class ModelUpdateService:
                     response=row.get("response"),
                 )
         except NotImplementedError:
-            # Model doesn't support partial_fit — fall back to full retrain
             logger.info(
                 "Model %s does not support partial_fit, falling back to full retrain",
                 self._config.model.type,
+            )
+            return self.train()
+        except Exception:
+            logger.warning(
+                "partial_fit failed for model %s, falling back to full retrain",
+                self._config.model.type,
+                exc_info=True,
             )
             return self.train()
 

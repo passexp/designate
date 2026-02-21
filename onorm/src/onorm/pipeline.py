@@ -173,6 +173,7 @@ class Pipeline(Normalizer):
             StandardScaler,
             Winsorizer,
         )
+        from .hashing import FeatureHasher
 
         class_map = {
             "MinMaxScaler": MinMaxScaler,
@@ -180,6 +181,7 @@ class Pipeline(Normalizer):
             "MultivariateNormalizer": MultivariateNormalizer,
             "Winsorizer": Winsorizer,
             "QuantileTransformer": QuantileTransformer,
+            "FeatureHasher": FeatureHasher,
             "Pipeline": cls,
         }
 
