@@ -7,6 +7,7 @@ import threading
 from typing import Any
 
 import numpy as np
+from onorm.normalization_base import Normalizer
 
 from designate.config.schema import ExperimentConfig
 from designate.db.base import DatabaseBackend
@@ -20,9 +21,8 @@ from designate.preprocessing import (
 )
 from designate.storage.base import StorageBackend
 from onorm import MinMaxScaler, Pipeline, QuantileTransformer, StandardScaler, Winsorizer
-from onorm.normalization_base import Normalizer
 
-_NORMALIZER_CLASS_MAP: dict[str, type[Normalizer]] = {
+_NORMALIZER_CLASS_MAP: dict[str, Any] = {
     "StandardScaler": StandardScaler,
     "MinMaxScaler": MinMaxScaler,
     "Winsorizer": Winsorizer,
@@ -30,17 +30,15 @@ _NORMALIZER_CLASS_MAP: dict[str, type[Normalizer]] = {
 }
 
 
-def _normalizer_from_json(json_str: str) -> Normalizer:
-    """Deserialize a normalizer from JSON, dispatching by class name."""
-    import json
-
-    data = json.loads(json_str)
+def _normalizer_from_dict(data: dict[str, Any]) -> Normalizer:
+    """Deserialize a normalizer from a dict, dispatching by class name."""
     cls_name = data.get("class", "")
     cls = _NORMALIZER_CLASS_MAP.get(cls_name)
     if cls is None:
         msg = f"Unknown normalizer class: {cls_name}"
         raise ValueError(msg)
-    return cls.from_json(json_str)
+    return cls.from_dict(data)
+
 
 logger = logging.getLogger(__name__)
 
@@ -128,7 +126,7 @@ class AssignmentService:
                 parsed = json.loads(blob)
                 if "normalizers" in parsed:
                     normalizers = {
-                        name: _normalizer_from_json(json.dumps(state))
+                        name: _normalizer_from_dict(state)
                         for name, state in parsed["normalizers"].items()
                     }
                     pipeline = None
@@ -146,9 +144,7 @@ class AssignmentService:
                     norms = build_normalizers(self._config)
                     normalizers = norms if norms else None
                     pipeline = None
-                logger.debug(
-                    "No persisted normalizer for version %s, using fresh", version
-                )
+                logger.debug("No persisted normalizer for version %s, using fresh", version)
 
         # Swap model and normalizer state atomically under the lock so
         # in-flight assignments see a consistent set.
@@ -246,7 +242,11 @@ class AssignmentService:
             import json
 
             blob = json.dumps(
-                {"normalizers": {name: json.loads(n.to_json()) for name, n in self._normalizers.items()}}
+                {
+                    "normalizers": {
+                        name: n.to_dict() for name, n in self._normalizers.items()
+                    }
+                }
             )
             self._storage.save_normalizer(self._model_version, blob.encode())
         else:

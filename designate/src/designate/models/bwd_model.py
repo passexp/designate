@@ -282,8 +282,7 @@ class BWDModel(BaseModel):
             expected = set(self.feature_names)
             if incoming != expected:
                 msg = (
-                    f"Covariate keys mismatch: expected {sorted(expected)}, "
-                    f"got {sorted(incoming)}"
+                    f"Covariate keys mismatch: expected {sorted(expected)}, got {sorted(incoming)}"
                 )
                 raise ValueError(msg)
         return np.array([covariates[k] for k in self.feature_names], dtype=float)
@@ -418,8 +417,7 @@ class BWDModel(BaseModel):
             expected = set(self.feature_names)
             if incoming != expected:
                 msg = (
-                    f"Covariate keys mismatch: expected {sorted(expected)}, "
-                    f"got {sorted(incoming)}"
+                    f"Covariate keys mismatch: expected {sorted(expected)}, got {sorted(incoming)}"
                 )
                 raise ValueError(msg)
 
