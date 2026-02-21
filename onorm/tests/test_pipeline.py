@@ -500,3 +500,58 @@ def test_pipeline_with_quantile_transformer(rng):
     # Should produce same results
     restored_result = restored.transform(x_test.copy())
     assert np.allclose(result, restored_result)
+
+
+def test_pipeline_serialize_then_continue_fitting(rng):
+    """Deserialized pipeline can continue learning via partial_fit."""
+    n_dim = 3
+    X = rng.normal(loc=5, scale=2, size=(200, n_dim))
+    X1, X2 = X[:100], X[100:]
+
+    # Fit first half, serialize, deserialize
+    pipeline = Pipeline([StandardScaler(n_dim=n_dim), MinMaxScaler(n_dim=n_dim)])
+    for x in X1:
+        pipeline.partial_fit(x)
+    restored = Pipeline.from_dict(pipeline.to_dict())
+
+    # Continue fitting both on second half
+    reference = Pipeline([StandardScaler(n_dim=n_dim), MinMaxScaler(n_dim=n_dim)])
+    for x in X:
+        reference.partial_fit(x)
+    for x in X2:
+        pipeline.partial_fit(x)
+        restored.partial_fit(x)
+
+    # All should produce identical transforms
+    x_test = rng.normal(loc=5, scale=2, size=n_dim)
+    ref_out = reference.transform(x_test.copy())
+    orig_out = pipeline.transform(x_test.copy())
+    rest_out = restored.transform(x_test.copy())
+
+    assert np.allclose(ref_out, orig_out)
+    assert np.allclose(ref_out, rest_out)
+
+
+def test_pipeline_double_roundtrip(rng):
+    """Serialize → deserialize → partial_fit → serialize → deserialize."""
+    n_dim = 3
+    X = rng.normal(size=(150, n_dim))
+
+    pipeline = Pipeline([StandardScaler(n_dim=n_dim), MinMaxScaler(n_dim=n_dim)])
+    for x in X[:50]:
+        pipeline.partial_fit(x)
+
+    p1 = Pipeline.from_dict(pipeline.to_dict())
+    for x in X[50:100]:
+        p1.partial_fit(x)
+
+    p2 = Pipeline.from_dict(p1.to_dict())
+    for x in X[100:]:
+        p2.partial_fit(x)
+
+    ref = Pipeline([StandardScaler(n_dim=n_dim), MinMaxScaler(n_dim=n_dim)])
+    for x in X:
+        ref.partial_fit(x)
+
+    x_test = rng.normal(size=n_dim)
+    assert np.allclose(ref.transform(x_test.copy()), p2.transform(x_test.copy()))

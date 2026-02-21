@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -158,7 +159,7 @@ async def submit_response(request: SubmitResponseRequest) -> None:
     response_time = request.response_time or datetime.now(UTC)
     _db.upsert_participant(
         request.participant_id,
-        {"response": str(request.response), "response_time": response_time.isoformat()},
+        {"response": json.dumps(request.response), "response_time": response_time.isoformat()},
     )
     _metrics.record_response()
 

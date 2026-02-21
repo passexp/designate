@@ -367,3 +367,58 @@ def test_winsorizer_serialization_no_pickle(rng):
     assert isinstance(parsed["state"]["digests"][0]["centroids"], list)
     if len(parsed["state"]["digests"][0]["centroids"]) > 0:
         assert isinstance(parsed["state"]["digests"][0]["centroids"][0], dict)
+
+
+def test_winsorizer_serialize_then_continue_fitting(rng):
+    """Deserialized winsorizer can continue learning via partial_fit."""
+    n_dim = 3
+    X = rng.normal(loc=5, scale=2, size=(200, n_dim))
+    X1, X2 = X[:100], X[100:]
+
+    # Fit first half, serialize, deserialize
+    w = Winsorizer(n_dim=n_dim, clip_q=(0.05, 0.95))
+    for x in X1:
+        w.partial_fit(x)
+    restored = Winsorizer.from_dict(w.to_dict())
+
+    # Continue fitting both on second half
+    reference = Winsorizer(n_dim=n_dim, clip_q=(0.05, 0.95))
+    for x in X:
+        reference.partial_fit(x)
+    for x in X2:
+        w.partial_fit(x)
+        restored.partial_fit(x)
+
+    # Transforms should be very close (TDigest merging may cause tiny diffs)
+    x_test = rng.normal(loc=5, scale=2, size=n_dim)
+    ref_out = reference.transform(x_test.copy())
+    orig_out = w.transform(x_test.copy())
+    rest_out = restored.transform(x_test.copy())
+
+    assert np.allclose(ref_out, orig_out, atol=1e-6)
+    assert np.allclose(ref_out, rest_out, atol=1e-6)
+
+
+def test_winsorizer_double_roundtrip(rng):
+    """Serialize → deserialize → partial_fit → serialize → deserialize."""
+    n_dim = 3
+    X = rng.normal(size=(150, n_dim))
+
+    w = Winsorizer(n_dim=n_dim)
+    for x in X[:50]:
+        w.partial_fit(x)
+
+    w1 = Winsorizer.from_dict(w.to_dict())
+    for x in X[50:100]:
+        w1.partial_fit(x)
+
+    w2 = Winsorizer.from_dict(w1.to_dict())
+    for x in X[100:]:
+        w2.partial_fit(x)
+
+    ref = Winsorizer(n_dim=n_dim)
+    for x in X:
+        ref.partial_fit(x)
+
+    x_test = rng.normal(size=n_dim)
+    assert np.allclose(ref.transform(x_test.copy()), w2.transform(x_test.copy()), atol=1e-6)
