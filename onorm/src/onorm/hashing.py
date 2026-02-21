@@ -113,6 +113,7 @@ class FeatureHasher(Normalizer):
         x : np.ndarray
             Ignored. Accepted for API compatibility.
         """
+        self._validate_input(x)
 
     def transform(self, x: np.ndarray) -> np.ndarray:
         """Hash input features to a fixed-dimensional output vector.
@@ -127,6 +128,7 @@ class FeatureHasher(Normalizer):
         np.ndarray
             A 1-D array of shape (n_features_out,) with hashed feature values.
         """
+        self._validate_input(x)
         out = np.zeros(self.n_features_out, dtype=np.float64)
 
         for i in range(len(x)):

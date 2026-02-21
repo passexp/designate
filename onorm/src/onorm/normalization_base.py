@@ -32,6 +32,27 @@ class Normalizer(metaclass=ABCMeta):
     def __init__(self, **kwargs: object) -> None:
         """Initialize the normalizer."""
 
+    def _validate_input(self, x: np.ndarray) -> None:
+        """
+        Validate that input has the expected shape.
+
+        Parameters
+        ----------
+        x : np.ndarray
+            Input array to validate.
+
+        Raises
+        ------
+        ValueError
+            If x is not 1-D or has the wrong number of dimensions.
+        """
+        if not isinstance(x, np.ndarray):
+            raise TypeError(f"Expected numpy ndarray, got {type(x).__name__}")
+        if x.ndim != 1 or x.shape[0] != self.n_dim:
+            raise ValueError(
+                f"Expected 1-D array of length {self.n_dim}, got shape {x.shape}"
+            )
+
     @abstractmethod
     def partial_fit(self, x: np.ndarray) -> None:
         """

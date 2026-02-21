@@ -106,6 +106,7 @@ class QuantileTransformer(Normalizer):
         x : np.ndarray
             A 1-D array of shape (n_dim,) representing a new observation.
         """
+        self._validate_input(x)
         for i, xi in enumerate(x):
             self.digests[i].update(xi.item())
 
@@ -130,6 +131,7 @@ class QuantileTransformer(Normalizer):
         Values smaller than all observed data receive CDF ≈ 0.
         Values larger than all observed data receive CDF ≈ 1.
         """
+        self._validate_input(x)
         if self.output_distribution == "normal":
             from scipy.stats import norm
 
