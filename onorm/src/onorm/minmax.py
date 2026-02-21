@@ -102,9 +102,10 @@ class MinMaxScaler(Normalizer):
         feature to avoid division by zero.
         """
         denom = self.max - self.min
-        if np.linalg.norm(denom) <= np.finfo(np.float64).eps:
-            denom = 1
-        return (x - self.min) / denom
+        mask = denom > np.finfo(np.float64).eps
+        result = np.zeros_like(x)
+        result[mask] = (x[mask] - self.min[mask]) / denom[mask]
+        return result
 
     def reset(self) -> None:
         """
@@ -209,8 +210,8 @@ class MinMaxScaler(Normalizer):
 
         # Restore state arrays
         state = data["state"]
-        instance.min = np.frombuffer(base64.b64decode(state["min"]), dtype=np.float64)
-        instance.max = np.frombuffer(base64.b64decode(state["max"]), dtype=np.float64)
+        instance.min = np.frombuffer(base64.b64decode(state["min"]), dtype=np.float64).copy()
+        instance.max = np.frombuffer(base64.b64decode(state["max"]), dtype=np.float64).copy()
 
         return instance
 
