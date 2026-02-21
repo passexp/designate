@@ -91,6 +91,13 @@ class AsyncOrchestrator:
 
         self._monitor_task = None
         self._refresh_task = None
+
+        # Persist normalizer state before shutdown
+        try:
+            self._assignment.save_normalizer()
+        except Exception:
+            logger.warning("Failed to save normalizer on shutdown", exc_info=True)
+
         self._pool.shutdown(wait=False)
         logger.info("AsyncOrchestrator stopped")
 
@@ -121,6 +128,8 @@ class AsyncOrchestrator:
         """
         loop = asyncio.get_running_loop()
         async with self._lock:
+            # Save normalizer state before training so it's checkpointed
+            await loop.run_in_executor(self._pool, self._assignment.save_normalizer)
             version = await loop.run_in_executor(self._pool, self._updater.train)
             await loop.run_in_executor(self._pool, self._assignment.load_model, version)
             logger.info("Manual train completed, model updated to %s", version)
@@ -144,6 +153,8 @@ class AsyncOrchestrator:
                     continue
 
                 async with self._lock:
+                    # Checkpoint normalizer before training
+                    await loop.run_in_executor(self._pool, self._assignment.save_normalizer)
                     if action == MonitorAction.FULL_RETRAIN:
                         logger.info("Monitor triggered full retrain")
                         version = await loop.run_in_executor(self._pool, self._updater.train)
