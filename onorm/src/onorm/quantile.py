@@ -130,6 +130,7 @@ class QuantileTransformer(Normalizer):
         Values smaller than all observed data receive CDF ≈ 0.
         Values larger than all observed data receive CDF ≈ 1.
         """
+        result = x.copy()
         for i in range(self.n_dim):
             # Get CDF value for this observation
             cdf_value = self.digests[i].cdf(x[i].item())
@@ -138,22 +139,22 @@ class QuantileTransformer(Normalizer):
             cdf_value = np.clip(cdf_value, 0.0, 1.0)
 
             if self.output_distribution == "uniform":
-                x[i] = cdf_value
+                result[i] = cdf_value
             else:  # normal
                 # Apply inverse normal CDF (probit function)
                 # Handle edge cases to avoid inf
                 if cdf_value <= 0.0:
-                    x[i] = -8.0  # Roughly norm.ppf(1e-15)
+                    result[i] = -8.0  # Roughly norm.ppf(1e-15)
                 elif cdf_value >= 1.0:
-                    x[i] = 8.0  # Roughly norm.ppf(1 - 1e-15)
+                    result[i] = 8.0  # Roughly norm.ppf(1 - 1e-15)
                 else:
                     # Clip to safe range for scipy
                     from scipy.stats import norm
 
                     cdf_value = np.clip(cdf_value, 1e-15, 1 - 1e-15)
-                    x[i] = norm.ppf(cdf_value)
+                    result[i] = norm.ppf(cdf_value)
 
-        return x
+        return result
 
     def reset(self) -> None:
         """
