@@ -199,3 +199,58 @@ def test_minmax_serialization_preserves_extremes(rng):
     restored_result = restored.transform(x_test.copy())
 
     assert np.allclose(original, restored_result)
+
+
+def test_minmax_serialize_then_continue_fitting(rng):
+    """Deserialized scaler can continue learning via partial_fit."""
+    n_dim = 3
+    X = rng.normal(loc=5, scale=2, size=(200, n_dim))
+    X1, X2 = X[:100], X[100:]
+
+    # Fit first half, serialize, deserialize
+    scaler = MinMaxScaler(n_dim=n_dim)
+    for x in X1:
+        scaler.partial_fit(x)
+    restored = MinMaxScaler.from_dict(scaler.to_dict())
+
+    # Continue fitting both on second half
+    reference = MinMaxScaler(n_dim=n_dim)
+    for x in X:
+        reference.partial_fit(x)
+    for x in X2:
+        scaler.partial_fit(x)
+        restored.partial_fit(x)
+
+    # All should produce identical transforms
+    x_test = rng.normal(loc=5, scale=2, size=n_dim)
+    ref_out = reference.transform(x_test.copy())
+    orig_out = scaler.transform(x_test.copy())
+    rest_out = restored.transform(x_test.copy())
+
+    assert np.allclose(ref_out, orig_out)
+    assert np.allclose(ref_out, rest_out)
+
+
+def test_minmax_double_roundtrip(rng):
+    """Serialize → deserialize → partial_fit → serialize → deserialize."""
+    n_dim = 3
+    X = rng.normal(size=(150, n_dim))
+
+    scaler = MinMaxScaler(n_dim=n_dim)
+    for x in X[:50]:
+        scaler.partial_fit(x)
+
+    s1 = MinMaxScaler.from_dict(scaler.to_dict())
+    for x in X[50:100]:
+        s1.partial_fit(x)
+
+    s2 = MinMaxScaler.from_dict(s1.to_dict())
+    for x in X[100:]:
+        s2.partial_fit(x)
+
+    ref = MinMaxScaler(n_dim=n_dim)
+    for x in X:
+        ref.partial_fit(x)
+
+    x_test = rng.normal(size=n_dim)
+    assert np.allclose(ref.transform(x_test.copy()), s2.transform(x_test.copy()))
