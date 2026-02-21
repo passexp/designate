@@ -211,6 +211,7 @@ class BWDModel(BaseModel):
         phi: float = 1.0,
         seed: int | None = None,
         initial_N: int = 128,
+        feature_names: list[str] | None = None,
     ) -> None:
         """
         Args:
@@ -227,10 +228,19 @@ class BWDModel(BaseModel):
                 a larger horizon gives tighter alpha bounds from the first
                 assignment.  The paper's analysis assumes a fixed horizon,
                 so auto-expansion provides weaker theoretical guarantees.
+            feature_names: Optional ordered list of covariate names.  When
+                provided, dict-based methods enforce that incoming keys match
+                these names and use this ordering for the covariate vector.
+                If ``None``, feature names are captured from the first call
+                to ``assign_treatment``, ``compute_treatment_probs``, or
+                ``train``.
         """
         super().__init__()
         if len(treatment_labels) < 2:
             msg = "BWDModel requires at least 2 treatment labels"
+            raise ValueError(msg)
+        if feature_names is not None and len(feature_names) != D:
+            msg = f"feature_names length ({len(feature_names)}) must equal D ({D})"
             raise ValueError(msg)
 
         self.treatment_labels = list(treatment_labels)
@@ -241,6 +251,7 @@ class BWDModel(BaseModel):
         self.phi = phi
         self.seed = seed
         self.initial_N = initial_N
+        self.feature_names: list[str] | None = list(feature_names) if feature_names else None
 
         self._rng = np.random.default_rng(seed)
         self._nodes: dict[int, _Walker | int] = {}
@@ -248,6 +259,34 @@ class BWDModel(BaseModel):
 
         self._is_trained = True
         self._update_metadata()
+
+    # ── Covariate ordering ─────────────────────────────────────
+
+    def _covariates_to_array(self, covariates: dict[str, Any]) -> np.ndarray:
+        """Convert a covariate dict to a numpy array with consistent ordering.
+
+        On the first call, captures and stores ``feature_names`` from the
+        dict keys (sorted).  Subsequent calls validate that the same keys
+        are present and use the stored ordering.
+        """
+        if self.feature_names is None:
+            self.feature_names = sorted(covariates.keys())
+            if len(self.feature_names) != self.D:
+                msg = (
+                    f"Expected {self.D} covariates but got {len(self.feature_names)}: "
+                    f"{self.feature_names}"
+                )
+                raise ValueError(msg)
+        else:
+            incoming = set(covariates.keys())
+            expected = set(self.feature_names)
+            if incoming != expected:
+                msg = (
+                    f"Covariate keys mismatch: expected {sorted(expected)}, "
+                    f"got {sorted(incoming)}"
+                )
+                raise ValueError(msg)
+        return np.array([covariates[k] for k in self.feature_names], dtype=float)
 
     # ── Tree construction ────────────────────────────────────────
 
@@ -364,9 +403,29 @@ class BWDModel(BaseModel):
             return
         keys = list(covariates.keys())
         n = len(covariates[keys[0]])
+
+        # Capture or validate feature names from training data
+        if self.feature_names is None:
+            self.feature_names = sorted(keys)
+            if len(self.feature_names) != self.D:
+                msg = (
+                    f"Expected {self.D} covariates but got {len(self.feature_names)}: "
+                    f"{self.feature_names}"
+                )
+                raise ValueError(msg)
+        else:
+            incoming = set(keys)
+            expected = set(self.feature_names)
+            if incoming != expected:
+                msg = (
+                    f"Covariate keys mismatch: expected {sorted(expected)}, "
+                    f"got {sorted(incoming)}"
+                )
+                raise ValueError(msg)
+
         label_to_idx = {label: i for i, label in enumerate(self.treatment_labels)}
         for i in range(n):
-            x = np.array([covariates[k][i] for k in keys], dtype=float)
+            x = np.array([covariates[k][i] for k in self.feature_names], dtype=float)
             trt_idx = label_to_idx[treatments[i]]
             self._update_walk_for_treatment(x, trt_idx)
         self.metadata.n_training_samples = n
@@ -383,7 +442,7 @@ class BWDModel(BaseModel):
 
     def compute_treatment_probs(self, processed_covariates: dict[str, Any]) -> dict[str, float]:
         """Compute assignment probabilities without mutating walk state."""
-        x = np.array(list(processed_covariates.values()), dtype=float)
+        x = self._covariates_to_array(processed_covariates)
         probs = self._compute_tree_probs(x)
         return {self.treatment_labels[i]: probs[i] for i in range(len(self.treatment_labels))}
 
@@ -395,7 +454,7 @@ class BWDModel(BaseModel):
         (2022).  This ensures walk updates are consistent with the
         stochastic decisions each walker actually made.
         """
-        x = np.array(list(covariates.values()), dtype=float)
+        x = self._covariates_to_array(covariates)
         idx = self._assign_index(x)
         self.metadata.n_training_samples += 1
         return self.treatment_labels[idx]
@@ -421,6 +480,7 @@ class BWDModel(BaseModel):
                 "phi": self.phi,
                 "seed": self.seed,
                 "initial_N": self.initial_N,
+                "feature_names": self.feature_names,
             },
             "state": {
                 "nodes": node_states,
@@ -447,6 +507,7 @@ class BWDModel(BaseModel):
             phi=config["phi"],
             seed=config["seed"],
             initial_N=config.get("initial_N", 128),
+            feature_names=config.get("feature_names"),
         )
 
         state = data["state"]
@@ -527,6 +588,8 @@ class BWDModel(BaseModel):
         self.metadata.treatment_labels = self.treatment_labels
         self.metadata.model_type = "BWD"
         self.metadata.trained_at = datetime.now(UTC)
+        self.metadata.n_features = self.D
+        self.metadata.feature_names = self.feature_names
         self.metadata.hyperparameters = {
             "D": self.D,
             "delta": self.delta,
