@@ -18,12 +18,13 @@ from designate.models.serialization import serialize_model
 from designate.storage.memory import MemoryStorage
 from fastapi.testclient import TestClient
 from runner.config import RuntimeConfig
+from runner.metrics import Metrics
 from runner.orchestration import AsyncOrchestrator
 
 
 def _make_app(tmp_path: str):
     """Build a test app with file-backed SQLite for thread-safe access."""
-    from runner import main
+    from runner.main import app
 
     config = ExperimentConfig(
         experiment=ExperimentMetadata(name="test"),
@@ -47,11 +48,12 @@ def _make_app(tmp_path: str):
 
     orch = AsyncOrchestrator(runtime, config, db, storage)
 
-    # Patch module-level state and skip lifespan
-    main._orchestrator = orch
-    main._db = db
+    # Set state on app.state (no module-level mutation)
+    app.state.orchestrator = orch
+    app.state.db = db
+    app.state.metrics = Metrics()
 
-    return main.app, orch, db
+    return app, orch, db
 
 
 class TestEndpoints:
@@ -62,10 +64,8 @@ class TestEndpoints:
         # Manually load model since we skip lifespan
         self.orch._assignment.load_model()
         yield
-        from runner import main
-
-        main._orchestrator = None
-        main._db = None
+        self.app.state.orchestrator = None
+        self.app.state.db = None
 
     def test_health(self):
         resp = self.client.get("/health")
