@@ -106,7 +106,8 @@ app = FastAPI(
 @app.post("/submit-covariates", response_model=TreatmentResponse)
 async def submit_covariates(request: SubmitCovariatesRequest) -> TreatmentResponse:
     """Submit participant covariates and receive a treatment assignment."""
-    assert _orchestrator is not None
+    if _orchestrator is None:
+        raise HTTPException(status_code=503, detail="Service not initialized")
     try:
         with _metrics.time_assignment():
             treatment = await _orchestrator.submit_and_assign(
@@ -125,7 +126,8 @@ async def submit_covariates(request: SubmitCovariatesRequest) -> TreatmentRespon
 @app.get("/get-treatment/{participant_id}", response_model=TreatmentResponse)
 async def get_treatment(participant_id: str) -> TreatmentResponse:
     """Look up the assigned treatment for a participant."""
-    assert _db is not None
+    if _db is None:
+        raise HTTPException(status_code=503, detail="Service not initialized")
     row = _db.get_participant(participant_id, ["treatment", "model_version"])
     if row is None:
         raise HTTPException(status_code=404, detail=f"Participant {participant_id!r} not found")
@@ -139,7 +141,8 @@ async def get_treatment(participant_id: str) -> TreatmentResponse:
 @app.post("/submit-response", status_code=204)
 async def submit_response(request: SubmitResponseRequest) -> None:
     """Record a participant's outcome response."""
-    assert _db is not None
+    if _db is None:
+        raise HTTPException(status_code=503, detail="Service not initialized")
     row = _db.get_participant(request.participant_id, ["participant_id"])
     if row is None:
         raise HTTPException(
@@ -156,7 +159,8 @@ async def submit_response(request: SubmitResponseRequest) -> None:
 @app.post("/train", response_model=TrainResponse)
 async def train() -> TrainResponse:
     """Manually trigger a full model retrain."""
-    assert _orchestrator is not None
+    if _orchestrator is None:
+        raise HTTPException(status_code=503, detail="Service not initialized")
     from designate.services.model_update import ModelUpdateService
 
     updater = ModelUpdateService(
@@ -182,7 +186,8 @@ async def train() -> TrainResponse:
 @app.get("/health", response_model=HealthResponse)
 async def health() -> HealthResponse:
     """Health check endpoint."""
-    assert _db is not None
+    if _db is None:
+        raise HTTPException(status_code=503, detail="Service not initialized")
     db_ok = _db.health_check()
     model_version = _orchestrator.model_version if _orchestrator else None
     status = "healthy" if db_ok else "degraded"
@@ -192,7 +197,8 @@ async def health() -> HealthResponse:
 @app.get("/schema")
 async def schema() -> dict[str, Any]:
     """Return the experiment configuration schema."""
-    assert _orchestrator is not None
+    if _orchestrator is None:
+        raise HTTPException(status_code=503, detail="Service not initialized")
     return _orchestrator._experiment.model_dump()
 
 
