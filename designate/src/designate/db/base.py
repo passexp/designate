@@ -13,17 +13,19 @@ JSON_COLUMNS = frozenset({"raw_data", "processed_data", "assignment_probs"})
 
 # Valid column names in the participants table.  All user-provided column
 # references are validated against this whitelist to prevent SQL injection.
-VALID_COLUMNS = frozenset({
-    "participant_id",
-    "raw_data",
-    "processed_data",
-    "treatment",
-    "assignment_probs",
-    "model_version",
-    "response",
-    "created_at",
-    "response_time",
-})
+VALID_COLUMNS = frozenset(
+    {
+        "participant_id",
+        "raw_data",
+        "processed_data",
+        "treatment",
+        "assignment_probs",
+        "model_version",
+        "response",
+        "created_at",
+        "response_time",
+    }
+)
 
 
 def _validate_columns(columns: list[str] | tuple[str, ...], *, context: str) -> None:
@@ -266,11 +268,7 @@ class DatabaseBackend(ABC):
         result = {}
         for i, field in enumerate(fields):
             val = row[i]
-            if (
-                self._dialect.deserialize_json
-                and field in JSON_COLUMNS
-                and isinstance(val, str)
-            ):
+            if self._dialect.deserialize_json and field in JSON_COLUMNS and isinstance(val, str):
                 val = json.loads(val)
             result[field] = val
         return result

@@ -124,7 +124,9 @@ class JoblibModel(BaseModel):
             "Only load model artifacts from trusted sources.",
             stacklevel=2,
         )
-        logger.warning("Deserializing JoblibModel via joblib — ensure the artifact source is trusted")
+        logger.warning(
+            "Deserializing JoblibModel via joblib — ensure the artifact source is trusted"
+        )
 
         config = data["config"]
         payload_b64 = data["payload"]
