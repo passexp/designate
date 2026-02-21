@@ -114,6 +114,18 @@ class Pipeline(Normalizer):
             x = normalizer.transform(x)
         return x
 
+    def partial_fit_transform(self, x: np.ndarray) -> np.ndarray:
+        """Fit and transform sequentially through each normalizer in one pass.
+
+        Unlike the base class implementation (fit all, then transform all),
+        this processes each stage atomically so that downstream normalizers
+        see consistent intermediate values.
+        """
+        x_transformed = x.copy()
+        for normalizer in self.normalizers:
+            x_transformed = normalizer.partial_fit_transform(x_transformed)
+        return x_transformed
+
     def reset(self) -> None:
         """
         Reset all normalizers in the pipeline to their initial state.

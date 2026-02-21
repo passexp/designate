@@ -224,8 +224,15 @@ class DoubleThompsonSamplingModel(BaseModel):
         instance._is_trained = state["is_trained"]
         if "rng_state" in state:
             restore_rng_state(instance._rng, state["rng_state"])
-        if instance._is_trained:
-            instance._update_metadata(state["n_training_samples"])
+        # Restore metadata without overwriting trained_at with now()
+        instance.metadata.n_training_samples = state["n_training_samples"]
+        instance.metadata.treatment_labels = instance.treatment_labels
+        instance.metadata.model_type = "DoubleThompsonSampling"
+        instance.metadata.hyperparameters = {
+            "alpha": instance.alpha,
+            "n_mc": instance.n_mc,
+            "seed": instance.seed,
+        }
 
         return instance
 
