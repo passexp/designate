@@ -13,6 +13,11 @@ class Normalizer(metaclass=ABCMeta):
     parameters are updated as new data arrives without storing historical data.
 
     All concrete normalizer implementations must implement the abstract methods:
+
+    Attributes
+    ----------
+    n_dim : int
+        Number of dimensions/features. Set by concrete subclasses.
     partial_fit, transform, and reset.
 
     Examples
@@ -27,6 +32,8 @@ class Normalizer(metaclass=ABCMeta):
     x_normalized = scaler.transform(x_new)
     ```
     """
+
+    n_dim: int
 
     @abstractmethod
     def __init__(self, **kwargs: object) -> None:
@@ -49,9 +56,7 @@ class Normalizer(metaclass=ABCMeta):
         if not isinstance(x, np.ndarray):
             raise TypeError(f"Expected numpy ndarray, got {type(x).__name__}")
         if x.ndim != 1 or x.shape[0] != self.n_dim:
-            raise ValueError(
-                f"Expected 1-D array of length {self.n_dim}, got shape {x.shape}"
-            )
+            raise ValueError(f"Expected 1-D array of length {self.n_dim}, got shape {x.shape}")
 
     @abstractmethod
     def partial_fit(self, x: np.ndarray) -> None:

@@ -66,7 +66,7 @@ def test_build_pipeline_returns_pipeline():
     assert pipe is not None
     # Pipeline should have n_dim=2 (age + income)
     inner = pipe.normalizers[0]
-    assert inner.n_dim == 2  # type: ignore[union-attr]  # ty can't narrow Normalizer subtype
+    assert inner.n_dim == 2  # ty can't narrow Normalizer subtype
 
 
 def test_build_pipeline_none_when_no_normalizable():
