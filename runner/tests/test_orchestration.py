@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import tempfile
 from collections.abc import Generator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -48,22 +49,15 @@ def runtime_config(tmp_path: Path) -> RuntimeConfig:
 
 @pytest.fixture()
 def db() -> Generator[SQLiteBackend]:
-    """Create an in-memory SQLite backend with cross-thread access enabled.
+    """Create a file-backed SQLite backend for thread-safe access.
 
-    The orchestrator runs sync services in a thread pool, so the underlying
-    connection must allow access from multiple threads.
+    The orchestrator runs sync services in a thread pool; per-thread
+    connections share the same file-backed database.
     """
-    import sqlite3
-
-    backend = SQLiteBackend.__new__(SQLiteBackend)
-    backend._path = ":memory:"
-    backend._conn = sqlite3.connect(":memory:", check_same_thread=False)
-    backend._conn.row_factory = sqlite3.Row
-    from designate.db.sqlite import _INIT_SQL
-
-    backend._conn.executescript(_INIT_SQL)
-    yield backend
-    backend.close()
+    with tempfile.NamedTemporaryFile(suffix=".db") as tmp:
+        backend = SQLiteBackend(tmp.name)
+        yield backend
+        backend.close()
 
 
 @pytest.fixture()

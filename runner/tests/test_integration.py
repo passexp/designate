@@ -2,12 +2,11 @@
 
 Tests end-to-end flows through the API: submit covariates → get treatment →
 submit response, config loading, metrics endpoint, and orchestrator lifecycle.
-Uses TestClient with in-memory SQLite and MemoryStorage.
+Uses TestClient with file-backed SQLite and MemoryStorage.
 """
 
 from __future__ import annotations
 
-import sqlite3
 from pathlib import Path
 
 import pytest
@@ -18,7 +17,7 @@ from designate.config.schema import (
     ModelConfig,
     TreatmentConfig,
 )
-from designate.db.sqlite import _INIT_SQL, SQLiteBackend
+from designate.db.sqlite import SQLiteBackend
 from designate.models.fixed import FixedProbabilityModel
 from designate.models.serialization import serialize_model
 from designate.storage.memory import MemoryStorage
@@ -27,8 +26,8 @@ from runner.config import RuntimeConfig
 from runner.orchestration import AsyncOrchestrator
 
 
-def _make_test_app():
-    """Build a test app with in-memory backends and metrics reset."""
+def _make_test_app(tmp_path: str):
+    """Build a test app with file-backed SQLite and metrics reset."""
     from runner import main
 
     config = ExperimentConfig(
@@ -43,11 +42,7 @@ def _make_test_app():
         ),
     )
 
-    db = SQLiteBackend.__new__(SQLiteBackend)
-    db._path = ":memory:"
-    db._conn = sqlite3.connect(":memory:", check_same_thread=False)
-    db._conn.row_factory = sqlite3.Row
-    db._conn.executescript(_INIT_SQL)
+    db = SQLiteBackend(tmp_path)
 
     storage = MemoryStorage()
     model = FixedProbabilityModel(treatments=["control", "treatment"])
@@ -76,8 +71,8 @@ class TestEndToEndFlow:
     """Test the complete participant lifecycle: assign → retrieve → respond."""
 
     @pytest.fixture(autouse=True)
-    def setup(self):
-        self.app, self.orch, self.db, self.storage = _make_test_app()
+    def setup(self, tmp_path):
+        self.app, self.orch, self.db, self.storage = _make_test_app(str(tmp_path / "test.db"))
         self.client = TestClient(self.app, raise_server_exceptions=False)
         self.orch._assignment.load_model()
         yield
@@ -214,8 +209,8 @@ class TestMetricsEndpoint:
     """Test the /metrics endpoint responses."""
 
     @pytest.fixture(autouse=True)
-    def setup(self):
-        self.app, self.orch, self.db, self.storage = _make_test_app()
+    def setup(self, tmp_path):
+        self.app, self.orch, self.db, self.storage = _make_test_app(str(tmp_path / "test.db"))
         self.client = TestClient(self.app, raise_server_exceptions=False)
         self.orch._assignment.load_model()
         yield
@@ -272,8 +267,8 @@ class TestErrorHandling:
     """Test error responses for edge cases."""
 
     @pytest.fixture(autouse=True)
-    def setup(self):
-        self.app, self.orch, self.db, self.storage = _make_test_app()
+    def setup(self, tmp_path):
+        self.app, self.orch, self.db, self.storage = _make_test_app(str(tmp_path / "test.db"))
         self.client = TestClient(self.app, raise_server_exceptions=False)
         self.orch._assignment.load_model()
         yield
