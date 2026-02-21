@@ -94,6 +94,7 @@ class MultivariateNormalizer(Normalizer):
         self.n += 1
         self._update_muhat(delta)
         self._update_Sigmahat(delta)
+        self._invsqrt_dirty = True
 
     def _update_muhat(self, delta: np.ndarray) -> None:
         """Update running mean estimate using Welford's algorithm."""
@@ -128,13 +129,15 @@ class MultivariateNormalizer(Normalizer):
     @property
     def invsqrtSigmahat(self) -> np.ndarray:
         r"""
-        Compute the inverse square root of the covariance matrix.
+        Cached inverse square root of the covariance matrix.
 
         Returns:
 
         $$\Sigma^{-1/2}$$
 
         Computed via Cholesky decomposition of the inverse covariance matrix.
+        The result is cached and only recomputed after ``partial_fit`` is
+        called.
 
         Returns
         -------
@@ -142,11 +145,15 @@ class MultivariateNormalizer(Normalizer):
             Inverse square root of covariance matrix, shape (n_dim, n_dim).
             Returns identity matrix if covariance is not positive definite.
         """
-        try:
-            sqrtinvSigma = cholesky(inv(self.Sigmahat, check_finite=False), check_finite=False)
-        except np.linalg.LinAlgError:
-            sqrtinvSigma = np.eye(self.n_dim, dtype=np.float64)
-        return sqrtinvSigma
+        if self._invsqrt_dirty:
+            try:
+                self._cached_invsqrt = cholesky(
+                    inv(self.Sigmahat, check_finite=False), check_finite=False
+                )
+            except np.linalg.LinAlgError:
+                self._cached_invsqrt = np.eye(self.n_dim, dtype=np.float64)
+            self._invsqrt_dirty = False
+        return self._cached_invsqrt
 
     def transform(self, x: np.ndarray) -> np.ndarray:
         """
@@ -213,6 +220,7 @@ class MultivariateNormalizer(Normalizer):
             .copy()
             .reshape((config["n_dim"], config["n_dim"]))
         )
+        instance._invsqrt_dirty = True
 
         return instance
 
@@ -235,3 +243,5 @@ class MultivariateNormalizer(Normalizer):
         self.n = 0
         self.muhat = np.zeros(self.n_dim, dtype=np.float64)
         self._M = np.zeros((self.n_dim, self.n_dim), dtype=np.float64)
+        self._cached_invsqrt = np.eye(self.n_dim, dtype=np.float64)
+        self._invsqrt_dirty = True
