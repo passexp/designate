@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import tempfile
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
 
 import pytest
@@ -155,3 +157,27 @@ def test_latest_checkpoint_is_most_recent(db: SQLiteBackend):
 def test_unknown_predicate_raises(db: SQLiteBackend):
     with pytest.raises(ValueError, match="Unknown predicate"):
         db.count_participants(where={"bogus_filter": True})
+
+
+# ── Thread-safety ──
+
+
+def test_concurrent_upserts():
+    """Multiple threads can upsert concurrently without errors."""
+    with tempfile.NamedTemporaryFile(suffix=".db") as f:
+        backend = SQLiteBackend(f.name)
+        n_workers, n_per_worker = 4, 25
+
+        def _worker(offset: int) -> None:
+            for i in range(n_per_worker):
+                pid = f"p{offset}_{i}"
+                backend.upsert_participant(pid, {"treatment": "A"})
+                backend.get_participant(pid, ["treatment"])
+
+        with ThreadPoolExecutor(max_workers=n_workers) as pool:
+            futures = [pool.submit(_worker, w) for w in range(n_workers)]
+            for fut in as_completed(futures):
+                fut.result()  # raises if worker raised
+
+        assert backend.count_participants() == n_workers * n_per_worker
+        backend.close()

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 
 from designate.db.base import DatabaseBackend, Dialect
 
@@ -49,6 +50,10 @@ class SQLiteBackend(DatabaseBackend):
     (``raw_data``, ``processed_data``, ``assignment_probs``) are
     transparently serialized / deserialized.
 
+    Thread-safety: each thread gets its own ``sqlite3.Connection`` via
+    thread-local storage.  This avoids the ``check_same_thread`` limitation
+    and allows safe concurrent access from ``ThreadPoolExecutor`` workers.
+
     Args:
         path: Filesystem path for the database, or ``":memory:"`` for
             an in-memory database.
@@ -58,9 +63,30 @@ class SQLiteBackend(DatabaseBackend):
 
     def __init__(self, path: str = ":memory:") -> None:
         self._path = path
-        self._conn = sqlite3.connect(path)
-        self._conn.row_factory = sqlite3.Row
-        self._conn.executescript(_INIT_SQL)
+        self._local = threading.local()
+        # Eagerly create the connection for the constructing thread so that
+        # callers can use the backend immediately (e.g. in tests).
+        self._init_connection()
+
+    @property
+    def _conn(self) -> sqlite3.Connection:
+        """Return a per-thread connection, creating one if necessary."""
+        conn: sqlite3.Connection | None = getattr(self._local, "conn", None)
+        if conn is None:
+            conn = self._init_connection()
+        return conn
+
+    @_conn.setter
+    def _conn(self, value: sqlite3.Connection) -> None:
+        self._local.conn = value
+
+    def _init_connection(self) -> sqlite3.Connection:
+        """Create and initialise a connection for the current thread."""
+        conn = sqlite3.connect(self._path)
+        conn.row_factory = sqlite3.Row
+        conn.executescript(_INIT_SQL)
+        self._local.conn = conn
+        return conn
 
     def health_check(self) -> bool:
         try:
