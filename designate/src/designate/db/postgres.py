@@ -68,7 +68,11 @@ class PostgresBackend(DatabaseBackend):
     def __init__(self, conninfo: str, *, autocommit: bool = True) -> None:
         self._autocommit = autocommit
         self._conn = psycopg.connect(conninfo, autocommit=autocommit)
-        self._conn.execute(_INIT_SQL)
+        # Run DDL in an explicit transaction so that a failure in any
+        # statement (e.g. index creation) rolls back the entire batch,
+        # avoiding a partially-initialised database.
+        with self._conn.transaction():
+            self._conn.execute(_INIT_SQL)
 
     def health_check(self) -> bool:
         try:
