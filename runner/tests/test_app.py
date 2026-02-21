@@ -21,10 +21,8 @@ from runner.config import RuntimeConfig
 from runner.orchestration import AsyncOrchestrator
 
 
-def _make_app():
-    """Build a test app with in-memory backends."""
-    import sqlite3
-
+def _make_app(tmp_path: str):
+    """Build a test app with file-backed SQLite for thread-safe access."""
     from runner import main
 
     config = ExperimentConfig(
@@ -34,14 +32,8 @@ def _make_app():
         model=ModelConfig(type="fixed_probability", hyperparameters={"treatments": ["A", "B"]}),
     )
 
-    # Thread-safe in-memory SQLite
-    db = SQLiteBackend.__new__(SQLiteBackend)
-    db._path = ":memory:"
-    db._conn = sqlite3.connect(":memory:", check_same_thread=False)
-    db._conn.row_factory = sqlite3.Row
-    from designate.db.sqlite import _INIT_SQL
-
-    db._conn.executescript(_INIT_SQL)
+    # Use a temp file so per-thread connections share the same database
+    db = SQLiteBackend(tmp_path)
 
     storage = MemoryStorage()
     model = FixedProbabilityModel(treatments=["A", "B"])
@@ -64,8 +56,8 @@ def _make_app():
 
 class TestEndpoints:
     @pytest.fixture(autouse=True)
-    def setup(self):
-        self.app, self.orch, self.db = _make_app()
+    def setup(self, tmp_path):
+        self.app, self.orch, self.db = _make_app(str(tmp_path / "test.db"))
         self.client = TestClient(self.app, raise_server_exceptions=False)
         # Manually load model since we skip lifespan
         self.orch._assignment.load_model()
