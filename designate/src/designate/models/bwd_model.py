@@ -71,8 +71,8 @@ class _Walker:
         self.phi = phi
         self.seed = seed
         self._rng = np.random.default_rng(seed)
-        self._value_plus = 2.0 * (1.0 - q)
-        self._value_minus = -2.0 * q
+        self._value_plus = 1.0 - q
+        self._value_minus = -q
         self.w = np.zeros(self.D)
         self.iterations = 0
         self.alpha = self._compute_alpha(N)
@@ -82,7 +82,7 @@ class _Walker:
     def _compute_alpha(self, remaining: int) -> float:
         if remaining <= 0:
             return float("inf")
-        return math.log(2.0 * remaining / self.delta) * min(1.0 / self.q, 9.32)
+        return math.sqrt(2.0 * self.D * math.log(2.0 * remaining / self.delta))
 
     def _expand_x(self, x: np.ndarray) -> np.ndarray:
         """Prepend intercept if configured."""
@@ -153,15 +153,13 @@ class _Walker:
     # ── Serialization ────────────────────────────────────────────
 
     def to_dict(self) -> dict[str, Any]:
-        state: dict[str, Any] = {
+        return {
             "w": self.w.tolist(),
             "iterations": self.iterations,
             "N": self.N,
             "alpha": self.alpha,
+            "rng_state": serialize_rng_state(self._rng),
         }
-        if self.seed is not None:
-            state["rng_state"] = serialize_rng_state(self._rng)
-        return state
 
     def restore_state(self, state: dict[str, Any]) -> None:
         self.w = np.array(state["w"], dtype=float)
