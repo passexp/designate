@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from typing import Any
 
 import numpy as np
@@ -49,6 +50,7 @@ class AssignmentService:
         self._model_version: str | None = None
         self._pipeline: Pipeline | None = build_pipeline(config)
         self._normalizable_names: list[str] = get_normalizable_names(config)
+        self._lock = threading.Lock()
 
     def load_model(self, version: str | None = None) -> None:
         """Load a model from storage.
@@ -77,21 +79,26 @@ class AssignmentService:
             msg = f"Loaded object is not a BaseModel: {type(model)}"
             raise TypeError(msg)
 
-        self._model = model
-        self._model_version = version
-
         # Try to load persisted normalizer state
+        pipeline: Pipeline | None = self._pipeline
         if self._normalizable_names:
             try:
                 norm_data = self._storage.load_normalizer(version)
-                self._pipeline = Pipeline.from_json(norm_data.decode())
+                pipeline = Pipeline.from_json(norm_data.decode())
                 logger.debug("Loaded normalizer pipeline for version %s", version)
             except KeyError:
                 # No persisted normalizer — start fresh
-                self._pipeline = build_pipeline(self._config)
+                pipeline = build_pipeline(self._config)
                 logger.debug(
                     "No persisted normalizer for version %s, using fresh pipeline", version
                 )
+
+        # Swap model and pipeline atomically under the lock so in-flight
+        # assignments see a consistent pair.
+        with self._lock:
+            self._model = model
+            self._model_version = version
+            self._pipeline = pipeline
 
         logger.info("Loaded model version %s (%s)", version, model.metadata.model_type)
 
@@ -114,22 +121,26 @@ class AssignmentService:
             msg = "No model loaded — call load_model() first"
             raise RuntimeError(msg)
 
-        # Preprocess (validate + encode)
+        # Preprocess (validate + encode) — pure function, no shared state
         processed = preprocess_covariates(covariates, self._config)
 
-        # Normalize if pipeline is configured
-        if self._pipeline is not None and self._normalizable_names:
-            x = np.array([processed[name] for name in self._normalizable_names])
-            x_norm = self._pipeline.partial_fit_transform(x)
-            for i, name in enumerate(self._normalizable_names):
-                processed[name] = float(x_norm[i])
+        # Lock protects the mutable Pipeline and Model state from
+        # concurrent access when the runner dispatches assignments to
+        # a ThreadPoolExecutor.
+        with self._lock:
+            # Normalize if pipeline is configured
+            if self._pipeline is not None and self._normalizable_names:
+                x = np.array([processed[name] for name in self._normalizable_names])
+                x_norm = self._pipeline.partial_fit_transform(x)
+                for i, name in enumerate(self._normalizable_names):
+                    processed[name] = float(x_norm[i])
 
-        # Assign treatment — models that couple assignment with state
-        # update (BWD) override assign_treatment directly; bandit models
-        # use the default compute_treatment_probs → random.choices path.
-        treatment = self._model.assign_treatment(processed)
+            # Assign treatment — models that couple assignment with state
+            # update (BWD) override assign_treatment directly; bandit models
+            # use the default compute_treatment_probs → random.choices path.
+            treatment = self._model.assign_treatment(processed)
 
-        # Persist
+        # Persist (DB has its own thread-safety via per-thread connections)
         self._db.upsert_participant(
             participant_id,
             {
