@@ -22,7 +22,7 @@ def _config(**overrides) -> ExperimentConfig:
             "active": {"type": "boolean"},
         },
         "treatments": {"labels": ["A", "B"]},
-        "model": {"type": "fixed"},
+        "model": {"type": "fixed_probability"},
     }
     base.update(overrides)
     return ExperimentConfig.model_validate(base)
