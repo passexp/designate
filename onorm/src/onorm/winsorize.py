@@ -102,13 +102,14 @@ class Winsorizer(Normalizer):
             lower quantile value, and values above the upper quantile are set to
             the upper quantile value.
         """
+        result = x.copy()
         for i in range(self.n_dim):
-            x[i] = np.clip(
-                x[i],
+            result[i] = np.clip(
+                result[i],
                 self.digests[i].quantile(self.clip_q[0]),
                 self.digests[i].quantile(self.clip_q[1]),
             )
-        return x
+        return result
 
     def reset(self) -> None:
         """
