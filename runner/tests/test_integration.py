@@ -299,3 +299,92 @@ class TestErrorHandling:
         """Invalid request body returns 422."""
         resp = self.client.post("/submit-response", json={"bad": "data"})
         assert resp.status_code == 422
+
+
+class TestTrainEndpoint:
+    """Test the POST /train endpoint through the HTTP layer."""
+
+    @pytest.fixture(autouse=True)
+    def setup(self, tmp_path):
+        self.app, self.orch, self.db, self.storage = _make_test_app(str(tmp_path / "test.db"))
+        self.client = TestClient(self.app, raise_server_exceptions=False)
+        self.orch._assignment.load_model()
+        yield
+        from runner import main
+
+        main._orchestrator = None
+        main._db = None
+
+    def _assign_and_respond(self, n: int) -> str:
+        """Assign n participants and submit responses. Returns first version."""
+        version = ""
+        for i in range(n):
+            resp = self.client.post(
+                "/submit-covariates",
+                json={"participant_id": f"train-{i:03d}", "covariates": {"age": 20 + i}},
+            )
+            assert resp.status_code == 200
+            if i == 0:
+                version = resp.json()["model_version"]
+
+            self.client.post(
+                "/submit-response",
+                json={
+                    "participant_id": f"train-{i:03d}",
+                    "response": float(i),
+                    "response_time": "2026-01-01T00:00:00Z",
+                },
+            )
+        return version
+
+    def test_train_returns_new_version(self):
+        """POST /train creates a new model version."""
+        old_version = self._assign_and_respond(5)
+
+        resp = self.client.post("/train")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert "version" in data
+        assert data["version"] != old_version
+
+    def test_train_subsequent_assignments_use_new_version(self):
+        """After /train, new assignments use the retrained model version."""
+        self._assign_and_respond(5)
+
+        # Train
+        train_resp = self.client.post("/train")
+        assert train_resp.status_code == 200
+        new_version = train_resp.json()["version"]
+
+        # New assignment should use the new version
+        resp = self.client.post(
+            "/submit-covariates",
+            json={"participant_id": "post-train-001", "covariates": {"age": 30}},
+        )
+        assert resp.status_code == 200
+        assert resp.json()["model_version"] == new_version
+
+    def test_train_no_data_returns_400(self):
+        """POST /train with no training data returns 400."""
+        resp = self.client.post("/train")
+        assert resp.status_code == 400
+
+    def test_train_updates_metrics(self):
+        """POST /train increments training metrics."""
+        self._assign_and_respond(3)
+
+        self.client.post("/train")
+
+        metrics = self.client.get("/metrics").json()
+        assert metrics["training_runs_total"] >= 1
+        assert metrics["training_duration"]["count"] >= 1
+
+    def test_train_version_persisted_in_storage(self):
+        """The trained model version exists in storage."""
+        self._assign_and_respond(5)
+
+        resp = self.client.post("/train")
+        version = resp.json()["version"]
+
+        assert self.storage.get_latest_version() == version
+        assert self.storage.load_model(version) is not None
