@@ -262,7 +262,18 @@ class DatabaseBackend(ABC):
                     val = json.loads(val)
                 result[field] = val
             return result
-        return dict(zip(fields, row, strict=True))
+        # Positional row access (e.g. Postgres without RealDictCursor)
+        result = {}
+        for i, field in enumerate(fields):
+            val = row[i]
+            if (
+                self._dialect.deserialize_json
+                and field in JSON_COLUMNS
+                and isinstance(val, str)
+            ):
+                val = json.loads(val)
+            result[field] = val
+        return result
 
 
 # Mapping from predicate name → "column operator" fragment

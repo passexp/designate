@@ -246,11 +246,17 @@ class BWDModel(BaseModel):
     # ── Tree construction ────────────────────────────────────────
 
     def _normalised_probs(self) -> list[float]:
-        """Return normalised per-treatment probabilities from q."""
+        """Return normalised per-treatment probabilities from q.
+
+        For binary (K=2), q is P(right/treatment-1).  The returned list
+        is ``[1 - q, q]``.  For K>2 with a scalar q, uniform ``1/K`` is
+        used.  For K>2 with a list, probabilities are normalised to sum
+        to 1.
+        """
         q = self.q
         K = len(self.treatment_labels)
         if isinstance(q, (int, float)):
-            fq = float(q) if float(q) < 0.5 else 1.0 - float(q)
+            fq = float(q)
             return [1.0 - fq, fq] if K == 2 else [1.0 / K] * K
         return [p / sum(q) for p in q]
 
