@@ -11,6 +11,28 @@ from typing import Any
 # Columns that store JSON data (serialized as TEXT in SQLite, JSONB in Postgres)
 JSON_COLUMNS = frozenset({"raw_data", "processed_data", "assignment_probs"})
 
+# Valid column names in the participants table.  All user-provided column
+# references are validated against this whitelist to prevent SQL injection.
+VALID_COLUMNS = frozenset({
+    "participant_id",
+    "raw_data",
+    "processed_data",
+    "treatment",
+    "assignment_probs",
+    "model_version",
+    "response",
+    "created_at",
+    "response_time",
+})
+
+
+def _validate_columns(columns: list[str] | tuple[str, ...], *, context: str) -> None:
+    """Raise ValueError if any column name is not in the whitelist."""
+    invalid = set(columns) - VALID_COLUMNS
+    if invalid:
+        msg = f"Invalid column name(s) in {context}: {invalid}"
+        raise ValueError(msg)
+
 
 @dataclass(frozen=True, slots=True)
 class Dialect:
@@ -71,6 +93,7 @@ class DatabaseBackend(ABC):
         values for other columns are preserved on update.
         """
         d = self._dialect
+        _validate_columns(list(fields.keys()), context="upsert_participant fields")
         cols = ["participant_id"]
         placeholders = [d.placeholder]
         vals: list[Any] = [participant_id]
@@ -106,6 +129,7 @@ class DatabaseBackend(ABC):
 
         Returns ``None`` if the participant does not exist.
         """
+        _validate_columns(fields, context="get_participant fields")
         col_expr = ", ".join(fields)
         ph = self._dialect.placeholder
         row = self._conn.execute(
@@ -131,6 +155,9 @@ class DatabaseBackend(ABC):
             order_by: Column name to sort by.
             limit: Maximum number of rows to return.
         """
+        _validate_columns(fields, context="query_participants fields")
+        if order_by:
+            _validate_columns([order_by], context="query_participants order_by")
         col_expr = ", ".join(fields)
         sql = f"SELECT {col_expr} FROM participants"  # noqa: S608
         params: list[Any] = []
