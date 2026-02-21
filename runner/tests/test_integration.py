@@ -23,12 +23,13 @@ from designate.models.serialization import serialize_model
 from designate.storage.memory import MemoryStorage
 from fastapi.testclient import TestClient
 from runner.config import RuntimeConfig
+from runner.metrics import Metrics
 from runner.orchestration import AsyncOrchestrator
 
 
 def _make_test_app(tmp_path: str):
-    """Build a test app with file-backed SQLite and metrics reset."""
-    from runner import main
+    """Build a test app with file-backed SQLite and fresh metrics."""
+    from runner.main import app
 
     config = ExperimentConfig(
         experiment=ExperimentMetadata(name="integration-test"),
@@ -56,15 +57,12 @@ def _make_test_app(tmp_path: str):
 
     orch = AsyncOrchestrator(runtime, config, db, storage)
 
-    main._orchestrator = orch
-    main._db = db
+    # Set state on app.state (no module-level mutation)
+    app.state.orchestrator = orch
+    app.state.db = db
+    app.state.metrics = Metrics()
 
-    # Reset metrics for clean test state
-    from runner.metrics import Metrics
-
-    main._metrics = Metrics()
-
-    return main.app, orch, db, storage
+    return app, orch, db, storage
 
 
 class TestEndToEndFlow:
@@ -76,10 +74,8 @@ class TestEndToEndFlow:
         self.client = TestClient(self.app, raise_server_exceptions=False)
         self.orch._assignment.load_model()
         yield
-        from runner import main
-
-        main._orchestrator = None
-        main._db = None
+        self.app.state.orchestrator = None
+        self.app.state.db = None
 
     def test_full_participant_lifecycle(self):
         """Submit covariates → get treatment → submit response → verify state."""
@@ -214,10 +210,8 @@ class TestMetricsEndpoint:
         self.client = TestClient(self.app, raise_server_exceptions=False)
         self.orch._assignment.load_model()
         yield
-        from runner import main
-
-        main._orchestrator = None
-        main._db = None
+        self.app.state.orchestrator = None
+        self.app.state.db = None
 
     def test_metrics_initial_state(self):
         """Metrics should start at zero."""
@@ -272,10 +266,8 @@ class TestErrorHandling:
         self.client = TestClient(self.app, raise_server_exceptions=False)
         self.orch._assignment.load_model()
         yield
-        from runner import main
-
-        main._orchestrator = None
-        main._db = None
+        self.app.state.orchestrator = None
+        self.app.state.db = None
 
     def test_get_treatment_before_assignment(self):
         """Getting treatment for unassigned participant returns 404."""
@@ -310,10 +302,8 @@ class TestTrainEndpoint:
         self.client = TestClient(self.app, raise_server_exceptions=False)
         self.orch._assignment.load_model()
         yield
-        from runner import main
-
-        main._orchestrator = None
-        main._db = None
+        self.app.state.orchestrator = None
+        self.app.state.db = None
 
     def _assign_and_respond(self, n: int) -> str:
         """Assign n participants and submit responses. Returns first version."""
