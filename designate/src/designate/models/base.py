@@ -9,11 +9,12 @@ inference, and serialization.
 import json
 import logging
 import os
-import random
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
+
+import numpy as np
 
 logger = logging.getLogger(__name__)
 
@@ -124,8 +125,9 @@ class BaseModel(ABC):
         """
         probs = self.compute_treatment_probs(covariates)
         treatments = list(probs.keys())
-        weights = [probs[t] for t in treatments]
-        return random.choices(treatments, weights=weights, k=1)[0]
+        weights = np.array([probs[t] for t in treatments])
+        rng: np.random.Generator = getattr(self, "_rng", np.random.default_rng())
+        return treatments[int(rng.choice(len(treatments), p=weights / weights.sum()))]
 
     @abstractmethod
     def to_dict(self) -> dict[str, Any]:
