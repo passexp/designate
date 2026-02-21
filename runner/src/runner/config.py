@@ -23,6 +23,9 @@ class RuntimeConfig:
         model_refresh_interval: Seconds between model reload checks.
         batch_size: Number of new responses that triggers a batch update.
         retrain_threshold: Number of new responses that triggers a full retrain.
+        max_workers: Maximum number of thread pool workers for the async
+            orchestrator.  Must be >= 4 to avoid background loops starving
+            assignment requests.
         host: Bind address for the HTTP server.
         port: Bind port for the HTTP server.
         log_level: Python logging level name.
@@ -35,6 +38,7 @@ class RuntimeConfig:
     model_refresh_interval: float = 30.0
     batch_size: int = 50
     retrain_threshold: int = 500
+    max_workers: int = 4
     host: str = "0.0.0.0"  # noqa: S104
     port: int = 8000
     log_level: str = "INFO"
@@ -73,6 +77,7 @@ class RuntimeConfig:
             ),
             batch_size=int(env.get("BATCH_SIZE", cls.batch_size)),
             retrain_threshold=int(env.get("RETRAIN_THRESHOLD", cls.retrain_threshold)),
+            max_workers=int(env.get("MAX_WORKERS", cls.max_workers)),
             host=env.get("HOST", cls.host),
             port=int(env.get("PORT", cls.port)),
             log_level=env.get("LOG_LEVEL", cls.log_level),

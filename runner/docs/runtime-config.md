@@ -13,6 +13,7 @@ The runner is configured entirely through environment variables. Set these in yo
 | `MODEL_REFRESH_INTERVAL` | float | `30.0` | Seconds between model reload checks |
 | `BATCH_SIZE` | int | `50` | Number of responses that trigger a batch update |
 | `RETRAIN_THRESHOLD` | int | `500` | Number of responses that trigger a full retrain |
+| `MAX_WORKERS` | int | `4` | Thread pool size for async orchestrator |
 | `HOST` | string | `0.0.0.0` | Server bind address |
 | `PORT` | int | `8000` | Server bind port |
 | `LOG_LEVEL` | string | `INFO` | Python logging level (`DEBUG`, `INFO`, `WARNING`, `ERROR`) |
@@ -87,6 +88,7 @@ MONITOR_POLL_INTERVAL=30
 MODEL_REFRESH_INTERVAL=30
 BATCH_SIZE=50
 RETRAIN_THRESHOLD=500
+MAX_WORKERS=4
 
 # Server
 HOST=0.0.0.0
