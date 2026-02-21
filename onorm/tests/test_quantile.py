@@ -379,3 +379,58 @@ def test_quantile_different_output_modes(rng):
 
     # Normal should have a wider range
     assert y_normal.min() < y_uniform.min() or y_normal.max() > y_uniform.max()
+
+
+def test_quantile_serialize_then_continue_fitting(rng):
+    """Deserialized transformer can continue learning via partial_fit."""
+    n_dim = 3
+    X = rng.normal(loc=5, scale=2, size=(200, n_dim))
+    X1, X2 = X[:100], X[100:]
+
+    # Fit first half, serialize, deserialize
+    qt = QuantileTransformer(n_dim=n_dim)
+    for x in X1:
+        qt.partial_fit(x)
+    restored = QuantileTransformer.from_dict(qt.to_dict())
+
+    # Continue fitting both on second half
+    reference = QuantileTransformer(n_dim=n_dim)
+    for x in X:
+        reference.partial_fit(x)
+    for x in X2:
+        qt.partial_fit(x)
+        restored.partial_fit(x)
+
+    # Transforms should be very close (TDigest merging may cause tiny diffs)
+    x_test = rng.normal(loc=5, scale=2, size=n_dim)
+    ref_out = reference.transform(x_test.copy())
+    orig_out = qt.transform(x_test.copy())
+    rest_out = restored.transform(x_test.copy())
+
+    assert np.allclose(ref_out, orig_out, atol=1e-6)
+    assert np.allclose(ref_out, rest_out, atol=1e-6)
+
+
+def test_quantile_double_roundtrip(rng):
+    """Serialize → deserialize → partial_fit → serialize → deserialize."""
+    n_dim = 3
+    X = rng.normal(size=(150, n_dim))
+
+    qt = QuantileTransformer(n_dim=n_dim)
+    for x in X[:50]:
+        qt.partial_fit(x)
+
+    q1 = QuantileTransformer.from_dict(qt.to_dict())
+    for x in X[50:100]:
+        q1.partial_fit(x)
+
+    q2 = QuantileTransformer.from_dict(q1.to_dict())
+    for x in X[100:]:
+        q2.partial_fit(x)
+
+    ref = QuantileTransformer(n_dim=n_dim)
+    for x in X:
+        ref.partial_fit(x)
+
+    x_test = rng.normal(size=n_dim)
+    assert np.allclose(ref.transform(x_test.copy()), q2.transform(x_test.copy()), atol=1e-6)
