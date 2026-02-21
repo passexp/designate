@@ -36,7 +36,7 @@ class MultivariateNormalizer(Normalizer):
     Sigmahat : np.ndarray
         Estimated covariance matrix (computed from _M), shape (n_dim, n_dim).
     invsqrtSigmahat : np.ndarray
-        Inverse square root of covariance matrix ($\Sigma^{-1/2}$), shape (n_dim, n_dim).
+        Upper-triangular Cholesky factor of $\hat\Sigma^{-1}$, shape (n_dim, n_dim).
 
     Examples
     --------
@@ -59,7 +59,7 @@ class MultivariateNormalizer(Normalizer):
     - Time complexity: O(d²) per observation for fitting, O(d²) for transformation
     - Space complexity: O(d²) for storing covariance matrix
     - The covariance matrix is computed using Welford's online algorithm
-    - Transformation uses Cholesky decomposition of the inverse covariance
+    - Transformation uses the upper-triangular Cholesky factor of the inverse covariance
 
     References
     ----------
@@ -90,26 +90,27 @@ class MultivariateNormalizer(Normalizer):
         ----------
         [Welford's online algorithm](https://en.wikipedia.org/wiki/Algorithms_for_calculating_variance#Welford's_online_algorithm)
         """
-        delta = x - self.muhat
+        delta_old = x - self.muhat
         self.n += 1
-        self._update_muhat(delta)
-        self._update_Sigmahat(delta)
+        self._update_muhat(delta_old)
+        delta_new = x - self.muhat
+        self._update_Sigmahat(delta_old, delta_new)
         self._invsqrt_dirty = True
 
     def _update_muhat(self, delta: np.ndarray) -> None:
         """Update running mean estimate using Welford's algorithm."""
         self.muhat += delta / self.n
 
-    def _update_Sigmahat(self, delta: np.ndarray) -> None:
+    def _update_Sigmahat(self, delta_old: np.ndarray, delta_new: np.ndarray) -> None:
         """
-        Update covariance matrix using Welford's algorithm.
+        Update covariance accumulator using Welford's algorithm.
 
-        Accumulates the sum of outer products in _M, which is used to
-        compute the covariance matrix.
+        Uses the standard multivariate Welford update:
+        ``M_n = M_{n-1} + (x - mu_{n-1})(x - mu_n)^T``
+
+        where ``delta_old = x - mu_{n-1}`` and ``delta_new = x - mu_n``.
         """
-        delta = delta.reshape(-1, 1)
-        frac = (self.n - 1) / self.n
-        self._M += frac * delta @ delta.T
+        self._M += delta_old.reshape(-1, 1) @ delta_new.reshape(1, -1)
 
     @property
     def Sigmahat(self) -> np.ndarray:
@@ -129,20 +130,21 @@ class MultivariateNormalizer(Normalizer):
     @property
     def invsqrtSigmahat(self) -> np.ndarray:
         r"""
-        Cached inverse square root of the covariance matrix.
+        Cached upper-triangular Cholesky factor of the inverse covariance.
 
-        Returns:
+        Returns the upper-triangular matrix *L* such that
+        ``L^T L = Sigma^{-1}``.  Left-multiplying a centered observation
+        by *L* decorrelates and standardises it (``L @ (x - mu)`` has
+        identity covariance), so it serves the same role as the symmetric
+        matrix square root :math:`\Sigma^{-1/2}` for whitening purposes.
 
-        $$\Sigma^{-1/2}$$
-
-        Computed via Cholesky decomposition of the inverse covariance matrix.
         The result is cached and only recomputed after ``partial_fit`` is
         called.
 
         Returns
         -------
         np.ndarray
-            Inverse square root of covariance matrix, shape (n_dim, n_dim).
+            Upper-triangular Cholesky factor of shape (n_dim, n_dim).
             Returns identity matrix if covariance is not positive definite.
         """
         if self._invsqrt_dirty:
