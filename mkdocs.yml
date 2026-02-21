@@ -1,0 +1,59 @@
+site_name: Designate
+site_url: https://passexp.github.io/designate
+repo_url: "https://github.com/passexp/designate"
+repo_name: "designate"
+
+nav:
+  - Home: index.md
+  - Getting Started: getting-started.md
+  - Architecture: architecture.md
+  - Packages:
+      - designate-core:
+          - Overview: designate-core/index.md
+      - onorm:
+          - Overview: onorm/index.md
+      - bwd:
+          - Overview: bwd/index.md
+      - runner:
+          - Overview: runner/index.md
+
+theme:
+  name: "material"
+  font:
+    text: Fira Sans
+    code: Fira Code
+  icon:
+    logo: material/flask-outline
+    repo: fontawesome/brands/github
+  favicon: material/flask-outline
+  features:
+    - content.code.annotate
+    - navigation.tabs
+    - navigation.sections
+    - navigation.expand
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: blue grey
+      accent: indigo
+
+extra_javascript:
+  - https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js
+
+markdown_extensions:
+  - meta
+  - attr_list
+  - admonition
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.snippets
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.details
+  - pymdownx.arithmatex:
+      generic: true
+
+plugins:
+  - search
