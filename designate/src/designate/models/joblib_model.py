@@ -13,9 +13,13 @@ from __future__ import annotations
 
 import base64
 import io
+import logging
+import warnings
 from typing import Any
 
 from designate.models.base import BaseModel
+
+logger = logging.getLogger(__name__)
 
 
 class JoblibModel(BaseModel):
@@ -105,8 +109,24 @@ class JoblibModel(BaseModel):
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> JoblibModel:
-        """Restore from a joblib-serialized dict."""
+        """Restore from a joblib-serialized dict.
+
+        .. warning::
+
+            joblib uses pickle internally.  Loading untrusted payloads
+            can execute arbitrary code.  Only deserialize model artifacts
+            from sources you fully trust.
+        """
         import joblib
+
+        warnings.warn(
+            "JoblibModel.from_dict uses joblib (pickle) deserialization. "
+            "Only load model artifacts from trusted sources.",
+            stacklevel=2,
+        )
+        logger.warning(
+            "Deserializing JoblibModel via joblib — ensure the artifact source is trusted"
+        )
 
         config = data["config"]
         payload_b64 = data["payload"]

@@ -161,24 +161,12 @@ async def train() -> TrainResponse:
     """Manually trigger a full model retrain."""
     if _orchestrator is None:
         raise HTTPException(status_code=503, detail="Service not initialized")
-    from designate.services.model_update import ModelUpdateService
-
-    updater = ModelUpdateService(
-        _orchestrator._experiment,
-        _orchestrator._db,
-        _orchestrator._storage,
-    )
     try:
-        import asyncio
-
-        loop = asyncio.get_running_loop()
         with _metrics.time_training():
-            version = await loop.run_in_executor(None, updater.train)
+            version = await _orchestrator.manual_train()
     except RuntimeError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    # Reload the model in the assignment service
-    await loop.run_in_executor(None, _orchestrator._assignment.load_model, version)
     _metrics.set_model_version(version)
     return TrainResponse(version=version)
 

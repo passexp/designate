@@ -246,11 +246,17 @@ class BWDModel(BaseModel):
     # ── Tree construction ────────────────────────────────────────
 
     def _normalised_probs(self) -> list[float]:
-        """Return normalised per-treatment probabilities from q."""
+        """Return normalised per-treatment probabilities from q.
+
+        For binary (K=2), q is P(right/treatment-1).  The returned list
+        is ``[1 - q, q]``.  For K>2 with a scalar q, uniform ``1/K`` is
+        used.  For K>2 with a list, probabilities are normalised to sum
+        to 1.
+        """
         q = self.q
         K = len(self.treatment_labels)
         if isinstance(q, (int, float)):
-            fq = float(q) if float(q) < 0.5 else 1.0 - float(q)
+            fq = float(q)
             return [1.0 - fq, fq] if K == 2 else [1.0 / K] * K
         return [p / sum(q) for p in q]
 
@@ -342,14 +348,21 @@ class BWDModel(BaseModel):
         responses: list[Any] | None = None,
         **kwargs: Any,
     ) -> None:
-        """Replay historical covariates through the walk to build state."""
+        """Replay historical treatments through the walk to build state.
+
+        Uses ``forced_update`` to replay the actual historical treatment
+        assignments, so the walk state reflects the true experimental
+        imbalance rather than re-randomised counterfactual assignments.
+        """
         if not covariates:
             return
         keys = list(covariates.keys())
         n = len(covariates[keys[0]])
+        label_to_idx = {label: i for i, label in enumerate(self.treatment_labels)}
         for i in range(n):
             x = np.array([covariates[k][i] for k in keys], dtype=float)
-            self._assign_index(x)
+            trt_idx = label_to_idx[treatments[i]]
+            self._update_walk_for_treatment(x, trt_idx)
         self.metadata.n_training_samples = n
         self._is_trained = True
         self._update_metadata()
@@ -369,18 +382,17 @@ class BWDModel(BaseModel):
         return {self.treatment_labels[i]: probs[i] for i in range(len(self.treatment_labels))}
 
     def assign_treatment(self, covariates: dict[str, Any]) -> str:
-        """Compute probabilities, sample a treatment, and update walk state."""
-        x = np.array(list(covariates.values()), dtype=float)
-        probs = self._compute_tree_probs(x)
-        labels = self.treatment_labels
-        weights = np.array(probs)
-        idx = int(self._rng.choice(len(labels), p=weights))
-        treatment = labels[idx]
+        """Walk the tree atomically, letting each walker decide and update.
 
-        # Update walk state along the path for the sampled treatment
-        self._update_walk_for_treatment(x, idx)
+        Each internal-node walker independently samples its direction and
+        advances its own RNG, matching the BWD algorithm in Arbour et al.
+        (2022).  This ensures walk updates are consistent with the
+        stochastic decisions each walker actually made.
+        """
+        x = np.array(list(covariates.values()), dtype=float)
+        idx = self._assign_index(x)
         self.metadata.n_training_samples += 1
-        return treatment
+        return self.treatment_labels[idx]
 
     # ── Serialization ────────────────────────────────────────────
 
