@@ -387,9 +387,7 @@ class TestAssignmentServiceNormalization:
             svc.assign(f"p{i}", {"age": 20 + i * 10})
 
         # After 5 observations, normalized values should vary
-        rows = [
-            db.get_participant(f"p{i}", ["processed_data"]) for i in range(5)
-        ]
+        rows = [db.get_participant(f"p{i}", ["processed_data"]) for i in range(5)]
         ages = [r["processed_data"]["age"] for r in rows]
         # Not all normalized values should be the same (pipeline has learned a distribution)
         assert len(set(ages)) > 1

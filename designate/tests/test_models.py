@@ -475,7 +475,7 @@ class TestBWDMultiTreatmentLeafAllocation:
         m = BWDModel(treatment_labels=labels, D=2, seed=42)
 
         counts = {label: 0 for label in labels}
-        for i in range(N):
+        for _i in range(N):
             x = {"x1": rng.standard_normal(), "x2": rng.standard_normal()}
             t = m.assign_treatment(x)
             counts[t] += 1
@@ -483,7 +483,7 @@ class TestBWDMultiTreatmentLeafAllocation:
         for label in labels:
             freq = counts[label] / N
             assert abs(freq - 1.0 / K) < 0.10, (
-                f"K={K}: {label} frequency {freq:.3f} deviates >0.10 from target {1/K:.3f}"
+                f"K={K}: {label} frequency {freq:.3f} deviates >0.10 from target {1 / K:.3f}"
             )
 
     @pytest.mark.parametrize("K", [3, 5, 7])
@@ -500,7 +500,7 @@ class TestBWDMultiTreatmentLeafAllocation:
         m = BWDModel(treatment_labels=labels, D=2, q=qs, seed=42)
 
         counts = {label: 0 for label in labels}
-        for i in range(N):
+        for _i in range(N):
             x = {"x1": rng.standard_normal(), "x2": rng.standard_normal()}
             t = m.assign_treatment(x)
             counts[t] += 1
@@ -562,7 +562,7 @@ class TestBWDCovariateBalance:
 
         m = BWDModel(treatment_labels=["A", "B"], D=D, q=q, seed=0)
         count_b = 0
-        for i in range(N):
+        for _i in range(N):
             x = {"x1": rng.standard_normal(), "x2": rng.standard_normal()}
             if m.assign_treatment(x) == "B":
                 count_b += 1
