@@ -56,8 +56,8 @@ def test_winsorizer_no_clipping(rng):
     x_test = X[25].copy()
     x_transformed = winsorizer.transform(x_test.copy())
 
-    # Should be very close to original (0,1 quantiles are min/max)
-    assert np.allclose(x_transformed, x_test, atol=0.5), "Should not clip normal values much"
+    # With clip_q=(0, 1), no values should be clipped — output should match input exactly
+    assert np.allclose(x_transformed, x_test, atol=1e-10), "clip_q=(0,1) should not alter values"
 
 
 def test_winsorizer_symmetric_clipping(rng):
@@ -108,12 +108,12 @@ def test_winsorizer_preserves_middle_values(sample_data):
     for x in X:
         winsorizer.partial_fit(x)
 
-    # Middle values should be mostly unchanged
-    x_test = X[50].copy()
+    # Use the median of the data, which is guaranteed to be within the 10th-90th clip range
+    x_test = np.median(X, axis=0).copy()
     x_transformed = winsorizer.transform(x_test.copy())
 
-    assert np.allclose(x_transformed, x_test, atol=0.5), (
-        "Values within quantile range should be mostly preserved"
+    assert np.allclose(x_transformed, x_test, atol=1e-10), (
+        "Values within quantile range should be exactly preserved"
     )
 
 

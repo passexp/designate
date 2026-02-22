@@ -239,9 +239,9 @@ def test_hashing_inner_product_preservation(rng):
     true_dots = np.array(true_dots)
     hash_dots = np.array(hash_dots)
 
-    # The mean of hashed inner products should be close to mean of true inner products
-    assert np.abs(np.mean(hash_dots) - np.mean(true_dots)) < 1.0, (
-        "Hashed inner products should be approximately unbiased"
+    # FeatureHasher is a linear map that preserves inner products exactly
+    assert np.abs(np.mean(hash_dots) - np.mean(true_dots)) < 1e-10, (
+        "Hashed inner products should be exactly preserved"
     )
 
 

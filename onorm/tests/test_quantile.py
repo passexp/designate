@@ -50,7 +50,7 @@ def test_quantile_basic(rng):
     # Should be around 0.5 for uniform data
     assert np.all(x_transformed >= 0.0)
     assert np.all(x_transformed <= 1.0)
-    assert np.all(np.abs(x_transformed - 0.5) < 0.3)  # Roughly middle
+    assert np.all(np.abs(x_transformed - 0.5) < 0.2)  # Roughly middle
 
 
 def test_quantile_uniform_output(sample_data, fitted_transformer):
@@ -68,8 +68,8 @@ def test_quantile_uniform_output(sample_data, fitted_transformer):
     # Check that distribution is roughly uniform (using mean and std)
     # Uniform[0,1] has mean=0.5, std=1/sqrt(12)≈0.289
     for i in range(X_transformed.shape[1]):
-        assert np.abs(np.mean(X_transformed[:, i]) - 0.5) < 0.1
-        assert np.abs(np.std(X_transformed[:, i]) - 0.289) < 0.1
+        assert np.abs(np.mean(X_transformed[:, i]) - 0.5) < 1e-10
+        assert np.abs(np.std(X_transformed[:, i]) - 0.289) < 0.01
 
 
 def test_quantile_monotonic(rng):
@@ -155,7 +155,7 @@ def test_quantile_normal_output(rng):
 
     # Check that distribution is roughly N(0,1)
     for i in range(X_transformed.shape[1]):
-        assert np.abs(np.mean(X_transformed[:, i])) < 0.3
+        assert np.abs(np.mean(X_transformed[:, i])) < 1e-10
         assert np.abs(np.std(X_transformed[:, i]) - 1.0) < 0.3
 
 

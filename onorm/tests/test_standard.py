@@ -64,8 +64,8 @@ def test_standard_mean_and_std(rng):
     X_transformed = np.array([scaler.transform(x) for x in X])
 
     # Check mean ≈ 0 and std ≈ 1
-    assert np.allclose(np.mean(X_transformed, axis=0), 0, atol=0.1), "Mean should be ≈0"
-    assert np.allclose(np.std(X_transformed, axis=0, ddof=1), 1, atol=0.1), "Std should be ≈1"
+    assert np.allclose(np.mean(X_transformed, axis=0), 0, atol=1e-10), "Mean should be ≈0"
+    assert np.allclose(np.std(X_transformed, axis=0, ddof=1), 1, atol=1e-10), "Std should be ≈1"
 
 
 def test_standard_vs_batch(sample_data, fitted_scaler):
@@ -346,7 +346,7 @@ def test_standard_mixed_variance_features(rng):
     transformed_std = np.std(X_transformed, axis=0, ddof=1)
 
     # All should be close to 1.0
-    assert np.allclose(transformed_std, 1.0, atol=0.1), (
+    assert np.allclose(transformed_std, 1.0, atol=1e-10), (
         "All features should have similar standard deviations after scaling"
     )
 
@@ -371,8 +371,8 @@ def test_standard_high_dimensional(rng):
 
     # Transform should normalize properly
     X_transformed = np.array([scaler.transform(x) for x in X])
-    assert np.allclose(np.mean(X_transformed, axis=0), 0, atol=0.1)
-    assert np.allclose(np.std(X_transformed, axis=0, ddof=1), 1, atol=0.1)
+    assert np.allclose(np.mean(X_transformed, axis=0), 0, atol=1e-10)
+    assert np.allclose(np.std(X_transformed, axis=0, ddof=1), 1, atol=1e-10)
 
 
 def test_standard_incremental_statistics(rng):
