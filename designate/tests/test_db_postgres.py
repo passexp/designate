@@ -9,11 +9,9 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import MagicMock, patch
 
-import pytest
-from designate.db.base import DatabaseBackend, Dialect
-
+from designate.db.base import DatabaseBackend
 
 # ── Helpers ──
 
