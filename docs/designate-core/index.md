@@ -6,7 +6,7 @@ Adaptive experimental design platform — orchestration, models, and configurati
 
 ## Components
 
-- **Models** — pluggable assignment models (fixed probability, Thompson sampling, dueling bandits)
+- **Models** — pluggable assignment models (fixed probability, Thompson sampling, dueling bandits, Balancing Walk Design)
 - **Services** — assignment, monitoring, and model update orchestration
 - **Storage** — filesystem and in-memory model artifact backends
 - **Database** — SQLite and PostgreSQL participant/checkpoint storage

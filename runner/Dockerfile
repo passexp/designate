@@ -8,7 +8,6 @@ COPY pyproject.toml uv.lock ./
 
 # Copy all workspace packages (needed for workspace resolution)
 COPY onorm/ onorm/
-COPY bwd/ bwd/
 COPY designate/ designate/
 COPY runner/ runner/
 
