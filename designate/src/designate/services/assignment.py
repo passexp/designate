@@ -242,11 +242,7 @@ class AssignmentService:
             import json
 
             blob = json.dumps(
-                {
-                    "normalizers": {
-                        name: n.to_dict() for name, n in self._normalizers.items()
-                    }
-                }
+                {"normalizers": {name: n.to_dict() for name, n in self._normalizers.items()}}
             )
             self._storage.save_normalizer(self._model_version, blob.encode())
         else:
