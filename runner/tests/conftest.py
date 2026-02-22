@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
 from designate.config.schema import (
     CovariateConfig,
     ExperimentConfig,
@@ -16,7 +15,6 @@ from designate.db.sqlite import SQLiteBackend
 from designate.models.fixed import FixedProbabilityModel
 from designate.models.serialization import serialize_model
 from designate.storage.memory import MemoryStorage
-
 from runner.config import RuntimeConfig
 from runner.metrics import Metrics
 from runner.orchestration import AsyncOrchestrator
