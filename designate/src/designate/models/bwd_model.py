@@ -350,7 +350,7 @@ class BWDModel(BaseModel):
         for leaf, trt in enumerate(trt_by_leaf):
             node_idx = num_nodes - num_leaves + leaf
             self._nodes[node_idx] = trt
-            weights[node_idx] = 1.0 / qs[trt] / num_leaves_by_trt[trt]
+            weights[node_idx] = qs[trt] / num_leaves_by_trt[trt]
 
         # Build internal nodes bottom-up
         for cur_node in range(num_nodes - 1, 0, -1):
