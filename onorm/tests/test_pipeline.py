@@ -227,15 +227,15 @@ def test_pipeline_winsorize_before_standardize(rng):
     scaler = pipeline.normalizers[1]
     assert isinstance(scaler, StandardScaler)
 
-    # Mean should be close to 0 (proper sequential transformation)
-    assert np.all(np.abs(scaler.mean) < 5), (
+    # Mean should be close to 0 (data is N(0,1), winsorized outlier has bounded effect)
+    assert np.all(np.abs(scaler.mean) < 0.5), (
         f"StandardScaler mean {scaler.mean} is too large. "
         "This suggests the outlier was not winsorized before standardization."
     )
 
-    # Standard deviation should be reasonable
+    # Standard deviation should be close to 1 (N(0,1) data with outlier winsorized)
     std = np.sqrt(scaler.variance)
-    assert np.all(std < 10), (
+    assert np.all(std < 2.0), (
         f"StandardScaler std {std} is too large. "
         "This suggests the outlier was not winsorized before standardization."
     )
@@ -264,7 +264,7 @@ def test_pipeline_winsorize_before_standardize(rng):
     # Check that the outlier was clipped before reaching StandardScaler
     data_seen_by_scaler = inputs_to_scaler[25]
 
-    assert np.all(data_seen_by_scaler < 50), (
+    assert np.all(data_seen_by_scaler < 5), (
         f"StandardScaler saw {data_seen_by_scaler} for the outlier, "
         "but it should have been clipped by Winsorizer first."
     )
