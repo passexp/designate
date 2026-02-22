@@ -13,10 +13,10 @@ nav:
           - Overview: designate-core/index.md
       - onorm:
           - Overview: onorm/index.md
-      - bwd:
-          - Overview: bwd/index.md
       - runner:
           - Overview: runner/index.md
+  - Models:
+      - BWD: bwd/index.md
 
 theme:
   name: "material"

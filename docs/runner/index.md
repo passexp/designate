@@ -1,6 +1,6 @@
 # Runner
 
-FastAPI deployment app that wires designate, onorm, and bwd into a web service. Not published to PyPI.
+FastAPI deployment app that wires designate-core and onorm into a web service. Not published to PyPI.
 
 ## Endpoints
 

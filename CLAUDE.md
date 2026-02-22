@@ -1,6 +1,6 @@
 # Designate
 
-Designate is an online experimental design platform. It orchestrates real-time participant assignment, covariate normalization, and adaptive treatment balancing across a uv workspace of four packages.
+Designate is an online experimental design platform. It orchestrates real-time participant assignment, covariate normalization, and adaptive treatment balancing across a uv workspace of three packages.
 
 ## Architecture
 
@@ -8,13 +8,12 @@ Designate is an online experimental design platform. It orchestrates real-time p
 designate/                    # Workspace root
 ├── designate/                # PyPI: designate-core — models, services, storage, config
 ├── onorm/                    # PyPI: onorm — online normalization (streaming covariate preprocessing)
-├── bwd/                      # PyPI: bwd — Balancing Walk Design (covariate-adaptive assignment)
 ├── runner/                   # FastAPI deployment app (not published)
 ├── pyproject.toml            # Workspace config, shared ruff/ty settings
 └── .github/workflows/        # CI + PyPI publishing
 ```
 
-**Data flow:** Participant covariates arrive via the runner API → onorm normalizes them incrementally → bwd assigns treatment while maintaining covariate balance → designate persists results and manages model lifecycle.
+**Data flow:** Participant covariates arrive via the runner API → onorm normalizes them incrementally → designate assigns treatment (via its built-in BWD model) while maintaining covariate balance → designate persists results and manages model lifecycle.
 
 ## Package Summaries
 
@@ -32,7 +31,7 @@ from designate.config import load_config, ExperimentConfig
 ```
 
 Key paths:
-- `designate/src/designate/models/` — pluggable model system (fixed probability, Thompson sampling, dueling bandits)
+- `designate/src/designate/models/` — pluggable model system (fixed probability, Thompson sampling, dueling bandits, Balancing Walk Design)
 - `designate/src/designate/services/` — assignment, monitoring, model update orchestration
 - `designate/src/designate/storage/` — filesystem and in-memory model artifact backends
 - `designate/src/designate/db/` — SQLite and PostgreSQL participant/checkpoint storage
@@ -53,23 +52,9 @@ Key paths:
 
 Core dependencies: numpy, scipy, fastdigest
 
-### bwd (PyPI: `bwd`)
-
-Balancing Walk Design for covariate-adaptive online treatment assignment. Reference implementation of Arbour et al. (ICML 2022).
-
-- **Classes:** `BWD`, `BWDRandom`, `MultiBWD` (k>2 treatments), `Online` (auto-expanding wrapper)
-- **API pattern:** `assign_next(x)` returns treatment; `assign_all(X)` for batch
-- **Serialization:** `bwd.serialization.serialize`/`deserialize`
-
-Key paths:
-- `bwd/src/bwd/` — BWD implementations and serialization
-- `bwd/tests/` — empirical imbalance reduction validation
-
-Core dependency: numpy
-
 ### runner
 
-FastAPI deployment app that wires designate, onorm, and bwd into a web service. Not published to PyPI.
+FastAPI deployment app that wires designate-core and onorm into a web service. Not published to PyPI.
 
 Key paths:
 - `runner/src/` — app entry point and config
@@ -117,7 +102,8 @@ bd list                     # All open issues
 ## Development Guidelines
 
 - Each package is independent with its own `pyproject.toml`
-- designate-core depends on both onorm and bwd; runner depends on designate-core
+- designate-core depends on onorm; runner depends on designate-core
+- Balancing Walk Design (BWD) is implemented natively in designate-core (`designate.models.bwd_model`), not as an external dependency
 - All normalizer and balancer state must be JSON-serializable for storage and model versioning
 - Timestamps are always UTC; version boundaries use `response_time < version_time`
 - Models, normalizers, and balancers must be restorable from serialized state
@@ -127,5 +113,5 @@ bd list                     # All open issues
 
 - **Per-package CI:** Triggers on changes to each package directory (ruff check, format, ty, pytest)
 - **Workspace CI:** Runs on all PRs (full lint, format, type check, all tests)
-- **PyPI publishing:** Tag-triggered (`onorm-v*`, `bwd-v*`, `designate-core-v*`) via trusted publishers
+- **PyPI publishing:** Tag-triggered (`onorm-v*`, `designate-core-v*`) via trusted publishers
 - **Pre-commit:** ruff (check + format) and ty hooks configured in `.pre-commit-config.yaml`
