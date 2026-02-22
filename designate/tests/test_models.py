@@ -156,7 +156,7 @@ class TestDoubleThompsonSamplingModel:
             responses=[1, 0, 1, 0],
         )
         probs = m.compute_treatment_probs({})
-        assert sum(probs.values()) == pytest.approx(1.0, abs=0.05)
+        assert sum(probs.values()) == pytest.approx(1.0, abs=1e-10)
 
     def test_compute_probs_untrained_raises(self):
         m = DoubleThompsonSamplingModel(seed=42)
@@ -229,7 +229,7 @@ class TestDoubleThompsonSamplingModel:
         assert m.K == 3
         probs = m.compute_treatment_probs({})
         assert len(probs) == 3
-        assert sum(probs.values()) == pytest.approx(1.0, abs=0.05)
+        assert sum(probs.values()) == pytest.approx(1.0, abs=1e-10)
 
 
 # ── BaseModel interface compliance ──
@@ -482,8 +482,8 @@ class TestBWDMultiTreatmentLeafAllocation:
 
         for label in labels:
             freq = counts[label] / N
-            assert abs(freq - 1.0 / K) < 0.10, (
-                f"K={K}: {label} frequency {freq:.3f} deviates >0.10 from target {1 / K:.3f}"
+            assert abs(freq - 1.0 / K) < 0.02, (
+                f"K={K}: {label} frequency {freq:.3f} deviates >0.02 from target {1 / K:.3f}"
             )
 
     @pytest.mark.parametrize("K", [3, 5, 7])
@@ -507,8 +507,8 @@ class TestBWDMultiTreatmentLeafAllocation:
 
         for j, label in enumerate(labels):
             freq = counts[label] / N
-            assert abs(freq - qs[j]) < 0.10, (
-                f"K={K}: {label} frequency {freq:.3f} deviates >0.10 from target {qs[j]:.3f}"
+            assert abs(freq - qs[j]) < 0.02, (
+                f"K={K}: {label} frequency {freq:.3f} deviates >0.02 from target {qs[j]:.3f}"
             )
 
 
@@ -567,7 +567,7 @@ class TestBWDCovariateBalance:
             if m.assign_treatment(x) == "B":
                 count_b += 1
         freq = count_b / N
-        assert abs(freq - q) < 0.05, f"Frequency {freq:.3f} deviates >0.05 from target {q}"
+        assert abs(freq - q) < 0.025, f"Frequency {freq:.3f} deviates >0.025 from target {q}"
 
     def test_determinism_with_same_seed(self):
         """Same seed produces identical assignment sequences."""

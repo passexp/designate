@@ -237,7 +237,7 @@ class TestPreprocessingIntegration:
         test_x = np.array([30.0, 50000.0])
         result = pipeline.transform(test_x)
         # Mean-ish inputs should produce near-zero outputs for standard normalization
-        assert all(abs(v) < 2.0 for v in result)
+        assert all(abs(v) < 0.5 for v in result)
 
 
 class TestCrossPackageFlow:
