@@ -7,14 +7,38 @@ import threading
 from typing import Any
 
 import numpy as np
+from onorm.normalization_base import Normalizer
 
 from designate.config.schema import ExperimentConfig
 from designate.db.base import DatabaseBackend
 from designate.models.base import BaseModel
 from designate.models.serialization import deserialize_model
-from designate.preprocessing import build_pipeline, get_normalizable_names, preprocess_covariates
+from designate.preprocessing import (
+    build_normalizers,
+    build_pipeline,
+    get_normalizable_names,
+    preprocess_covariates,
+)
 from designate.storage.base import StorageBackend
-from onorm import Pipeline
+from onorm import MinMaxScaler, Pipeline, QuantileTransformer, StandardScaler, Winsorizer
+
+_NORMALIZER_CLASS_MAP: dict[str, Any] = {
+    "StandardScaler": StandardScaler,
+    "MinMaxScaler": MinMaxScaler,
+    "Winsorizer": Winsorizer,
+    "QuantileTransformer": QuantileTransformer,
+}
+
+
+def _normalizer_from_dict(data: dict[str, Any]) -> Normalizer:
+    """Deserialize a normalizer from a dict, dispatching by class name."""
+    cls_name = data.get("class", "")
+    cls = _NORMALIZER_CLASS_MAP.get(cls_name)
+    if cls is None:
+        msg = f"Unknown normalizer class: {cls_name}"
+        raise ValueError(msg)
+    return cls.from_dict(data)
+
 
 logger = logging.getLogger(__name__)
 
@@ -48,9 +72,18 @@ class AssignmentService:
         self._storage = storage
         self._model: BaseModel | None = None
         self._model_version: str | None = None
-        self._pipeline: Pipeline | None = build_pipeline(config)
         self._normalizable_names: list[str] = get_normalizable_names(config)
         self._lock = threading.Lock()
+
+        # Try a single multi-dimensional pipeline first (all covariates share
+        # one method).  If that fails, fall back to per-covariate normalizers.
+        self._pipeline: Pipeline | None = None
+        self._normalizers: dict[str, Normalizer] | None = None
+        try:
+            self._pipeline = build_pipeline(config)
+        except ValueError:
+            normalizers = build_normalizers(config)
+            self._normalizers = normalizers if normalizers else None
 
     def load_model(self, version: str | None = None) -> None:
         """Load a model from storage.
@@ -81,24 +114,45 @@ class AssignmentService:
 
         # Try to load persisted normalizer state
         pipeline: Pipeline | None = self._pipeline
+        normalizers: dict[str, Normalizer] | None = self._normalizers
         if self._normalizable_names:
             try:
                 norm_data = self._storage.load_normalizer(version)
-                pipeline = Pipeline.from_json(norm_data.decode())
-                logger.debug("Loaded normalizer pipeline for version %s", version)
+                blob = norm_data.decode()
+                # Persisted state is either a Pipeline JSON or a dict of
+                # per-covariate normalizers, distinguished by the top-level key.
+                import json
+
+                parsed = json.loads(blob)
+                if "normalizers" in parsed:
+                    normalizers = {
+                        name: _normalizer_from_dict(state)
+                        for name, state in parsed["normalizers"].items()
+                    }
+                    pipeline = None
+                    logger.debug("Loaded per-covariate normalizers for version %s", version)
+                else:
+                    pipeline = Pipeline.from_json(blob)
+                    normalizers = None
+                    logger.debug("Loaded normalizer pipeline for version %s", version)
             except KeyError:
                 # No persisted normalizer — start fresh
-                pipeline = build_pipeline(self._config)
-                logger.debug(
-                    "No persisted normalizer for version %s, using fresh pipeline", version
-                )
+                try:
+                    pipeline = build_pipeline(self._config)
+                    normalizers = None
+                except ValueError:
+                    norms = build_normalizers(self._config)
+                    normalizers = norms if norms else None
+                    pipeline = None
+                logger.debug("No persisted normalizer for version %s, using fresh", version)
 
-        # Swap model and pipeline atomically under the lock so in-flight
-        # assignments see a consistent pair.
+        # Swap model and normalizer state atomically under the lock so
+        # in-flight assignments see a consistent set.
         with self._lock:
             self._model = model
             self._model_version = version
             self._pipeline = pipeline
+            self._normalizers = normalizers
 
         logger.info("Loaded model version %s (%s)", version, model.metadata.model_type)
 
@@ -134,12 +188,18 @@ class AssignmentService:
         # concurrent access when the runner dispatches assignments to
         # a ThreadPoolExecutor.
         with self._lock:
-            # Normalize if pipeline is configured
+            # Normalize if pipeline or per-covariate normalizers are configured
             if self._pipeline is not None and self._normalizable_names:
                 x = np.array([processed[name] for name in self._normalizable_names])
                 x_norm = self._pipeline.partial_fit_transform(x)
                 for i, name in enumerate(self._normalizable_names):
                     processed[name] = float(x_norm[i])
+            elif self._normalizers is not None:
+                for name, norm in self._normalizers.items():
+                    if name in processed:
+                        x = np.array([processed[name]])
+                        x_norm = norm.partial_fit_transform(x)
+                        processed[name] = float(x_norm[0])
 
             # Assign treatment — models that couple assignment with state
             # update (BWD) override assign_treatment directly; bandit models
@@ -161,24 +221,33 @@ class AssignmentService:
         return treatment
 
     def save_normalizer(self) -> None:
-        """Persist the current normalizer pipeline state to storage.
+        """Persist the current normalizer state to storage.
 
+        Supports both single-pipeline and per-covariate normalizer modes.
         Should be called after a batch of assignments to checkpoint the
         normalizer alongside the current model version.
 
         Raises:
-            RuntimeError: If no model version is loaded or no pipeline exists.
+            RuntimeError: If no model version is loaded.
         """
         if self._model_version is None:
             msg = "No model loaded — cannot save normalizer"
             raise RuntimeError(msg)
-        if self._pipeline is None:
+        if self._pipeline is not None:
+            self._storage.save_normalizer(
+                self._model_version,
+                self._pipeline.to_json().encode(),
+            )
+        elif self._normalizers is not None:
+            import json
+
+            blob = json.dumps(
+                {"normalizers": {name: n.to_dict() for name, n in self._normalizers.items()}}
+            )
+            self._storage.save_normalizer(self._model_version, blob.encode())
+        else:
             return
-        self._storage.save_normalizer(
-            self._model_version,
-            self._pipeline.to_json().encode(),
-        )
-        logger.info("Saved normalizer pipeline for version %s", self._model_version)
+        logger.info("Saved normalizer state for version %s", self._model_version)
 
     @property
     def model_version(self) -> str | None:

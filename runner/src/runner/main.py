@@ -11,7 +11,7 @@ from typing import Any
 from designate.config import load_config
 from designate.db import DatabaseBackend, SQLiteBackend
 from designate.storage import FilesystemStorage
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel
 
 from runner.config import RuntimeConfig
@@ -50,18 +50,9 @@ class HealthResponse(BaseModel):
     database: bool
 
 
-# ── App state (set during lifespan) ───────────────────────────────
-
-_orchestrator: AsyncOrchestrator | None = None
-_db: DatabaseBackend | None = None
-_metrics = Metrics()
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Construct services from config and start the orchestrator."""
-    global _orchestrator, _db  # noqa: PLW0603
-
     runtime = RuntimeConfig.from_env()
     logging.basicConfig(level=runtime.log_level)
 
@@ -90,15 +81,16 @@ async def lifespan(app: FastAPI):
 
     await orch.start()
 
-    _orchestrator = orch
-    _db = db
+    app.state.orchestrator = orch
+    app.state.db = db
+    app.state.metrics = Metrics()
 
     yield
 
     await orch.stop()
     db.close()
-    _orchestrator = None
-    _db = None
+    app.state.orchestrator = None
+    app.state.db = None
 
 
 app = FastAPI(
@@ -108,35 +100,53 @@ app = FastAPI(
 )
 
 
+# ── State accessors ───────────────────────────────────────────────
+
+
+def _get_orchestrator(request: Request) -> AsyncOrchestrator:
+    orch = getattr(request.app.state, "orchestrator", None)
+    if orch is None:
+        raise HTTPException(status_code=503, detail="Service not initialized")
+    return orch
+
+
+def _get_db(request: Request) -> DatabaseBackend:
+    db = getattr(request.app.state, "db", None)
+    if db is None:
+        raise HTTPException(status_code=503, detail="Service not initialized")
+    return db
+
+
+def _get_metrics(request: Request) -> Metrics:
+    return getattr(request.app.state, "metrics", Metrics())
+
+
 # ── Endpoints ──────────────────────────────────────────────────────
 
 
 @app.post("/submit-covariates", response_model=TreatmentResponse)
-async def submit_covariates(request: SubmitCovariatesRequest) -> TreatmentResponse:
+async def submit_covariates(request: SubmitCovariatesRequest, raw: Request) -> TreatmentResponse:
     """Submit participant covariates and receive a treatment assignment."""
-    if _orchestrator is None:
-        raise HTTPException(status_code=503, detail="Service not initialized")
+    orch = _get_orchestrator(raw)
+    metrics = _get_metrics(raw)
     try:
-        with _metrics.time_assignment():
-            treatment = await _orchestrator.submit_and_assign(
-                request.participant_id, request.covariates
-            )
+        with metrics.time_assignment():
+            treatment = await orch.submit_and_assign(request.participant_id, request.covariates)
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
-    _metrics.set_model_version(_orchestrator.model_version)
+    metrics.set_model_version(orch.model_version)
     return TreatmentResponse(
         participant_id=request.participant_id,
         treatment=treatment,
-        model_version=_orchestrator.model_version,
+        model_version=orch.model_version,
     )
 
 
 @app.get("/get-treatment/{participant_id}", response_model=TreatmentResponse)
-async def get_treatment(participant_id: str) -> TreatmentResponse:
+async def get_treatment(participant_id: str, request: Request) -> TreatmentResponse:
     """Look up the assigned treatment for a participant."""
-    if _db is None:
-        raise HTTPException(status_code=503, detail="Service not initialized")
-    row = _db.get_participant(participant_id, ["treatment", "model_version"])
+    db = _get_db(request)
+    row = db.get_participant(participant_id, ["treatment", "model_version"])
     if row is None:
         raise HTTPException(status_code=404, detail=f"Participant {participant_id!r} not found")
     return TreatmentResponse(
@@ -147,45 +157,45 @@ async def get_treatment(participant_id: str) -> TreatmentResponse:
 
 
 @app.post("/submit-response", status_code=204)
-async def submit_response(request: SubmitResponseRequest) -> None:
+async def submit_response(request: SubmitResponseRequest, raw: Request) -> None:
     """Record a participant's outcome response."""
-    if _db is None:
-        raise HTTPException(status_code=503, detail="Service not initialized")
-    row = _db.get_participant(request.participant_id, ["participant_id"])
+    db = _get_db(raw)
+    metrics = _get_metrics(raw)
+    row = db.get_participant(request.participant_id, ["participant_id"])
     if row is None:
         raise HTTPException(
             status_code=404, detail=f"Participant {request.participant_id!r} not found"
         )
     response_time = request.response_time or datetime.now(UTC)
-    _db.upsert_participant(
+    db.upsert_participant(
         request.participant_id,
         {"response": json.dumps(request.response), "response_time": response_time.isoformat()},
     )
-    _metrics.record_response()
+    metrics.record_response()
 
 
 @app.post("/train", response_model=TrainResponse)
-async def train() -> TrainResponse:
+async def train(request: Request) -> TrainResponse:
     """Manually trigger a full model retrain."""
-    if _orchestrator is None:
-        raise HTTPException(status_code=503, detail="Service not initialized")
+    orch = _get_orchestrator(request)
+    metrics = _get_metrics(request)
     try:
-        with _metrics.time_training():
-            version = await _orchestrator.manual_train()
+        with metrics.time_training():
+            version = await orch.manual_train()
     except RuntimeError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    _metrics.set_model_version(version)
+    metrics.set_model_version(version)
     return TrainResponse(version=version)
 
 
 @app.get("/health", response_model=HealthResponse)
-async def health() -> HealthResponse:
+async def health(request: Request) -> HealthResponse:
     """Health check endpoint."""
-    if _db is None:
-        raise HTTPException(status_code=503, detail="Service not initialized")
-    db_ok = _db.health_check()
-    model_version = _orchestrator.model_version if _orchestrator else None
+    db = _get_db(request)
+    orch = getattr(request.app.state, "orchestrator", None)
+    db_ok = db.health_check()
+    model_version = orch.model_version if orch else None
     if not db_ok:
         raise HTTPException(
             status_code=503,
@@ -197,14 +207,14 @@ async def health() -> HealthResponse:
 
 
 @app.get("/schema")
-async def schema() -> dict[str, Any]:
+async def schema(request: Request) -> dict[str, Any]:
     """Return the experiment configuration schema."""
-    if _orchestrator is None:
-        raise HTTPException(status_code=503, detail="Service not initialized")
-    return _orchestrator._experiment.model_dump()
+    orch = _get_orchestrator(request)
+    return orch._experiment.model_dump()
 
 
 @app.get("/metrics")
-async def metrics() -> dict[str, Any]:
+async def metrics(request: Request) -> dict[str, Any]:
     """Return runner metrics snapshot."""
-    return _metrics.snapshot()
+    m = _get_metrics(request)
+    return m.snapshot()
