@@ -8,7 +8,7 @@ This guide walks you from zero to a running experiment in under 5 minutes.
 pip install designate-core
 ```
 
-This installs `designate-core` along with its dependencies `onorm` and `bwd`.
+This installs `designate-core` along with its dependency `onorm`.
 
 For YAML config support, add the optional extra:
 

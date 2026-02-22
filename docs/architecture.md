@@ -1,6 +1,6 @@
 # Architecture
 
-Designate is a uv workspace of four packages that together provide online adaptive experimental design.
+Designate is a uv workspace of three packages that together provide online adaptive experimental design.
 
 ## Workspace Structure
 
@@ -8,7 +8,6 @@ Designate is a uv workspace of four packages that together provide online adapti
 designate/                    # Workspace root
 ├── designate/                # PyPI: designate-core — models, services, storage, config
 ├── onorm/                    # PyPI: onorm — online normalization
-├── bwd/                      # PyPI: bwd — Balancing Walk Design
 ├── runner/                   # FastAPI deployment app (not published)
 └── pyproject.toml            # Workspace config
 ```
@@ -17,10 +16,9 @@ designate/                    # Workspace root
 
 ```
 runner → designate-core → onorm
-                        → bwd
 ```
 
-The runner depends on designate-core, which depends on both onorm and bwd. The three library packages (designate-core, onorm, bwd) are independently installable from PyPI.
+The runner depends on designate-core, which depends on onorm. Balancing Walk Design (BWD) is implemented natively in designate-core — there is no external BWD dependency.
 
 ## Data Flow
 
@@ -28,7 +26,7 @@ The runner depends on designate-core, which depends on both onorm and bwd. The t
 graph LR
     A[Participant covariates] -->|POST /submit-covariates| B[Runner API]
     B --> C[onorm: normalize]
-    C --> D[bwd: assign treatment]
+    C --> D[designate-core: assign treatment]
     D --> E[designate-core: persist]
     E --> F[Database]
     E --> G[Storage]
@@ -36,7 +34,7 @@ graph LR
 
 1. **Covariates arrive** via the runner's `/submit-covariates` endpoint as a JSON dict
 2. **onorm normalizes** them incrementally — each normalizer maintains running statistics (mean/variance, min/max, quantile digests) with constant memory
-3. **bwd assigns treatment** using the Balancing Walk Design algorithm, which maintains covariate balance across treatment arms
+3. **designate-core assigns treatment** using its pluggable model system (which includes a native BWD implementation for covariate-adaptive balance)
 4. **designate-core persists** the assignment (participant record, model version, treatment probabilities) to the database and manages model artifacts in storage
 
 ## Model Lifecycle
