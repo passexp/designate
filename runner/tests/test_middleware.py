@@ -7,7 +7,6 @@ import logging
 import pytest
 from conftest import make_test_app
 from fastapi.testclient import TestClient
-
 from runner.middleware import REQUEST_ID_HEADER
 
 
@@ -42,8 +41,7 @@ class TestRequestLoggingMiddleware:
         messages = [r.message for r in caplog.records if "runner.requests" in r.name]
         assert any("GET /health started" in m and request_id in m for m in messages)
         assert any(
-            "GET /health completed" in m and "status=200" in m and request_id in m
-            for m in messages
+            "GET /health completed" in m and "status=200" in m and request_id in m for m in messages
         )
 
     def test_logs_duration(self, caplog):

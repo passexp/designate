@@ -99,7 +99,7 @@ app = FastAPI(
     description="Adaptive experimental design API",
     lifespan=lifespan,
 )
-app.add_middleware(RequestLoggingMiddleware)
+app.add_middleware(RequestLoggingMiddleware)  # type: ignore[arg-type]  # BaseHTTPMiddleware subclass
 
 
 # ── State accessors ───────────────────────────────────────────────
