@@ -11,6 +11,7 @@ from designate.config.schema import (
     ExperimentConfig,
     ExperimentMetadata,
     ModelConfig,
+    NormalizationConfig,
     TreatmentConfig,
 )
 from designate.db.sqlite import SQLiteBackend
@@ -294,3 +295,162 @@ class TestEndToEnd:
         assert assign_svc.model_version == new_version
         t = assign_svc.assign("p_new", {"age": 35})
         assert t in ("A", "B")
+
+
+# ── AssignmentService with normalizers (designate-a4k) ──
+
+
+@pytest.fixture()
+def norm_config() -> ExperimentConfig:
+    """Config with standard normalization on a numeric covariate."""
+    return ExperimentConfig(
+        experiment=ExperimentMetadata(name="norm-experiment"),
+        covariates={
+            "age": CovariateConfig(
+                type="numeric",
+                normalization=NormalizationConfig(method="standard"),
+            ),
+        },
+        treatments=TreatmentConfig(labels=["A", "B"]),
+        model=ModelConfig(type="fixed_probability", hyperparameters={"treatments": ["A", "B"]}),
+    )
+
+
+@pytest.fixture()
+def mixed_norm_config() -> ExperimentConfig:
+    """Config with different normalization methods per covariate (per-covariate mode)."""
+    return ExperimentConfig(
+        experiment=ExperimentMetadata(name="mixed-norm-experiment"),
+        covariates={
+            "age": CovariateConfig(
+                type="numeric",
+                normalization=NormalizationConfig(method="standard"),
+            ),
+            "income": CovariateConfig(
+                type="numeric",
+                normalization=NormalizationConfig(method="minmax"),
+            ),
+        },
+        treatments=TreatmentConfig(labels=["A", "B"]),
+        model=ModelConfig(type="fixed_probability", hyperparameters={"treatments": ["A", "B"]}),
+    )
+
+
+class TestAssignmentServiceNormalization:
+    """Test normalizer pipeline and per-covariate normalizer code paths."""
+
+    def test_assign_with_pipeline_normalization(self, norm_config, db, storage):
+        """Pipeline normalization path is exercised during assign()."""
+        _seed_model(storage)
+        svc = AssignmentService(norm_config, db, storage)
+        svc.load_model()
+
+        # Pipeline should be initialized
+        assert svc._pipeline is not None
+
+        treatment = svc.assign("p1", {"age": 30})
+        assert treatment in ("A", "B")
+
+        row = db.get_participant("p1", ["processed_data"])
+        assert row is not None
+        # After standard normalization with a single observation, the normalized
+        # value is 0.0 (mean=30, std=0 → transform returns 0 for first obs)
+        assert "age" in row["processed_data"]
+
+    def test_assign_with_per_covariate_normalization(self, mixed_norm_config, db, storage):
+        """Per-covariate normalizer path is exercised when methods differ."""
+        _seed_model(storage)
+        svc = AssignmentService(mixed_norm_config, db, storage)
+        svc.load_model()
+
+        # Per-covariate normalizers should be initialized (pipeline raises ValueError
+        # for mixed methods)
+        assert svc._normalizers is not None
+        assert svc._pipeline is None
+
+        treatment = svc.assign("p1", {"age": 30, "income": 50000})
+        assert treatment in ("A", "B")
+
+        row = db.get_participant("p1", ["processed_data"])
+        assert row is not None
+        assert "age" in row["processed_data"]
+        assert "income" in row["processed_data"]
+
+    def test_normalizer_updates_across_assignments(self, norm_config, db, storage):
+        """Pipeline state changes across multiple assignments."""
+        _seed_model(storage)
+        svc = AssignmentService(norm_config, db, storage)
+        svc.load_model()
+
+        # Assign multiple participants with different ages
+        for i in range(5):
+            svc.assign(f"p{i}", {"age": 20 + i * 10})
+
+        # After 5 observations, normalized values should vary
+        rows = [db.get_participant(f"p{i}", ["processed_data"]) for i in range(5)]
+        ages = [r["processed_data"]["age"] for r in rows]
+        # Not all normalized values should be the same (pipeline has learned a distribution)
+        assert len(set(ages)) > 1
+
+    def test_save_and_load_pipeline_normalizer(self, norm_config, db, storage):
+        """Pipeline normalizer state persists and restores across model loads."""
+        _seed_model(storage)
+        svc = AssignmentService(norm_config, db, storage)
+        svc.load_model()
+
+        # Make assignments to build normalizer state
+        for i in range(5):
+            svc.assign(f"p{i}", {"age": 20 + i * 10})
+
+        # Save normalizer
+        svc.save_normalizer()
+
+        # Create fresh service and load model (should restore normalizer)
+        svc2 = AssignmentService(norm_config, db, storage)
+        svc2.load_model()
+
+        # Restored pipeline should exist
+        assert svc2._pipeline is not None
+
+        # Assign another participant — should use restored normalizer state
+        treatment = svc2.assign("p_new", {"age": 35})
+        assert treatment in ("A", "B")
+
+    def test_save_and_load_per_covariate_normalizer(self, mixed_norm_config, db, storage):
+        """Per-covariate normalizers persist and restore across model loads."""
+        _seed_model(storage)
+        svc = AssignmentService(mixed_norm_config, db, storage)
+        svc.load_model()
+
+        for i in range(5):
+            svc.assign(f"p{i}", {"age": 20 + i * 10, "income": 30000 + i * 10000})
+
+        svc.save_normalizer()
+
+        # Create fresh service and load model
+        svc2 = AssignmentService(mixed_norm_config, db, storage)
+        svc2.load_model()
+
+        assert svc2._normalizers is not None
+        assert "age" in svc2._normalizers
+        assert "income" in svc2._normalizers
+
+        treatment = svc2.assign("p_new", {"age": 35, "income": 55000})
+        assert treatment in ("A", "B")
+
+    def test_save_normalizer_without_model_raises(self, norm_config, db, storage):
+        """save_normalizer() raises when no model is loaded."""
+        svc = AssignmentService(norm_config, db, storage)
+        with pytest.raises(RuntimeError, match="No model loaded"):
+            svc.save_normalizer()
+
+    def test_load_model_with_no_persisted_normalizer_uses_fresh(self, norm_config, db, storage):
+        """Loading a model version with no persisted normalizer uses fresh pipeline."""
+        _seed_model(storage)
+        svc = AssignmentService(norm_config, db, storage)
+        svc.load_model()
+
+        # Pipeline should be fresh (no saved normalizer for this version)
+        assert svc._pipeline is not None
+        treatment = svc.assign("p1", {"age": 30})
+        assert treatment in ("A", "B")
