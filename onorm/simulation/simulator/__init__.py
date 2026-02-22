@@ -1,4 +1,5 @@
 from .bernoulli import Bernoulli as Bernoulli
+from .bwd import BWD as BWD
 from .dgp import Linear as Linear
 from .dgp import NoisedNormal as NoisedNormal
 from .dgp import Normal as Normal
