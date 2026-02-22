@@ -16,6 +16,7 @@ from pydantic import BaseModel
 
 from runner.config import RuntimeConfig
 from runner.metrics import Metrics
+from runner.middleware import RequestLoggingMiddleware
 from runner.orchestration import AsyncOrchestrator
 
 logger = logging.getLogger(__name__)
@@ -98,6 +99,7 @@ app = FastAPI(
     description="Adaptive experimental design API",
     lifespan=lifespan,
 )
+app.add_middleware(RequestLoggingMiddleware)
 
 
 # ── State accessors ───────────────────────────────────────────────
