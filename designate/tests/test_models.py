@@ -435,3 +435,207 @@ class TestBWDModel:
         t1 = m.assign_treatment({"x1": 5.0, "x2": -5.0})
         t2 = m2.assign_treatment({"x1": 5.0, "x2": -5.0})
         assert t1 == t2
+
+
+# ── BWD: Multi-treatment leaf allocation (designate-0bt) ──
+
+
+class TestBWDMultiTreatmentLeafAllocation:
+    """Verify the multi-treatment tree construction assigns correct leaf counts
+    and that the resulting treatment probabilities match the target distribution
+    for K=3..8."""
+
+    @pytest.mark.parametrize("K", [3, 4, 5, 6, 7, 8])
+    def test_all_treatments_reachable_in_tree(self, K):
+        """Every treatment index is reachable via the tree structure."""
+        labels = [f"T{i}" for i in range(K)]
+        m = BWDModel(treatment_labels=labels, D=2, seed=42)
+
+        # Each treatment must appear at least once in the tree nodes
+        treatments_seen = {node for node in m._nodes.values() if isinstance(node, int)}
+        assert treatments_seen == set(range(K))
+
+    @pytest.mark.parametrize("K", [3, 4, 5, 6, 7, 8])
+    def test_all_treatments_assigned_over_many_runs(self, K):
+        """Every treatment arm is actually assigned over a moderate run."""
+        labels = [f"T{i}" for i in range(K)]
+        m = BWDModel(treatment_labels=labels, D=2, seed=42)
+        seen = set()
+        for i in range(200):
+            t = m.assign_treatment({"x1": float(i), "x2": float(-i)})
+            seen.add(t)
+        assert seen == set(labels)
+
+    @pytest.mark.parametrize("K", [3, 4, 5, 6, 7, 8])
+    def test_empirical_frequencies_near_target(self, K):
+        """Treatment frequencies converge toward uniform 1/K over many assignments."""
+        labels = [f"T{i}" for i in range(K)]
+        N = 2000
+        rng = np.random.default_rng(99)
+        m = BWDModel(treatment_labels=labels, D=2, seed=42)
+
+        counts = {label: 0 for label in labels}
+        for _i in range(N):
+            x = {"x1": rng.standard_normal(), "x2": rng.standard_normal()}
+            t = m.assign_treatment(x)
+            counts[t] += 1
+
+        for label in labels:
+            freq = counts[label] / N
+            assert abs(freq - 1.0 / K) < 0.10, (
+                f"K={K}: {label} frequency {freq:.3f} deviates >0.10 from target {1 / K:.3f}"
+            )
+
+    @pytest.mark.parametrize("K", [3, 5, 7])
+    def test_unequal_target_probs_respected(self, K):
+        """Non-uniform target probabilities are approximately achieved."""
+        labels = [f"T{i}" for i in range(K)]
+        # Linearly spaced probabilities normalized to sum to 1
+        raw = [1.0 + i for i in range(K)]
+        total = sum(raw)
+        qs = [p / total for p in raw]
+
+        N = 3000
+        rng = np.random.default_rng(77)
+        m = BWDModel(treatment_labels=labels, D=2, q=qs, seed=42)
+
+        counts = {label: 0 for label in labels}
+        for _i in range(N):
+            x = {"x1": rng.standard_normal(), "x2": rng.standard_normal()}
+            t = m.assign_treatment(x)
+            counts[t] += 1
+
+        for j, label in enumerate(labels):
+            freq = counts[label] / N
+            assert abs(freq - qs[j]) < 0.10, (
+                f"K={K}: {label} frequency {freq:.3f} deviates >0.10 from target {qs[j]:.3f}"
+            )
+
+
+# ── BWD: Covariate balance tests (designate-0t4) ──
+
+
+class TestBWDCovariateBalance:
+    """Verify BWD's core property: covariate balance significantly better than
+    pure randomisation."""
+
+    def test_binary_imbalance_better_than_random(self):
+        """BWD imbalance ||sum(T_i * x_i) - q * sum(x_i)|| is smaller than
+        Bernoulli randomisation across multiple random seeds."""
+        D = 3
+        N = 500
+        n_seeds = 10
+        q = 0.5
+
+        bwd_imbalances = []
+        random_imbalances = []
+
+        for seed in range(n_seeds):
+            rng = np.random.default_rng(seed + 1000)
+            xs = rng.standard_normal((N, D))
+            covariates = [{"x1": x[0], "x2": x[1], "x3": x[2]} for x in xs]
+
+            # BWD assignments
+            m = BWDModel(treatment_labels=["A", "B"], D=D, q=q, seed=seed)
+            bwd_treatments = [m.assign_treatment(c) for c in covariates]
+            bwd_t = np.array([1.0 if t == "B" else 0.0 for t in bwd_treatments])
+            bwd_imb = np.linalg.norm(xs.T @ bwd_t - q * xs.sum(axis=0))
+            bwd_imbalances.append(bwd_imb)
+
+            # Bernoulli random assignments
+            random_t = rng.binomial(1, q, N).astype(float)
+            random_imb = np.linalg.norm(xs.T @ random_t - q * xs.sum(axis=0))
+            random_imbalances.append(random_imb)
+
+        mean_bwd = np.mean(bwd_imbalances)
+        mean_random = np.mean(random_imbalances)
+        assert mean_bwd < mean_random, (
+            f"BWD imbalance ({mean_bwd:.2f}) should be less than random ({mean_random:.2f})"
+        )
+
+    def test_marginal_probability_convergence(self):
+        """Empirical assignment frequency converges to target q."""
+        D = 2
+        N = 1000
+        q = 0.6
+        rng = np.random.default_rng(42)
+
+        m = BWDModel(treatment_labels=["A", "B"], D=D, q=q, seed=0)
+        count_b = 0
+        for _i in range(N):
+            x = {"x1": rng.standard_normal(), "x2": rng.standard_normal()}
+            if m.assign_treatment(x) == "B":
+                count_b += 1
+        freq = count_b / N
+        assert abs(freq - q) < 0.05, f"Frequency {freq:.3f} deviates >0.05 from target {q}"
+
+    def test_determinism_with_same_seed(self):
+        """Same seed produces identical assignment sequences."""
+        D = 2
+        N = 50
+        rng1 = np.random.default_rng(123)
+        rng2 = np.random.default_rng(123)
+
+        m1 = BWDModel(treatment_labels=["A", "B"], D=D, seed=42)
+        m2 = BWDModel(treatment_labels=["A", "B"], D=D, seed=42)
+
+        for _ in range(N):
+            x1 = {"x1": rng1.standard_normal(), "x2": rng1.standard_normal()}
+            x2 = {"x1": rng2.standard_normal(), "x2": rng2.standard_normal()}
+            assert m1.assign_treatment(x1) == m2.assign_treatment(x2)
+
+    def test_multi_treatment_pairwise_balance(self):
+        """Multi-treatment BWD maintains reasonable pairwise balance across all pairs."""
+        K = 3
+        D = 2
+        N = 1000
+        labels = ["A", "B", "C"]
+        rng = np.random.default_rng(55)
+
+        m = BWDModel(treatment_labels=labels, D=D, seed=42)
+        xs = []
+        treatments = []
+        for _ in range(N):
+            x = {"x1": rng.standard_normal(), "x2": rng.standard_normal()}
+            t = m.assign_treatment(x)
+            xs.append([x["x1"], x["x2"]])
+            treatments.append(t)
+
+        xs_arr = np.array(xs)
+        # Check pairwise imbalance for each pair
+        for i in range(K):
+            for j in range(i + 1, K):
+                mask_i = np.array([1.0 if t == labels[i] else 0.0 for t in treatments])
+                mask_j = np.array([1.0 if t == labels[j] else 0.0 for t in treatments])
+                # Imbalance between treatments i and j
+                imb = np.linalg.norm(xs_arr.T @ (mask_i - mask_j))
+                # Loose bound: imbalance should be O(sqrt(D * log(N))), not O(sqrt(N))
+                # For N=1000, sqrt(N)~32, sqrt(D*log(N))~3.7 — use generous threshold
+                assert imb < 15 * np.sqrt(D), (
+                    f"Pairwise imbalance {labels[i]} vs {labels[j]}: {imb:.2f} "
+                    f"exceeds 15*sqrt(D)={15 * np.sqrt(D):.2f}"
+                )
+
+    def test_zero_covariates_no_error(self):
+        """Zero-valued covariates do not cause errors."""
+        m = BWDModel(treatment_labels=["A", "B"], D=2, seed=42)
+        for _ in range(20):
+            t = m.assign_treatment({"x1": 0.0, "x2": 0.0})
+            assert t in ("A", "B")
+
+    def test_phi_zero_is_pure_random(self):
+        """With phi=0, BWD reduces to pure Bernoulli randomisation."""
+        D = 2
+        N = 1000
+        q = 0.5
+        rng = np.random.default_rng(42)
+
+        m = BWDModel(treatment_labels=["A", "B"], D=D, q=q, phi=0.0, seed=0)
+        count_b = 0
+        for _ in range(N):
+            x = {"x1": rng.standard_normal(), "x2": rng.standard_normal()}
+            if m.assign_treatment(x) == "B":
+                count_b += 1
+        freq = count_b / N
+        # phi=0 means p = q always, so freq should be very close to q
+        assert abs(freq - q) < 0.05, f"phi=0 frequency {freq:.3f} not near {q}"
