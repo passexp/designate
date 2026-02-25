@@ -97,6 +97,125 @@ def test_build_pipeline_fit_transform():
     assert result.shape == (2,)
 
 
+def test_build_pipeline_raises_for_pipeline_chain():
+    cfg = _config(
+        covariates={
+            "age": {
+                "type": "numeric",
+                "normalization": {"method": [{"name": "winsorize"}, "standard"]},
+            },
+        }
+    )
+    with pytest.raises(ValueError, match="parameterized step or pipeline chain"):
+        build_pipeline(cfg)
+
+
+def test_build_pipeline_raises_for_parameterized_step():
+    cfg = _config(
+        covariates={
+            "age": {
+                "type": "numeric",
+                "normalization": {"method": {"name": "winsorize", "clip_q": [0.05, 0.95]}},
+            },
+        }
+    )
+    with pytest.raises(ValueError, match="parameterized step or pipeline chain"):
+        build_pipeline(cfg)
+
+
+# ── build_normalizers with pipeline chains ──
+
+
+def test_build_normalizers_string_method():
+    from onorm import StandardScaler
+
+    cfg = _config(
+        covariates={
+            "age": {"type": "numeric", "normalization": {"method": "standard"}},
+        }
+    )
+    norms = build_normalizers(cfg)
+    assert isinstance(norms["age"], StandardScaler)
+
+
+def test_build_normalizers_parameterized_step():
+    from onorm import Winsorizer
+
+    cfg = _config(
+        covariates={
+            "age": {
+                "type": "numeric",
+                "normalization": {"method": {"name": "winsorize", "clip_q": [0.05, 0.95]}},
+            },
+        }
+    )
+    norms = build_normalizers(cfg)
+    assert isinstance(norms["age"], Winsorizer)
+    assert norms["age"].clip_q == (0.05, 0.95)
+
+
+def test_build_normalizers_pipeline_chain():
+    from onorm import Pipeline
+
+    cfg = _config(
+        covariates={
+            "age": {
+                "type": "numeric",
+                "normalization": {
+                    "method": [{"name": "winsorize", "clip_q": [0.05, 0.95]}, "standard"]
+                },
+            },
+        }
+    )
+    norms = build_normalizers(cfg)
+    assert isinstance(norms["age"], Pipeline)
+    assert len(norms["age"].normalizers) == 2
+
+
+def test_build_normalizers_pipeline_fit_transform():
+    """Per-covariate pipeline can partial_fit_transform individual scalars."""
+    cfg = _config(
+        covariates={
+            "age": {
+                "type": "numeric",
+                "normalization": {
+                    "method": [{"name": "winsorize", "clip_q": [0.01, 0.99]}, "standard"]
+                },
+            },
+        }
+    )
+    norms = build_normalizers(cfg)
+    pipe = norms["age"]
+    for val in [25.0, 30.0, 35.0, 28.0, 40.0]:
+        result = pipe.partial_fit_transform(np.array([val]))
+        assert result.shape == (1,)
+
+
+def test_build_normalizers_pipeline_serialization_round_trip():
+    """Per-covariate pipeline survives to_dict / from_dict."""
+    from onorm import Pipeline
+
+    cfg = _config(
+        covariates={
+            "age": {
+                "type": "numeric",
+                "normalization": {"method": ["winsorize", "standard"]},
+            },
+        }
+    )
+    norms = build_normalizers(cfg)
+    pipe = norms["age"]
+    # Fit some data
+    for val in [25.0, 30.0, 35.0, 28.0, 40.0]:
+        pipe.partial_fit(np.array([val]))
+
+    # Round-trip
+    data = pipe.to_dict()
+    restored = Pipeline.from_dict(data)
+    x = np.array([32.0])
+    np.testing.assert_allclose(pipe.transform(x.copy()), restored.transform(x.copy()))
+
+
 # ── preprocess_covariates ──
 
 
