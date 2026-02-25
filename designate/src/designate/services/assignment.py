@@ -27,6 +27,7 @@ _NORMALIZER_CLASS_MAP: dict[str, Any] = {
     "MinMaxScaler": MinMaxScaler,
     "Winsorizer": Winsorizer,
     "QuantileTransformer": QuantileTransformer,
+    "Pipeline": Pipeline,
 }
 
 

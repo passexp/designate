@@ -11,10 +11,14 @@ from designate.config.schema import (
     CategoricalValidation,
     CovariateConfig,
     ExperimentConfig,
+    MinMaxStep,
     NormalizationConfig,
     NumericValidation,
     OutcomeConfig,
+    QuantileStep,
+    StandardStep,
     TreatmentConfig,
+    WinsorizeStep,
 )
 from pydantic import ValidationError
 
@@ -108,6 +112,104 @@ def test_integer_covariate_with_normalization():
         normalization=NormalizationConfig(method="standard"),
     )
     assert cov.normalization is not None
+
+
+# ── Normalization config: parameterized steps and pipelines ──
+
+
+def test_normalization_string_method():
+    nc = NormalizationConfig(method="winsorize")
+    assert nc.method == "winsorize"
+
+
+def test_normalization_parameterized_step():
+    nc = NormalizationConfig(method=WinsorizeStep(name="winsorize", clip_q=(0.05, 0.95)))
+    assert isinstance(nc.method, WinsorizeStep)
+    assert nc.method.clip_q == (0.05, 0.95)
+
+
+def test_normalization_parameterized_step_from_dict():
+    """Pydantic coerces dicts into the correct step model."""
+    nc = NormalizationConfig.model_validate(
+        {"method": {"name": "winsorize", "clip_q": [0.05, 0.95]}}
+    )
+    assert isinstance(nc.method, WinsorizeStep)
+    assert nc.method.clip_q == (0.05, 0.95)
+
+
+def test_normalization_standard_step_params():
+    nc = NormalizationConfig(method=StandardStep(name="standard", ddof=0, with_mean=False))
+    assert isinstance(nc.method, StandardStep)
+    assert nc.method.ddof == 0
+    assert nc.method.with_mean is False
+    assert nc.method.with_std is True  # default
+
+
+def test_normalization_quantile_step_params():
+    nc = NormalizationConfig(
+        method=QuantileStep(name="quantile", output_distribution="normal")
+    )
+    assert isinstance(nc.method, QuantileStep)
+    assert nc.method.output_distribution == "normal"
+
+
+def test_normalization_minmax_step():
+    nc = NormalizationConfig(method=MinMaxStep(name="minmax"))
+    assert isinstance(nc.method, MinMaxStep)
+
+
+def test_normalization_pipeline_chain():
+    nc = NormalizationConfig(
+        method=[WinsorizeStep(name="winsorize", clip_q=(0.05, 0.95)), "standard"]
+    )
+    assert isinstance(nc.method, list)
+    assert len(nc.method) == 2
+
+
+def test_normalization_pipeline_chain_from_dict():
+    """Pydantic coerces list-of-dicts into a list of step models."""
+    nc = NormalizationConfig.model_validate(
+        {"method": [{"name": "winsorize", "clip_q": [0.05, 0.95]}, "standard"]}
+    )
+    assert isinstance(nc.method, list)
+    assert len(nc.method) == 2
+    assert isinstance(nc.method[0], WinsorizeStep)
+    assert nc.method[1] == "standard"
+
+
+def test_normalization_pipeline_empty_list_raises():
+    with pytest.raises(ValidationError, match="Pipeline must have at least 2 steps"):
+        NormalizationConfig(method=[])
+
+
+def test_normalization_pipeline_single_element_raises():
+    with pytest.raises(ValidationError, match="Pipeline must have at least 2 steps"):
+        NormalizationConfig(method=["standard"])
+
+
+def test_normalization_invalid_method_raises():
+    with pytest.raises(ValidationError):
+        NormalizationConfig(method="bogus")  # type: ignore[arg-type]
+
+
+def test_normalization_invalid_step_param_raises():
+    with pytest.raises(ValidationError):
+        NormalizationConfig.model_validate(
+            {"method": {"name": "standard", "clip_q": [0.05, 0.95]}}
+        )
+
+
+def test_normalization_round_trip():
+    nc = NormalizationConfig(
+        method=[
+            WinsorizeStep(name="winsorize", clip_q=(0.01, 0.99)),
+            StandardStep(name="standard", ddof=0),
+        ]
+    )
+    dumped = nc.model_dump()
+    restored = NormalizationConfig.model_validate(dumped)
+    assert isinstance(restored.method, list)
+    assert len(restored.method) == 2
 
 
 # ── Cross-field validation ──
