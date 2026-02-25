@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+_MethodLiteral = Literal["standard", "minmax", "winsorize", "quantile"]
 
 
 class NumericValidation(BaseModel):
@@ -27,10 +29,73 @@ class CategoricalValidation(BaseModel):
     allowed_values: list[str] = Field(min_length=1)
 
 
-class NormalizationConfig(BaseModel):
-    """Normalization method configuration for a covariate."""
+# ── Normalizer step models (discriminated union on ``name``) ──
 
-    method: Literal["standard", "minmax", "winsorize", "quantile"]
+
+class StandardStep(BaseModel):
+    """StandardScaler configuration."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: Literal["standard"]
+    with_mean: bool = True
+    with_std: bool = True
+    ddof: int = 1
+
+
+class MinMaxStep(BaseModel):
+    """MinMaxScaler configuration."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: Literal["minmax"]
+
+
+class WinsorizeStep(BaseModel):
+    """Winsorizer configuration."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: Literal["winsorize"]
+    clip_q: tuple[float, float] = (0.0, 1.0)
+    max_centroids: int = 1000
+
+
+class QuantileStep(BaseModel):
+    """QuantileTransformer configuration."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: Literal["quantile"]
+    max_centroids: int = 1000
+    output_distribution: Literal["uniform", "normal"] = "uniform"
+
+
+NormalizerStep = Annotated[
+    StandardStep | MinMaxStep | WinsorizeStep | QuantileStep,
+    Field(discriminator="name"),
+]
+
+
+class NormalizationConfig(BaseModel):
+    """Normalization method configuration for a covariate.
+
+    The ``method`` field accepts three forms:
+
+    - A string shorthand (no params): ``"standard"``
+    - A single step with params: ``{"name": "winsorize", "clip_q": [0.05, 0.95]}``
+    - A pipeline chain (list of the above, order preserved):
+      ``[{"name": "winsorize", "clip_q": [0.05, 0.95]}, "standard"]``
+    """
+
+    method: _MethodLiteral | NormalizerStep | list[_MethodLiteral | NormalizerStep]
+
+    @model_validator(mode="after")
+    def check_pipeline_length(self) -> NormalizationConfig:
+        if isinstance(self.method, list) and len(self.method) < 2:
+            msg = "Pipeline must have at least 2 steps; use a single method instead"
+            raise ValueError(msg)
+        return self
 
 
 class CovariateConfig(BaseModel):
