@@ -6,7 +6,15 @@ from typing import Any
 
 from onorm.normalization_base import Normalizer
 
-from designate.config.schema import CovariateConfig, ExperimentConfig
+from designate.config.schema import (
+    CovariateConfig,
+    ExperimentConfig,
+    MinMaxStep,
+    QuantileStep,
+    StandardStep,
+    WinsorizeStep,
+    _MethodLiteral,
+)
 from onorm import MinMaxScaler, Pipeline, QuantileTransformer, StandardScaler, Winsorizer
 
 _NORMALIZER_MAP: dict[str, type[Normalizer]] = {
@@ -16,6 +24,41 @@ _NORMALIZER_MAP: dict[str, type[Normalizer]] = {
     "quantile": QuantileTransformer,
 }
 
+# Single-step type: either a plain method string or a typed step model.
+_SingleStep = _MethodLiteral | StandardStep | MinMaxStep | WinsorizeStep | QuantileStep
+
+
+def _build_single_normalizer(step: _SingleStep, n_dim: int) -> Normalizer:
+    """Instantiate a single normalizer from a step spec (string or step model)."""
+    if isinstance(step, str):
+        return _NORMALIZER_MAP[step](n_dim=n_dim)
+
+    # Typed step model — extract params beyond ``name``
+    kwargs: dict[str, Any] = {"n_dim": n_dim}
+    if isinstance(step, StandardStep):
+        kwargs.update(with_mean=step.with_mean, with_std=step.with_std, ddof=step.ddof)
+    elif isinstance(step, WinsorizeStep):
+        kwargs.update(clip_q=step.clip_q, max_centroids=step.max_centroids)
+    elif isinstance(step, QuantileStep):
+        kwargs.update(
+            max_centroids=step.max_centroids,
+            output_distribution=step.output_distribution,
+        )
+    # MinMaxStep has no extra params
+
+    name = step.name
+    return _NORMALIZER_MAP[name](**kwargs)
+
+
+def _resolve_method(
+    method: _SingleStep | list[_SingleStep],
+    n_dim: int,
+) -> Normalizer:
+    """Build a normalizer (or pipeline) from a NormalizationConfig.method value."""
+    if isinstance(method, list):
+        return Pipeline([_build_single_normalizer(s, n_dim) for s in method])
+    return _build_single_normalizer(method, n_dim)
+
 
 def build_normalizers(config: ExperimentConfig) -> dict[str, Normalizer]:
     """Build per-covariate normalizers from experiment config.
@@ -23,6 +66,9 @@ def build_normalizers(config: ExperimentConfig) -> dict[str, Normalizer]:
     Returns a dict mapping covariate name to its onorm normalizer instance.
     Only numeric/integer covariates with a ``normalization`` block are included.
     Each normalizer is initialized with ``n_dim=1``.
+
+    When a covariate's method is a list of steps, the result is a
+    :class:`Pipeline` wrapping those normalizers in order.
 
     Args:
         config: Validated experiment configuration.
@@ -34,8 +80,7 @@ def build_normalizers(config: ExperimentConfig) -> dict[str, Normalizer]:
     normalizers: dict[str, Normalizer] = {}
     for name, cov in config.covariates.items():
         if cov.normalization is not None and cov.type in ("numeric", "integer"):
-            cls = _NORMALIZER_MAP[cov.normalization.method]
-            normalizers[name] = cls(n_dim=1)
+            normalizers[name] = _resolve_method(cov.normalization.method, n_dim=1)
     return normalizers
 
 
@@ -48,8 +93,9 @@ def build_pipeline(config: ExperimentConfig) -> Pipeline | None:
     the config — specifically, the number of numeric/integer covariates that
     have a normalization block.
 
-    All normalizable covariates must share the same normalization method.  If
-    different methods are needed per covariate, use :func:`build_normalizers`
+    All normalizable covariates must share the same plain-string normalization
+    method.  If different methods are needed per covariate, or if any covariate
+    uses a parameterized step or pipeline chain, use :func:`build_normalizers`
     instead.
 
     Args:
@@ -60,7 +106,8 @@ def build_pipeline(config: ExperimentConfig) -> Pipeline | None:
         or ``None`` if no covariates require normalization.
 
     Raises:
-        ValueError: If covariates specify different normalization methods.
+        ValueError: If covariates specify different normalization methods,
+            or if any covariate uses a pipeline chain or parameterized step.
     """
     names = get_normalizable_names(config)
     if not names:
@@ -68,12 +115,20 @@ def build_pipeline(config: ExperimentConfig) -> Pipeline | None:
 
     n_dim = len(names)
 
-    # Collect distinct methods
+    # Collect distinct methods — only plain strings are eligible
     methods: set[str] = set()
     for name in names:
         cov = config.covariates[name]
         assert cov.normalization is not None  # guaranteed by get_normalizable_names
-        methods.add(cov.normalization.method)
+        method = cov.normalization.method
+        if not isinstance(method, str):
+            msg = (
+                "build_pipeline requires plain string methods for all covariates. "
+                f"Covariate {name!r} uses a parameterized step or pipeline chain. "
+                "Use build_normalizers() for per-covariate normalizers."
+            )
+            raise ValueError(msg)
+        methods.add(method)
 
     if len(methods) > 1:
         msg = (
