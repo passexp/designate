@@ -146,9 +146,7 @@ def test_normalization_standard_step_params():
 
 
 def test_normalization_quantile_step_params():
-    nc = NormalizationConfig(
-        method=QuantileStep(name="quantile", output_distribution="normal")
-    )
+    nc = NormalizationConfig(method=QuantileStep(name="quantile", output_distribution="normal"))
     assert isinstance(nc.method, QuantileStep)
     assert nc.method.output_distribution == "normal"
 
@@ -194,9 +192,7 @@ def test_normalization_invalid_method_raises():
 
 def test_normalization_invalid_step_param_raises():
     with pytest.raises(ValidationError):
-        NormalizationConfig.model_validate(
-            {"method": {"name": "standard", "clip_q": [0.05, 0.95]}}
-        )
+        NormalizationConfig.model_validate({"method": {"name": "standard", "clip_q": [0.05, 0.95]}})
 
 
 def test_normalization_round_trip():
