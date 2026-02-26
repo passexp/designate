@@ -20,6 +20,7 @@ from designate.preprocessing import (
     preprocess_covariates,
 )
 from designate.storage.base import StorageBackend
+from designate.types import AssignmentResult, DiscreteAssignment
 from onorm import MinMaxScaler, Pipeline, QuantileTransformer, StandardScaler, Winsorizer
 
 _NORMALIZER_CLASS_MAP: dict[str, Any] = {
@@ -157,7 +158,7 @@ class AssignmentService:
 
         logger.info("Loaded model version %s (%s)", version, model.metadata.model_type)
 
-    def assign(self, participant_id: str, covariates: dict[str, Any]) -> str:
+    def assign(self, participant_id: str, covariates: dict[str, Any]) -> AssignmentResult:
         """Preprocess covariates, normalize, compute probabilities, sample treatment.
 
         The result is persisted to the database via ``upsert_participant``.
@@ -167,7 +168,7 @@ class AssignmentService:
             covariates: Raw covariate values.
 
         Returns:
-            The assigned treatment label.
+            A typed assignment result (e.g. ``DiscreteAssignment``).
 
         Raises:
             RuntimeError: If no model is loaded.
@@ -180,7 +181,7 @@ class AssignmentService:
         existing = self._db.get_participant(participant_id, ["treatment", "model_version"])
         if existing is not None and existing.get("treatment") is not None:
             logger.info("Returning existing assignment for participant %s", participant_id)
-            return existing["treatment"]
+            return DiscreteAssignment(label=existing["treatment"])
 
         # Preprocess (validate + encode) — pure function, no shared state
         processed = preprocess_covariates(covariates, self._config)
@@ -205,7 +206,10 @@ class AssignmentService:
             # Assign treatment — models that couple assignment with state
             # update (BWD) override assign_treatment directly; bandit models
             # use the default compute_treatment_probs → random.choices path.
-            treatment = self._model.assign_treatment(processed)
+            result = self._model.assign_treatment(processed)
+
+        # Extract the storable label from the typed result
+        treatment_str = result.label if isinstance(result, DiscreteAssignment) else str(result)
 
         # Persist (DB has its own thread-safety via per-thread connections)
         self._db.upsert_participant(
@@ -213,13 +217,13 @@ class AssignmentService:
             {
                 "raw_data": covariates,
                 "processed_data": processed,
-                "treatment": treatment,
+                "treatment": treatment_str,
                 "model_version": self._model_version,
             },
         )
 
-        logger.info("Assigned %s to participant %s", treatment, participant_id)
-        return treatment
+        logger.info("Assigned %s to participant %s", result, participant_id)
+        return result
 
     def save_normalizer(self) -> None:
         """Persist the current normalizer state to storage.

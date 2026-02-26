@@ -52,6 +52,10 @@ from designate.models.serialization import serialize_model
 from designate.services import AssignmentService, ModelUpdateService
 from designate.storage import MemoryStorage
 from designate.storage.base import StorageBackend
+from designate.types import (
+    AssignmentResult,
+    DiscreteAssignment,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -251,32 +255,6 @@ class ContinuousTreatment:
 
 
 TreatmentSpec = DiscreteTreatments | FactorialTreatments | ContinuousTreatment
-
-# ── Assignment result types ──────────────────────────────────────────
-
-
-@dataclass(frozen=True)
-class DiscreteAssignment:
-    """Assignment to one of K named arms."""
-
-    label: str
-
-
-@dataclass(frozen=True)
-class FactorialAssignment:
-    """Assignment to a combination of factor levels."""
-
-    levels: dict[str, str]
-
-
-@dataclass(frozen=True)
-class ContinuousAssignment:
-    """Assignment of a real-valued treatment."""
-
-    value: float
-
-
-AssignmentResult = DiscreteAssignment | FactorialAssignment | ContinuousAssignment
 
 # ── Config builders (internal) ────────────────────────────────────────
 
@@ -517,8 +495,7 @@ class Experiment:
         Returns:
             A typed assignment result matching the treatment structure.
         """
-        label = self._assignment_svc.assign(participant_id, covariates)
-        return DiscreteAssignment(label=label)
+        return self._assignment_svc.assign(participant_id, covariates)
 
     def submit_outcome(self, participant_id: str, outcome: Any) -> None:
         """Record a participant's outcome.
