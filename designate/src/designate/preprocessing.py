@@ -8,24 +8,26 @@ from onorm.normalization_base import Normalizer
 
 from designate.config.schema import (
     CovariateConfig,
+    CovariateType,
+    Encoding,
     ExperimentConfig,
     MinMaxStep,
+    Normalization,
     QuantileStep,
     StandardStep,
     WinsorizeStep,
-    _MethodLiteral,
 )
 from onorm import MinMaxScaler, Pipeline, QuantileTransformer, StandardScaler, Winsorizer
 
-_NORMALIZER_MAP: dict[str, type[Normalizer]] = {
-    "standard": StandardScaler,
-    "minmax": MinMaxScaler,
-    "winsorize": Winsorizer,
-    "quantile": QuantileTransformer,
+_NORMALIZER_MAP: dict[Normalization, type[Normalizer]] = {
+    Normalization.STANDARD: StandardScaler,
+    Normalization.MINMAX: MinMaxScaler,
+    Normalization.WINSORIZE: Winsorizer,
+    Normalization.QUANTILE: QuantileTransformer,
 }
 
 # Single-step type: either a plain method string or a typed step model.
-_SingleStep = _MethodLiteral | StandardStep | MinMaxStep | WinsorizeStep | QuantileStep
+_SingleStep = Normalization | StandardStep | MinMaxStep | WinsorizeStep | QuantileStep
 
 
 def _build_single_normalizer(step: _SingleStep, n_dim: int) -> Normalizer:
@@ -42,7 +44,7 @@ def _build_single_normalizer(step: _SingleStep, n_dim: int) -> Normalizer:
     elif isinstance(step, QuantileStep):
         kwargs.update(
             max_centroids=step.max_centroids,
-            output_distribution=step.output_distribution,
+            target_distribution=step.target_distribution,
         )
     # MinMaxStep has no extra params
 
@@ -77,9 +79,10 @@ def build_normalizers(config: ExperimentConfig) -> dict[str, Normalizer]:
         Dict of ``{covariate_name: Normalizer}`` ready for
         ``partial_fit`` / ``transform``.
     """
+    _numeric = (CovariateType.NUMERIC, CovariateType.INTEGER)
     normalizers: dict[str, Normalizer] = {}
     for name, cov in config.covariates.items():
-        if cov.normalization is not None and cov.type in ("numeric", "integer"):
+        if cov.normalization is not None and cov.type in _numeric:
             normalizers[name] = _resolve_method(cov.normalization.method, n_dim=1)
     return normalizers
 
@@ -144,10 +147,11 @@ def build_pipeline(config: ExperimentConfig) -> Pipeline | None:
 
 def get_normalizable_names(config: ExperimentConfig) -> list[str]:
     """Return the covariate names that will be normalized, in order."""
+    _numeric = (CovariateType.NUMERIC, CovariateType.INTEGER)
     return [
         name
         for name, cov in config.covariates.items()
-        if cov.normalization is not None and cov.type in ("numeric", "integer")
+        if cov.normalization is not None and cov.type in _numeric
     ]
 
 
@@ -198,10 +202,10 @@ def _encode_covariate(
     cov_cfg: CovariateConfig,
 ) -> dict[str, float]:
     """Encode a single covariate value into one or more float features."""
-    if cov_cfg.type == "boolean":
+    if cov_cfg.type == CovariateType.BOOLEAN:
         return {name: float(bool(value))}
 
-    if cov_cfg.type == "categorical":
+    if cov_cfg.type == CovariateType.CATEGORICAL:
         return _encode_categorical(name, value, cov_cfg)
 
     # numeric / integer
@@ -247,9 +251,9 @@ def _encode_categorical(
             )
             raise ValueError(msg)
 
-    encoding = cov_cfg.encoding or "onehot"
+    encoding = cov_cfg.encoding or Encoding.ONEHOT
 
-    if encoding == "onehot":
+    if encoding == Encoding.ONEHOT:
         if cov_cfg.validation is None:
             msg = (
                 f"One-hot encoding for {name!r} requires validation.allowed_values "

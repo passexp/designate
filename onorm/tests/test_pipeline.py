@@ -472,7 +472,7 @@ def test_pipeline_with_quantile_transformer(rng):
     pipeline = Pipeline(
         [
             Winsorizer(n_dim=n_dim, clip_q=(0.05, 0.95)),
-            QuantileTransformer(n_dim=n_dim, output_distribution="uniform"),
+            QuantileTransformer(n_dim=n_dim, target_distribution="uniform"),
         ]
     )
 

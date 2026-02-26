@@ -6,6 +6,7 @@ from .mvnorm import MultivariateNormalizer as MultivariateNormalizer
 from .normalization_base import Normalizer as Normalizer
 from .pipeline import Pipeline as Pipeline
 from .quantile import QuantileTransformer as QuantileTransformer
+from .quantile import TargetDistribution as TargetDistribution
 from .standard import StandardScaler as StandardScaler
 from .winsorize import Winsorizer as Winsorizer
 
@@ -16,6 +17,7 @@ __all__ = [
     "MultivariateNormalizer",
     "Normalizer",
     "Pipeline",
+    "TargetDistribution",
     "QuantileTransformer",
     "StandardScaler",
     "Winsorizer",

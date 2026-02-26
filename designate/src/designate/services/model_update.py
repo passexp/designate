@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from designate.config.schema import ExperimentConfig
-from designate.db.base import DatabaseBackend
+from designate.db.base import DatabaseBackend, Predicate
 from designate.models import get_model_class
 from designate.models.serialization import deserialize_model, serialize_model
 from designate.storage.base import StorageBackend
@@ -50,7 +50,10 @@ class ModelUpdateService:
         # Query training data — all participants with responses
         rows = self._db.query_participants(
             fields=["participant_id", "processed_data", "treatment", "response"],
-            where={"response_is_not_null": True, "response_time_before": version_time},
+            where={
+                Predicate.RESPONSE_IS_NOT_NULL: True,
+                Predicate.RESPONSE_TIME_BEFORE: version_time,
+            },
             order_by="response_time",
         )
 
@@ -109,9 +112,9 @@ class ModelUpdateService:
         rows = self._db.query_participants(
             fields=["participant_id", "processed_data", "treatment", "response"],
             where={
-                "response_is_not_null": True,
-                "response_time_after": last_checkpoint,
-                "response_time_before": version_time,
+                Predicate.RESPONSE_IS_NOT_NULL: True,
+                Predicate.RESPONSE_TIME_AFTER: last_checkpoint,
+                Predicate.RESPONSE_TIME_BEFORE: version_time,
             },
             order_by="response_time",
         )

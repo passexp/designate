@@ -146,9 +146,9 @@ def test_normalization_standard_step_params():
 
 
 def test_normalization_quantile_step_params():
-    nc = NormalizationConfig(method=QuantileStep(name="quantile", output_distribution="normal"))
+    nc = NormalizationConfig(method=QuantileStep(name="quantile", target_distribution="normal"))
     assert isinstance(nc.method, QuantileStep)
-    assert nc.method.output_distribution == "normal"
+    assert nc.method.target_distribution == "normal"
 
 
 def test_normalization_minmax_step():
@@ -311,7 +311,7 @@ def test_model_config_with_hyperparameters():
 
 def test_model_config_unknown_type_raises():
     data = _minimal_config(model={"type": "nonexistent"})
-    with pytest.raises(ValidationError, match="Unknown model type"):
+    with pytest.raises(ValidationError, match="Input should be"):
         ExperimentConfig.model_validate(data)
 
 
