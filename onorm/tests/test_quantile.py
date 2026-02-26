@@ -3,6 +3,7 @@ import json
 import numpy as np
 import pytest
 from numpy.random import default_rng
+from onorm.quantile import TargetDistribution
 
 from onorm import QuantileTransformer
 
@@ -143,7 +144,7 @@ def test_quantile_reset(rng):
 def test_quantile_normal_output(rng):
     """Test normal output distribution mode."""
     n_dim = 2
-    qt = QuantileTransformer(n_dim=n_dim, target_distribution="normal")
+    qt = QuantileTransformer(n_dim=n_dim, target_distribution=TargetDistribution.NORMAL)
 
     # Fit on uniform data
     X = rng.uniform(low=0, high=10, size=(200, n_dim))
@@ -180,7 +181,7 @@ def test_quantile_partial_fit_transform(rng):
 def test_quantile_invalid_distribution():
     """Test that invalid target_distribution raises error."""
     with pytest.raises(ValueError, match="is not a valid TargetDistribution"):
-        QuantileTransformer(n_dim=3, target_distribution="invalid")
+        QuantileTransformer(n_dim=3, target_distribution="invalid")  # type: ignore[arg-type]
 
 
 def test_quantile_serialization_to_dict(fitted_transformer):
@@ -241,7 +242,7 @@ def test_quantile_serialization_roundtrip(rng):
 def test_quantile_json_serialization(rng):
     """Test JSON string serialization."""
     n_dim = 3
-    qt = QuantileTransformer(n_dim=n_dim, target_distribution="normal")
+    qt = QuantileTransformer(n_dim=n_dim, target_distribution=TargetDistribution.NORMAL)
 
     # Fit with data
     X = rng.normal(size=(100, n_dim))
@@ -359,7 +360,7 @@ def test_quantile_different_output_modes(rng):
     X = rng.exponential(scale=1.0, size=(100, n_dim))
 
     # Uniform output
-    qt_uniform = QuantileTransformer(n_dim=n_dim, target_distribution="uniform")
+    qt_uniform = QuantileTransformer(n_dim=n_dim, target_distribution=TargetDistribution.UNIFORM)
     for x in X:
         qt_uniform.partial_fit(x)
 
@@ -367,7 +368,7 @@ def test_quantile_different_output_modes(rng):
     y_uniform = qt_uniform.transform(x_test.copy())
 
     # Normal output
-    qt_normal = QuantileTransformer(n_dim=n_dim, target_distribution="normal")
+    qt_normal = QuantileTransformer(n_dim=n_dim, target_distribution=TargetDistribution.NORMAL)
     for x in X:
         qt_normal.partial_fit(x)
 
