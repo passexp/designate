@@ -23,6 +23,7 @@ from designate.models.serialization import serialize_model
 from designate.storage.memory import MemoryStorage
 from fastapi.testclient import TestClient
 from runner.config import RuntimeConfig
+from runner.main import PendingAssignments
 from runner.metrics import Metrics
 from runner.orchestration import AsyncOrchestrator
 
@@ -61,6 +62,7 @@ def _make_test_app(tmp_path: str):
     app.state.orchestrator = orch
     app.state.db = db
     app.state.metrics = Metrics()
+    app.state.pending = PendingAssignments()
 
     return app, orch, db, storage
 
@@ -78,10 +80,10 @@ class TestEndToEndFlow:
         self.app.state.db = None
 
     def test_full_participant_lifecycle(self):
-        """Submit covariates → get treatment → submit response → verify state."""
-        # Step 1: Submit covariates and get assignment
+        """Assign → get treatment → submit response → verify state."""
+        # Step 1: Synchronous assign
         resp = self.client.post(
-            "/submit-covariates",
+            "/assign",
             json={"participant_id": "user-001", "covariates": {"age": 25}},
         )
         assert resp.status_code == 200
@@ -110,6 +112,28 @@ class TestEndToEndFlow:
         assert row["response"] == "42.5"
         assert row["response_time"] is not None
 
+    def test_async_submit_then_assign_treatment(self):
+        """Fire-and-forget submit → blocking assign-treatment → verify."""
+        # Step 1: Fire-and-forget
+        resp = self.client.post(
+            "/submit-covariates",
+            json={"participant_id": "user-002", "covariates": {"age": 30}},
+        )
+        assert resp.status_code == 202
+        assert resp.json()["participant_id"] == "user-002"
+
+        # Step 2: Block until assignment is ready
+        resp = self.client.get("/assign-treatment/user-002?timeout=5")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["participant_id"] == "user-002"
+        assert data["treatment"] in ("control", "treatment")
+
+        # Step 3: get-treatment also works now
+        resp = self.client.get("/get-treatment/user-002")
+        assert resp.status_code == 200
+        assert resp.json()["treatment"] == data["treatment"]
+
     def test_multiple_participants(self):
         """Assign multiple participants and verify all are tracked."""
         n_participants = 20
@@ -117,7 +141,7 @@ class TestEndToEndFlow:
 
         for i in range(n_participants):
             resp = self.client.post(
-                "/submit-covariates",
+                "/assign",
                 json={
                     "participant_id": f"p-{i:03d}",
                     "covariates": {"age": 20 + i},
@@ -136,7 +160,7 @@ class TestEndToEndFlow:
         """Full flow including metrics verification."""
         # Assign
         self.client.post(
-            "/submit-covariates",
+            "/assign",
             json={"participant_id": "m1", "covariates": {"age": 30}},
         )
 
@@ -228,7 +252,7 @@ class TestMetricsEndpoint:
         """Metrics should update after assignments."""
         for i in range(5):
             self.client.post(
-                "/submit-covariates",
+                "/assign",
                 json={"participant_id": f"p{i}", "covariates": {"age": 25}},
             )
 
@@ -244,7 +268,7 @@ class TestMetricsEndpoint:
         """Response counter should increment."""
         # Assign first
         self.client.post(
-            "/submit-covariates",
+            "/assign",
             json={"participant_id": "p0", "covariates": {"age": 25}},
         )
         # Respond
@@ -310,7 +334,7 @@ class TestTrainEndpoint:
         version = ""
         for i in range(n):
             resp = self.client.post(
-                "/submit-covariates",
+                "/assign",
                 json={"participant_id": f"train-{i:03d}", "covariates": {"age": 20 + i}},
             )
             assert resp.status_code == 200
@@ -348,7 +372,7 @@ class TestTrainEndpoint:
 
         # New assignment should use the new version
         resp = self.client.post(
-            "/submit-covariates",
+            "/assign",
             json={"participant_id": "post-train-001", "covariates": {"age": 30}},
         )
         assert resp.status_code == 200
