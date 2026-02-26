@@ -3,12 +3,20 @@ Quantile-based normalization using TDigest for online CDF estimation.
 """
 
 import json
+from enum import StrEnum
 from typing import Any
 
 import numpy as np
 from fastdigest import TDigest
 
 from .normalization_base import Normalizer
+
+
+class TargetDistribution(StrEnum):
+    """Target distribution for quantile normalization."""
+
+    UNIFORM = "uniform"
+    NORMAL = "normal"
 
 
 class QuantileTransformer(Normalizer):
@@ -33,8 +41,8 @@ class QuantileTransformer(Normalizer):
     max_centroids : int, default=1000
         Maximum number of centroids for TDigest. Higher values increase precision
         but use more memory. Typically 100-1000 is sufficient.
-    output_distribution : str, default='uniform'
-        Target output distribution:
+    target_distribution : TargetDistribution, default=TargetDistribution.UNIFORM
+        Target distribution for the transform:
         - 'uniform': Output in [0, 1] (raw CDF values)
         - 'normal': Apply inverse normal CDF to get standard normal output
 
@@ -85,16 +93,11 @@ class QuantileTransformer(Normalizer):
         self,
         n_dim: int,
         max_centroids: int = 1000,
-        output_distribution: str = "uniform",
+        target_distribution: TargetDistribution = TargetDistribution.UNIFORM,
     ) -> None:
-        if output_distribution not in ("uniform", "normal"):
-            raise ValueError(
-                f"output_distribution must be 'uniform' or 'normal', got '{output_distribution}'"
-            )
-
         self.n_dim = n_dim
         self.max_centroids = max_centroids
-        self.output_distribution = output_distribution
+        self.target_distribution = TargetDistribution(target_distribution)
         self.reset()
 
     def partial_fit(self, x: np.ndarray) -> None:
@@ -132,7 +135,7 @@ class QuantileTransformer(Normalizer):
         Values larger than all observed data receive CDF ≈ 1.
         """
         self._validate_input(x)
-        if self.output_distribution == "normal":
+        if self.target_distribution == TargetDistribution.NORMAL:
             from scipy.stats import norm
 
         result = x.copy()
@@ -146,7 +149,7 @@ class QuantileTransformer(Normalizer):
             # Clip to [0, 1] in case of numerical issues
             cdf_value = np.clip(cdf_value, 0.0, 1.0)
 
-            if self.output_distribution == "uniform":
+            if self.target_distribution == TargetDistribution.UNIFORM:
                 result[i] = cdf_value
             else:  # normal
                 # Apply inverse normal CDF (probit function)
@@ -190,7 +193,7 @@ class QuantileTransformer(Normalizer):
             "config": {
                 "n_dim": self.n_dim,
                 "max_centroids": self.max_centroids,
-                "output_distribution": self.output_distribution,
+                "target_distribution": self.target_distribution,
             },
             "state": {"digests": [digest.to_dict() for digest in self.digests]},
         }
@@ -217,7 +220,7 @@ class QuantileTransformer(Normalizer):
         instance = cls(
             n_dim=config["n_dim"],
             max_centroids=config["max_centroids"],
-            output_distribution=config["output_distribution"],
+            target_distribution=config["target_distribution"],
         )
 
         state = data["state"]

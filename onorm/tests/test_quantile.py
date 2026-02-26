@@ -143,7 +143,7 @@ def test_quantile_reset(rng):
 def test_quantile_normal_output(rng):
     """Test normal output distribution mode."""
     n_dim = 2
-    qt = QuantileTransformer(n_dim=n_dim, output_distribution="normal")
+    qt = QuantileTransformer(n_dim=n_dim, target_distribution="normal")
 
     # Fit on uniform data
     X = rng.uniform(low=0, high=10, size=(200, n_dim))
@@ -178,9 +178,9 @@ def test_quantile_partial_fit_transform(rng):
 
 
 def test_quantile_invalid_distribution():
-    """Test that invalid output_distribution raises error."""
-    with pytest.raises(ValueError, match="output_distribution must be"):
-        QuantileTransformer(n_dim=3, output_distribution="invalid")
+    """Test that invalid target_distribution raises error."""
+    with pytest.raises(ValueError, match="is not a valid TargetDistribution"):
+        QuantileTransformer(n_dim=3, target_distribution="invalid")
 
 
 def test_quantile_serialization_to_dict(fitted_transformer):
@@ -198,7 +198,7 @@ def test_quantile_serialization_to_dict(fitted_transformer):
     assert data["class"] == "QuantileTransformer"
     assert data["config"]["n_dim"] == fitted_transformer.n_dim
     assert data["config"]["max_centroids"] == fitted_transformer.max_centroids
-    assert data["config"]["output_distribution"] == fitted_transformer.output_distribution
+    assert data["config"]["target_distribution"] == fitted_transformer.target_distribution
     assert "digests" in data["state"]
 
     # Check that digests are serialized as dicts (not pickle)
@@ -235,13 +235,13 @@ def test_quantile_serialization_roundtrip(rng):
     # Config should be identical
     assert qt.n_dim == restored_qt.n_dim
     assert qt.max_centroids == restored_qt.max_centroids
-    assert qt.output_distribution == restored_qt.output_distribution
+    assert qt.target_distribution == restored_qt.target_distribution
 
 
 def test_quantile_json_serialization(rng):
     """Test JSON string serialization."""
     n_dim = 3
-    qt = QuantileTransformer(n_dim=n_dim, output_distribution="normal")
+    qt = QuantileTransformer(n_dim=n_dim, target_distribution="normal")
 
     # Fit with data
     X = rng.normal(size=(100, n_dim))
@@ -291,7 +291,7 @@ def test_quantile_deserialization_wrong_class():
         "config": {
             "n_dim": 3,
             "max_centroids": 1000,
-            "output_distribution": "uniform",
+            "target_distribution": "uniform",
         },
         "state": {"digests": []},
     }
@@ -359,7 +359,7 @@ def test_quantile_different_output_modes(rng):
     X = rng.exponential(scale=1.0, size=(100, n_dim))
 
     # Uniform output
-    qt_uniform = QuantileTransformer(n_dim=n_dim, output_distribution="uniform")
+    qt_uniform = QuantileTransformer(n_dim=n_dim, target_distribution="uniform")
     for x in X:
         qt_uniform.partial_fit(x)
 
@@ -367,7 +367,7 @@ def test_quantile_different_output_modes(rng):
     y_uniform = qt_uniform.transform(x_test.copy())
 
     # Normal output
-    qt_normal = QuantileTransformer(n_dim=n_dim, output_distribution="normal")
+    qt_normal = QuantileTransformer(n_dim=n_dim, target_distribution="normal")
     for x in X:
         qt_normal.partial_fit(x)
 

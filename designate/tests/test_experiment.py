@@ -9,6 +9,8 @@ from designate import (
     Boolean,
     Categorical,
     ContinuousOutcome,
+    DiscreteAssignment,
+    DiscreteTreatments,
     DoubleThompsonSampling,
     Encoding,
     Experiment,
@@ -92,7 +94,7 @@ class TestModelConstructors:
 class TestExperimentThompsonSampling:
     def test_minimal_creation(self):
         exp = Experiment(
-            treatments=["A", "B"],
+            treatments=DiscreteTreatments(labels=("A", "B")),
             covariates={"x": Numeric()},
         )
         assert exp.model_version is not None
@@ -100,16 +102,17 @@ class TestExperimentThompsonSampling:
 
     def test_assign_returns_valid_treatment(self):
         exp = Experiment(
-            treatments=["control", "treatment"],
+            treatments=DiscreteTreatments(labels=("control", "treatment")),
             covariates={"age": Numeric()},
             seed=42,
         )
-        treatment = exp.assign("p1", {"age": 30.0})
-        assert treatment in ("control", "treatment")
+        result = exp.assign("p1", {"age": 30.0})
+        assert isinstance(result, DiscreteAssignment)
+        assert result.label in ("control", "treatment")
 
     def test_get_treatment_after_assign(self):
         exp = Experiment(
-            treatments=["A", "B"],
+            treatments=DiscreteTreatments(labels=("A", "B")),
             covariates={"x": Numeric()},
             seed=42,
         )
@@ -119,7 +122,7 @@ class TestExperimentThompsonSampling:
 
     def test_get_treatment_unknown_raises(self):
         exp = Experiment(
-            treatments=["A", "B"],
+            treatments=DiscreteTreatments(labels=("A", "B")),
             covariates={"x": Numeric()},
         )
         with pytest.raises(KeyError, match="not found"):
@@ -127,7 +130,7 @@ class TestExperimentThompsonSampling:
 
     def test_submit_outcome(self):
         exp = Experiment(
-            treatments=["A", "B"],
+            treatments=DiscreteTreatments(labels=("A", "B")),
             covariates={"x": Numeric()},
             seed=42,
         )
@@ -136,7 +139,7 @@ class TestExperimentThompsonSampling:
 
     def test_submit_outcome_unknown_raises(self):
         exp = Experiment(
-            treatments=["A", "B"],
+            treatments=DiscreteTreatments(labels=("A", "B")),
             covariates={"x": Numeric()},
         )
         with pytest.raises(KeyError, match="not found"):
@@ -144,7 +147,7 @@ class TestExperimentThompsonSampling:
 
     def test_train_and_reload(self):
         exp = Experiment(
-            treatments=["A", "B"],
+            treatments=DiscreteTreatments(labels=("A", "B")),
             covariates={"x": Numeric()},
             seed=42,
         )
@@ -161,7 +164,7 @@ class TestExperimentThompsonSampling:
 
     def test_multiple_covariates(self):
         exp = Experiment(
-            treatments=["A", "B"],
+            treatments=DiscreteTreatments(labels=("A", "B")),
             covariates={
                 "age": Numeric(min=18, max=80),
                 "income": Numeric(),
@@ -170,12 +173,13 @@ class TestExperimentThompsonSampling:
             },
             seed=42,
         )
-        treatment = exp.assign("p1", {"age": 30, "income": 50000, "group": "X", "active": True})
-        assert treatment in ("A", "B")
+        result = exp.assign("p1", {"age": 30, "income": 50000, "group": "X", "active": True})
+        assert isinstance(result, DiscreteAssignment)
+        assert result.label in ("A", "B")
 
     def test_custom_name(self):
         exp = Experiment(
-            treatments=["A", "B"],
+            treatments=DiscreteTreatments(labels=("A", "B")),
             covariates={"x": Numeric()},
             name="my-experiment",
         )
@@ -183,7 +187,7 @@ class TestExperimentThompsonSampling:
 
     def test_binary_outcome_default(self):
         exp = Experiment(
-            treatments=["A", "B"],
+            treatments=DiscreteTreatments(labels=("A", "B")),
             covariates={"x": Numeric()},
         )
         assert exp.config.outcome is not None
@@ -191,7 +195,7 @@ class TestExperimentThompsonSampling:
 
     def test_continuous_outcome(self):
         exp = Experiment(
-            treatments=["A", "B"],
+            treatments=DiscreteTreatments(labels=("A", "B")),
             covariates={"x": Numeric()},
             outcome=ContinuousOutcome(min=0, max=100),
         )
@@ -202,7 +206,7 @@ class TestExperimentThompsonSampling:
 
     def test_duplicate_assign_returns_existing(self):
         exp = Experiment(
-            treatments=["A", "B"],
+            treatments=DiscreteTreatments(labels=("A", "B")),
             covariates={"x": Numeric()},
             seed=42,
         )
@@ -217,17 +221,18 @@ class TestExperimentThompsonSampling:
 class TestExperimentBWD:
     def test_bwd_assign(self):
         exp = Experiment(
-            treatments=["control", "treatment"],
+            treatments=DiscreteTreatments(labels=("control", "treatment")),
             covariates={"age": Numeric(), "income": Numeric()},
             model=BWD(),
             seed=42,
         )
-        treatment = exp.assign("p1", {"age": 30.0, "income": 50000.0})
-        assert treatment in ("control", "treatment")
+        result = exp.assign("p1", {"age": 30.0, "income": 50000.0})
+        assert isinstance(result, DiscreteAssignment)
+        assert result.label in ("control", "treatment")
 
     def test_bwd_infers_dimension(self):
         exp = Experiment(
-            treatments=["A", "B"],
+            treatments=DiscreteTreatments(labels=("A", "B")),
             covariates={"x": Numeric(), "y": Numeric(), "cat": Categorical()},
             model=BWD(),
         )
@@ -236,7 +241,7 @@ class TestExperimentBWD:
 
     def test_bwd_feature_names(self):
         exp = Experiment(
-            treatments=["A", "B"],
+            treatments=DiscreteTreatments(labels=("A", "B")),
             covariates={"age": Numeric(), "income": Numeric()},
             model=BWD(),
         )
@@ -249,21 +254,23 @@ class TestExperimentBWD:
 class TestExperimentFixedProbability:
     def test_fixed_equal(self):
         exp = Experiment(
-            treatments=["A", "B"],
+            treatments=DiscreteTreatments(labels=("A", "B")),
             covariates={"x": Numeric()},
             model=FixedProbability(),
         )
-        treatment = exp.assign("p1", {"x": 1.0})
-        assert treatment in ("A", "B")
+        result = exp.assign("p1", {"x": 1.0})
+        assert isinstance(result, DiscreteAssignment)
+        assert result.label in ("A", "B")
 
     def test_fixed_custom_probs(self):
         exp = Experiment(
-            treatments=["A", "B"],
+            treatments=DiscreteTreatments(labels=("A", "B")),
             covariates={"x": Numeric()},
             model=FixedProbability(treatment_probs={"A": 1.0, "B": 0.0}),
         )
-        treatment = exp.assign("p1", {"x": 1.0})
-        assert treatment == "A"
+        result = exp.assign("p1", {"x": 1.0})
+        assert isinstance(result, DiscreteAssignment)
+        assert result.label == "A"
 
 
 # ── Config generation ──
@@ -272,7 +279,7 @@ class TestExperimentFixedProbability:
 class TestConfigGeneration:
     def test_numeric_normalization_in_config(self):
         exp = Experiment(
-            treatments=["A", "B"],
+            treatments=DiscreteTreatments(labels=("A", "B")),
             covariates={"x": Numeric(normalize=Normalization.MINMAX)},
         )
         cov = exp.config.covariates["x"]
@@ -281,7 +288,7 @@ class TestConfigGeneration:
 
     def test_numeric_no_normalization_in_config(self):
         exp = Experiment(
-            treatments=["A", "B"],
+            treatments=DiscreteTreatments(labels=("A", "B")),
             covariates={"x": Numeric(normalize=None)},
         )
         cov = exp.config.covariates["x"]
@@ -291,7 +298,7 @@ class TestConfigGeneration:
         from designate.config.schema import NumericValidation
 
         exp = Experiment(
-            treatments=["A", "B"],
+            treatments=DiscreteTreatments(labels=("A", "B")),
             covariates={"x": Numeric(min=0, max=100)},
         )
         cov = exp.config.covariates["x"]
@@ -301,7 +308,7 @@ class TestConfigGeneration:
 
     def test_categorical_encoding_in_config(self):
         exp = Experiment(
-            treatments=["A", "B"],
+            treatments=DiscreteTreatments(labels=("A", "B")),
             covariates={"cat": Categorical(encoding=Encoding.ORDINAL)},
         )
         cov = exp.config.covariates["cat"]
@@ -311,7 +318,7 @@ class TestConfigGeneration:
         from designate.config.schema import CategoricalValidation
 
         exp = Experiment(
-            treatments=["A", "B"],
+            treatments=DiscreteTreatments(labels=("A", "B")),
             covariates={"cat": Categorical(values=("a", "b"))},
         )
         cov = exp.config.covariates["cat"]
@@ -320,7 +327,7 @@ class TestConfigGeneration:
 
     def test_integer_type_in_config(self):
         exp = Experiment(
-            treatments=["A", "B"],
+            treatments=DiscreteTreatments(labels=("A", "B")),
             covariates={"count": Integer(min=0)},
         )
         cov = exp.config.covariates["count"]
@@ -328,7 +335,7 @@ class TestConfigGeneration:
 
     def test_boolean_type_in_config(self):
         exp = Experiment(
-            treatments=["A", "B"],
+            treatments=DiscreteTreatments(labels=("A", "B")),
             covariates={"flag": Boolean()},
         )
         cov = exp.config.covariates["flag"]
