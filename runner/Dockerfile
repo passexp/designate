@@ -20,8 +20,11 @@ FROM python:3.12-slim-bookworm
 
 WORKDIR /app
 
-# Copy the virtual environment from builder
+# Copy the virtual environment and workspace sources from builder
 COPY --from=builder /app/.venv /app/.venv
+COPY --from=builder /app/runner/src /app/runner/src
+COPY --from=builder /app/designate/src /app/designate/src
+COPY --from=builder /app/onorm/src /app/onorm/src
 ENV PATH="/app/.venv/bin:$PATH"
 
 # Create directories for runtime data
