@@ -1,0 +1,43 @@
+name: designate-docker-test
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: designate_test
+      POSTGRES_USER: designate
+      POSTGRES_PASSWORD: testpassword
+    volumes:
+      - ../runner/database/01-init-schema.sql:/docker-entrypoint-initdb.d/01-init-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U designate -d designate_test"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  runner:
+    build:
+      context: ..
+      dockerfile: runner/Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://designate:testpassword@postgres:5432/designate_test
+      STORAGE_PATH: /data/model_storage
+      DESIGNATE_CONFIG: /app/config/experiment.yaml
+      BATCH_SIZE: "5"
+      RETRAIN_THRESHOLD: "20"
+      MONITOR_POLL_INTERVAL: "2"
+      MODEL_REFRESH_INTERVAL: "2"
+      LOG_LEVEL: DEBUG
+    volumes:
+      - ./config:/app/config:ro
+    ports:
+      - "18000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+      start_period: 10s
