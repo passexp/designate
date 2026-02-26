@@ -1,0 +1,38 @@
+name: deployment-tests
+
+on:
+  schedule:
+    # Every 3 days at 04:00 UTC
+    - cron: "0 4 */3 * *"
+  workflow_dispatch:
+
+jobs:
+  docker-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - run: uv sync --all-packages --all-extras
+
+      - name: Build and start containers
+        working-directory: deployment_tests
+        run: docker compose -f docker-compose.test.yml build
+
+      - name: Run deployment tests
+        run: uv run pytest deployment_tests/ -v
+
+      - name: Dump container logs on failure
+        if: failure()
+        working-directory: deployment_tests
+        run: docker compose -f docker-compose.test.yml logs --tail=200
+
+      - name: Tear down containers
+        if: always()
+        working-directory: deployment_tests
+        run: docker compose -f docker-compose.test.yml down -v --remove-orphans
