@@ -11,6 +11,7 @@ nav:
   - Packages:
       - designate-core:
           - Overview: designate-core/index.md
+          - Interactive Tutorial: designate-core/interactive-tutorial.ipynb
       - onorm:
           - Overview: onorm/index.md
       - runner:
@@ -62,3 +63,5 @@ markdown_extensions:
 
 plugins:
   - search
+  - mkdocs-jupyter:
+      include_source: true
