@@ -16,6 +16,7 @@ from designate.models.fixed import FixedProbabilityModel
 from designate.models.serialization import serialize_model
 from designate.storage.memory import MemoryStorage
 from runner.config import RuntimeConfig
+from runner.main import PendingAssignments
 from runner.metrics import Metrics
 from runner.orchestration import AsyncOrchestrator
 
@@ -47,5 +48,6 @@ def make_test_app(tmp_path: str):
     app.state.orchestrator = orch
     app.state.db = db
     app.state.metrics = Metrics()
+    app.state.pending = PendingAssignments()
 
     return app, orch, db
