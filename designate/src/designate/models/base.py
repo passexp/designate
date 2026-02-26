@@ -12,9 +12,11 @@ import os
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, ClassVar
 
 import numpy as np
+
+from designate.types import AssignmentResult, DiscreteAssignment
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +44,12 @@ class BaseModel(ABC):
     ``to_dict``, and ``from_dict``.  Models that support online updates
     should override ``partial_fit`` (the default raises
     ``NotImplementedError``).
+
+    Subclasses must declare which treatment structures they support via
+    the ``supported_structures`` class variable.
     """
+
+    supported_structures: ClassVar[frozenset[str]] = frozenset({"discrete"})
 
     def __init__(self):
         """Initialize the model with default metadata."""
@@ -108,7 +115,7 @@ class BaseModel(ABC):
         """
         pass
 
-    def assign_treatment(self, covariates: dict[str, Any]) -> str:
+    def assign_treatment(self, covariates: dict[str, Any]) -> AssignmentResult:
         """Assign a treatment for a single participant.
 
         The default implementation calls ``compute_treatment_probs`` and
@@ -121,13 +128,14 @@ class BaseModel(ABC):
             covariates: Preprocessed (and normalized) covariate values.
 
         Returns:
-            The assigned treatment label.
+            A typed assignment result (e.g. ``DiscreteAssignment``).
         """
         probs = self.compute_treatment_probs(covariates)
         treatments = list(probs.keys())
         weights = np.array([probs[t] for t in treatments])
         rng: np.random.Generator = getattr(self, "_rng", np.random.default_rng())
-        return treatments[int(rng.choice(len(treatments), p=weights / weights.sum()))]
+        label = treatments[int(rng.choice(len(treatments), p=weights / weights.sum()))]
+        return DiscreteAssignment(label=label)
 
     @abstractmethod
     def to_dict(self) -> dict[str, Any]:

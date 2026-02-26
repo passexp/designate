@@ -11,24 +11,26 @@ from designate.config.schema import (
 )
 from designate.experiment import (
     BWD,
-    AssignmentResult,
     BinaryOutcome,
     Boolean,
     Categorical,
-    ContinuousAssignment,
     ContinuousOutcome,
     ContinuousTreatment,
-    DiscreteAssignment,
     DiscreteTreatments,
     DoubleThompsonSampling,
     Experiment,
-    FactorialAssignment,
     FactorialTreatments,
     FixedProbability,
     Integer,
     Numeric,
     ThompsonSampling,
     TreatmentSpec,
+)
+from designate.types import (
+    AssignmentResult,
+    ContinuousAssignment,
+    DiscreteAssignment,
+    FactorialAssignment,
 )
 
 __all__ = [

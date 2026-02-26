@@ -10,6 +10,14 @@ from designate.models.bwd_model import BWDModel
 from designate.models.dts import DoubleThompsonSamplingModel
 from designate.models.fixed import FixedProbabilityModel
 from designate.models.thompson_sampling import ThompsonSamplingModel
+from designate.types import AssignmentResult, DiscreteAssignment
+
+
+def _label(result: AssignmentResult) -> str:
+    """Extract label from a discrete assignment result (test helper)."""
+    assert isinstance(result, DiscreteAssignment)
+    return result.label
+
 
 # ── Registry ──
 
@@ -319,7 +327,8 @@ class TestBWDModel:
     def test_assign_treatment_binary(self):
         m = BWDModel(treatment_labels=["A", "B"], D=3, seed=42)
         t = m.assign_treatment({"x1": 0.5, "x2": -0.3, "x3": 1.0})
-        assert t in ("A", "B")
+        assert isinstance(t, DiscreteAssignment)
+        assert t.label in ("A", "B")
 
     def test_assign_treatment_multi(self):
         m = BWDModel(
@@ -329,14 +338,14 @@ class TestBWDModel:
             seed=42,
         )
         t = m.assign_treatment({"x1": 0.5, "x2": -0.3})
-        assert t in ("A", "B", "C")
+        assert isinstance(t, DiscreteAssignment)
+        assert t.label in ("A", "B", "C")
 
     def test_multiple_assignments_give_both_treatments(self):
         m = BWDModel(treatment_labels=["A", "B"], D=2, seed=42)
         results = set()
         for i in range(20):
-            t = m.assign_treatment({"x1": float(i), "x2": float(-i)})
-            results.add(t)
+            results.add(_label(m.assign_treatment({"x1": float(i), "x2": float(-i)})))
         assert results == {"A", "B"}
 
     def test_compute_treatment_probs_returns_valid(self):
@@ -405,8 +414,10 @@ class TestBWDModel:
     def test_auto_expansion(self):
         m = BWDModel(treatment_labels=["A", "B"], D=2, seed=42)
         for i in range(50):
-            t = m.assign_treatment({"x1": float(i % 5), "x2": float(-(i % 5))})
-            assert t in ("A", "B")
+            assert _label(m.assign_treatment({"x1": float(i % 5), "x2": float(-(i % 5))})) in (
+                "A",
+                "B",
+            )
 
     def test_compute_treatment_probs_multi(self):
         m = BWDModel(
@@ -462,8 +473,7 @@ class TestBWDMultiTreatmentLeafAllocation:
         m = BWDModel(treatment_labels=labels, D=2, seed=42)
         seen = set()
         for i in range(200):
-            t = m.assign_treatment({"x1": float(i), "x2": float(-i)})
-            seen.add(t)
+            seen.add(_label(m.assign_treatment({"x1": float(i), "x2": float(-i)})))
         assert seen == set(labels)
 
     @pytest.mark.parametrize("K", [3, 4, 5, 6, 7, 8])
@@ -477,8 +487,7 @@ class TestBWDMultiTreatmentLeafAllocation:
         counts = {label: 0 for label in labels}
         for _i in range(N):
             x = {"x1": rng.standard_normal(), "x2": rng.standard_normal()}
-            t = m.assign_treatment(x)
-            counts[t] += 1
+            counts[_label(m.assign_treatment(x))] += 1
 
         for label in labels:
             freq = counts[label] / N
@@ -502,8 +511,7 @@ class TestBWDMultiTreatmentLeafAllocation:
         counts = {label: 0 for label in labels}
         for _i in range(N):
             x = {"x1": rng.standard_normal(), "x2": rng.standard_normal()}
-            t = m.assign_treatment(x)
-            counts[t] += 1
+            counts[_label(m.assign_treatment(x))] += 1
 
         for j, label in enumerate(labels):
             freq = counts[label] / N
@@ -537,8 +545,8 @@ class TestBWDCovariateBalance:
 
             # BWD assignments
             m = BWDModel(treatment_labels=["A", "B"], D=D, q=q, seed=seed)
-            bwd_treatments = [m.assign_treatment(c) for c in covariates]
-            bwd_t = np.array([1.0 if t == "B" else 0.0 for t in bwd_treatments])
+            bwd_labels = [_label(m.assign_treatment(c)) for c in covariates]
+            bwd_t = np.array([1.0 if t == "B" else 0.0 for t in bwd_labels])
             bwd_imb = np.linalg.norm(xs.T @ bwd_t - q * xs.sum(axis=0))
             bwd_imbalances.append(bwd_imb)
 
@@ -564,7 +572,7 @@ class TestBWDCovariateBalance:
         count_b = 0
         for _i in range(N):
             x = {"x1": rng.standard_normal(), "x2": rng.standard_normal()}
-            if m.assign_treatment(x) == "B":
+            if _label(m.assign_treatment(x)) == "B":
                 count_b += 1
         freq = count_b / N
         assert abs(freq - q) < 0.025, f"Frequency {freq:.3f} deviates >0.025 from target {q}"
@@ -597,9 +605,8 @@ class TestBWDCovariateBalance:
         treatments = []
         for _ in range(N):
             x = {"x1": rng.standard_normal(), "x2": rng.standard_normal()}
-            t = m.assign_treatment(x)
             xs.append([x["x1"], x["x2"]])
-            treatments.append(t)
+            treatments.append(_label(m.assign_treatment(x)))
 
         xs_arr = np.array(xs)
         # Check pairwise imbalance for each pair
@@ -620,8 +627,7 @@ class TestBWDCovariateBalance:
         """Zero-valued covariates do not cause errors."""
         m = BWDModel(treatment_labels=["A", "B"], D=2, seed=42)
         for _ in range(20):
-            t = m.assign_treatment({"x1": 0.0, "x2": 0.0})
-            assert t in ("A", "B")
+            assert _label(m.assign_treatment({"x1": 0.0, "x2": 0.0})) in ("A", "B")
 
     def test_phi_zero_is_pure_random(self):
         """With phi=0, BWD reduces to pure Bernoulli randomisation."""
@@ -634,7 +640,7 @@ class TestBWDCovariateBalance:
         count_b = 0
         for _ in range(N):
             x = {"x1": rng.standard_normal(), "x2": rng.standard_normal()}
-            if m.assign_treatment(x) == "B":
+            if _label(m.assign_treatment(x)) == "B":
                 count_b += 1
         freq = count_b / N
         # phi=0 means p = q always, so freq should be very close to q

@@ -20,6 +20,7 @@ from designate.db.sqlite import SQLiteBackend
 from designate.models.fixed import FixedProbabilityModel
 from designate.models.serialization import serialize_model
 from designate.storage.memory import MemoryStorage
+from designate.types import DiscreteAssignment
 from runner.config import RuntimeConfig
 from runner.orchestration import AsyncOrchestrator
 
@@ -91,7 +92,8 @@ class TestAsyncOrchestrator:
         await orch.start()
         try:
             treatment = await orch.submit_and_assign("p1", {"age": 30})
-            assert treatment in ("A", "B")
+            assert isinstance(treatment, DiscreteAssignment)
+            assert treatment.label in ("A", "B")
 
             row = db.get_participant("p1", ["treatment"])
             assert row is not None
@@ -107,7 +109,8 @@ class TestAsyncOrchestrator:
         try:
             for i in range(10):
                 t = await orch.submit_and_assign(f"p{i}", {"age": 20 + i})
-                assert t in ("A", "B")
+                assert isinstance(t, DiscreteAssignment)
+                assert t.label in ("A", "B")
             assert db.count_participants() == 10
         finally:
             await orch.stop()
