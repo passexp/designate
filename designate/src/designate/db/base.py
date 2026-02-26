@@ -6,7 +6,19 @@ import json
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import datetime
+from enum import StrEnum
 from typing import Any
+
+
+class Predicate(StrEnum):
+    """Named predicates for participant queries."""
+
+    RESPONSE_IS_NOT_NULL = "response_is_not_null"
+    RESPONSE_TIME_BEFORE = "response_time_before"
+    RESPONSE_TIME_AFTER = "response_time_after"
+    CREATED_BEFORE = "created_before"
+    CREATED_AFTER = "created_after"
+
 
 # Columns that store JSON data (serialized as TEXT in SQLite, JSONB in Postgres)
 JSON_COLUMNS = frozenset({"raw_data", "processed_data", "assignment_probs"})
@@ -145,7 +157,7 @@ class DatabaseBackend(ABC):
     def query_participants(
         self,
         fields: list[str],
-        where: dict[str, Any] | None = None,
+        where: dict[Predicate, Any] | None = None,
         order_by: str | None = None,
         limit: int | None = None,
     ) -> list[dict[str, Any]]:
@@ -177,7 +189,7 @@ class DatabaseBackend(ABC):
         rows = self._conn.execute(sql, params).fetchall()
         return [self._row_to_dict(r, fields) for r in rows]
 
-    def count_participants(self, where: dict[str, Any] | None = None) -> int:
+    def count_participants(self, where: dict[Predicate, Any] | None = None) -> int:
         """Count participants matching the given predicates."""
         sql = "SELECT COUNT(*) FROM participants"
         params: list[Any] = []
@@ -227,14 +239,14 @@ class DatabaseBackend(ABC):
         """Commit the current transaction.  Override for autocommit backends."""
         self._conn.commit()
 
-    def _build_where(self, predicates: dict[str, Any]) -> tuple[list[str], list[Any]]:
+    def _build_where(self, predicates: dict[Predicate, Any]) -> tuple[list[str], list[Any]]:
         """Map named predicates to SQL WHERE clauses."""
         d = self._dialect
         clauses: list[str] = []
         params: list[Any] = []
 
         for key, value in predicates.items():
-            if key == "response_is_not_null" and value:
+            if key == Predicate.RESPONSE_IS_NOT_NULL and value:
                 clauses.append("response IS NOT NULL")
             elif key in _PREDICATE_COLUMNS:
                 clauses.append(f"{_PREDICATE_COLUMNS[key]} {d.placeholder}")
@@ -275,9 +287,9 @@ class DatabaseBackend(ABC):
 
 
 # Mapping from predicate name → "column operator" fragment
-_PREDICATE_COLUMNS: dict[str, str] = {
-    "response_time_before": "response_time <",
-    "response_time_after": "response_time >",
-    "created_before": "created_at <",
-    "created_after": "created_at >",
+_PREDICATE_COLUMNS: dict[Predicate, str] = {
+    Predicate.RESPONSE_TIME_BEFORE: "response_time <",
+    Predicate.RESPONSE_TIME_AFTER: "response_time >",
+    Predicate.CREATED_BEFORE: "created_at <",
+    Predicate.CREATED_AFTER: "created_at >",
 }

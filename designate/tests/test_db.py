@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
 
 import pytest
+from designate.db.base import Predicate
 from designate.db.sqlite import SQLiteBackend
 
 
@@ -71,7 +72,7 @@ def test_query_all(db: SQLiteBackend):
 def test_query_with_response_filter(db: SQLiteBackend):
     db.upsert_participant("p1", {"treatment": "A", "response": "yes"})
     db.upsert_participant("p2", {"treatment": "B"})
-    rows = db.query_participants(["participant_id"], where={"response_is_not_null": True})
+    rows = db.query_participants(["participant_id"], where={Predicate.RESPONSE_IS_NOT_NULL: True})
     assert len(rows) == 1
     assert rows[0]["participant_id"] == "p1"
 
@@ -86,7 +87,7 @@ def test_query_with_time_filter(db: SQLiteBackend):
 
     rows = db.query_participants(
         ["participant_id"],
-        where={"response_time_before": t2, "response_is_not_null": True},
+        where={Predicate.RESPONSE_TIME_BEFORE: t2, Predicate.RESPONSE_IS_NOT_NULL: True},
     )
     assert len(rows) == 1
     assert rows[0]["participant_id"] == "p1"
@@ -104,7 +105,7 @@ def test_query_with_order_by(db: SQLiteBackend):
     db.upsert_participant("p2", {"response": "b", "response_time": "2025-01-01T00:00:00Z"})
     rows = db.query_participants(
         ["participant_id"],
-        where={"response_is_not_null": True},
+        where={Predicate.RESPONSE_IS_NOT_NULL: True},
         order_by="response_time",
     )
     assert rows[0]["participant_id"] == "p2"
@@ -123,7 +124,7 @@ def test_count_all(db: SQLiteBackend):
 def test_count_with_filter(db: SQLiteBackend):
     db.upsert_participant("p1", {"response": "yes"})
     db.upsert_participant("p2", {})
-    assert db.count_participants(where={"response_is_not_null": True}) == 1
+    assert db.count_participants(where={Predicate.RESPONSE_IS_NOT_NULL: True}) == 1
 
 
 # ── Checkpoints ──
@@ -156,7 +157,7 @@ def test_latest_checkpoint_is_most_recent(db: SQLiteBackend):
 
 def test_unknown_predicate_raises(db: SQLiteBackend):
     with pytest.raises(ValueError, match="Unknown predicate"):
-        db.count_participants(where={"bogus_filter": True})
+        db.count_participants(where={"bogus_filter": True})  # type: ignore[dict-item]
 
 
 # ── Thread-safety ──

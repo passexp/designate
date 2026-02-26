@@ -15,13 +15,17 @@ import pytest
 from designate.config.schema import (
     CategoricalValidation,
     CovariateConfig,
+    CovariateType,
+    Encoding,
     ExperimentConfig,
     ExperimentMetadata,
     ModelConfig,
+    Normalization,
     NormalizationConfig,
     TreatmentConfig,
 )
 from designate.db.sqlite import SQLiteBackend
+from designate.models import ModelType
 from designate.models.fixed import FixedProbabilityModel
 from designate.models.serialization import deserialize_model, serialize_model
 from designate.preprocessing import build_normalizers, build_pipeline, preprocess_covariates
@@ -29,6 +33,7 @@ from designate.services.assignment import AssignmentService
 from designate.services.model_update import ModelUpdateService
 from designate.services.monitor import MonitorAction, MonitorService
 from designate.storage.memory import MemoryStorage
+from designate.types import DiscreteAssignment
 
 # ── Fixtures ──
 
@@ -37,9 +42,11 @@ from designate.storage.memory import MemoryStorage
 def simple_config() -> ExperimentConfig:
     return ExperimentConfig(
         experiment=ExperimentMetadata(name="integration-test"),
-        covariates={"age": CovariateConfig(type="numeric")},
+        covariates={"age": CovariateConfig(type=CovariateType.NUMERIC)},
         treatments=TreatmentConfig(labels=["A", "B"]),
-        model=ModelConfig(type="fixed_probability", hyperparameters={"treatments": ["A", "B"]}),
+        model=ModelConfig(
+            type=ModelType.FIXED_PROBABILITY, hyperparameters={"treatments": ["A", "B"]}
+        ),
     )
 
 
@@ -49,23 +56,23 @@ def rich_config() -> ExperimentConfig:
         experiment=ExperimentMetadata(name="rich-integration-test"),
         covariates={
             "age": CovariateConfig(
-                type="numeric",
-                normalization=NormalizationConfig(method="standard"),
+                type=CovariateType.NUMERIC,
+                normalization=NormalizationConfig(method=Normalization.STANDARD),
             ),
             "income": CovariateConfig(
-                type="numeric",
-                normalization=NormalizationConfig(method="standard"),
+                type=CovariateType.NUMERIC,
+                normalization=NormalizationConfig(method=Normalization.STANDARD),
             ),
             "gender": CovariateConfig(
-                type="categorical",
-                encoding="onehot",
+                type=CovariateType.CATEGORICAL,
+                encoding=Encoding.ONEHOT,
                 validation=CategoricalValidation(allowed_values=["M", "F"]),
             ),
-            "active": CovariateConfig(type="boolean"),
+            "active": CovariateConfig(type=CovariateType.BOOLEAN),
         },
         treatments=TreatmentConfig(labels=["control", "treatment"]),
         model=ModelConfig(
-            type="fixed_probability",
+            type=ModelType.FIXED_PROBABILITY,
             hyperparameters={"treatments": ["control", "treatment"]},
         ),
     )
@@ -108,7 +115,8 @@ class TestFullCycle:
         # 1. Assign participants
         for i in range(10):
             treatment = assign_svc.assign(f"p{i}", {"age": 20 + i})
-            assert treatment in ("A", "B")
+            assert isinstance(treatment, DiscreteAssignment)
+            assert treatment.label in ("A", "B")
 
         # 2. Record responses
         for i in range(10):
@@ -135,7 +143,8 @@ class TestFullCycle:
         assert assign_svc.model_version == new_version
 
         treatment = assign_svc.assign("p_new", {"age": 35})
-        assert treatment in ("A", "B")
+        assert isinstance(treatment, DiscreteAssignment)
+        assert treatment.label in ("A", "B")
 
         # 6. Verify checkpoint resets monitor
         assert monitor.check_thresholds() == MonitorAction.NONE
@@ -185,7 +194,8 @@ class TestFullCycle:
         assign_svc.load_model(v2)
 
         treatment = assign_svc.assign("p_final", {"age": 40})
-        assert treatment in ("A", "B")
+        assert isinstance(treatment, DiscreteAssignment)
+        assert treatment.label in ("A", "B")
 
 
 class TestPreprocessingIntegration:
@@ -255,7 +265,8 @@ class TestCrossPackageFlow:
             "p1",
             {"age": 30, "income": 50000, "gender": "M", "active": True},
         )
-        assert treatment in ("control", "treatment")
+        assert isinstance(treatment, DiscreteAssignment)
+        assert treatment.label in ("control", "treatment")
 
         row = db.get_participant("p1", ["raw_data", "processed_data", "treatment"])
         assert row is not None
@@ -280,7 +291,8 @@ class TestCrossPackageFlow:
 
         for i, covs in enumerate(participants):
             t = svc.assign(f"p{i}", covs)
-            assert t in ("control", "treatment")
+            assert isinstance(t, DiscreteAssignment)
+            assert t.label in ("control", "treatment")
 
         assert db.count_participants() == 3
 

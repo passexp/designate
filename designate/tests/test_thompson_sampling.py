@@ -194,7 +194,7 @@ def test_metadata_after_training():
 
 
 def test_registry_lookup():
-    from designate.models import get_model_class
+    from designate.models import ModelType, get_model_class
 
-    cls = get_model_class("thompson_sampling")
+    cls = get_model_class(ModelType.THOMPSON_SAMPLING)
     assert cls is ThompsonSamplingModel

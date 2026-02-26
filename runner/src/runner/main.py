@@ -12,6 +12,7 @@ from typing import Any
 from designate.config import load_config
 from designate.db import DatabaseBackend, SQLiteBackend
 from designate.storage import FilesystemStorage
+from designate.types import DiscreteAssignment
 from fastapi import FastAPI, HTTPException, Query, Request
 from pydantic import BaseModel
 
@@ -251,13 +252,14 @@ async def assign(request: SubmitCovariatesRequest, raw: Request) -> TreatmentRes
     metrics = _get_metrics(raw)
     try:
         with metrics.time_assignment():
-            treatment = await orch.submit_and_assign(request.participant_id, request.covariates)
+            result = await orch.submit_and_assign(request.participant_id, request.covariates)
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     metrics.set_model_version(orch.model_version)
+    treatment_str = result.label if isinstance(result, DiscreteAssignment) else str(result)
     return TreatmentResponse(
         participant_id=request.participant_id,
-        treatment=treatment,
+        treatment=treatment_str,
         model_version=orch.model_version,
     )
 

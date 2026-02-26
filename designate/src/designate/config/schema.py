@@ -2,11 +2,56 @@
 
 from __future__ import annotations
 
+from enum import StrEnum
 from typing import Annotated, Any, Literal
 
+from onorm.quantile import TargetDistribution
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-_MethodLiteral = Literal["standard", "minmax", "winsorize", "quantile"]
+from designate.models import ModelType
+
+# ── Enums ─────────────────────────────────────────────────────────────
+
+
+class CovariateType(StrEnum):
+    """Type of a covariate variable."""
+
+    NUMERIC = "numeric"
+    CATEGORICAL = "categorical"
+    BOOLEAN = "boolean"
+    INTEGER = "integer"
+
+
+class OutcomeType(StrEnum):
+    """Type of the experiment outcome variable."""
+
+    BINARY = "binary"
+    CONTINUOUS = "continuous"
+    ORDINAL = "ordinal"
+
+
+class Normalization(StrEnum):
+    """Normalization methods for numeric covariates."""
+
+    STANDARD = "standard"
+    MINMAX = "minmax"
+    WINSORIZE = "winsorize"
+    QUANTILE = "quantile"
+
+
+class Encoding(StrEnum):
+    """Encoding methods for categorical covariates."""
+
+    ONEHOT = "onehot"
+    ORDINAL = "ordinal"
+
+
+class TreatmentStructure(StrEnum):
+    """Structure of the treatment space."""
+
+    DISCRETE = "discrete"
+    FACTORIAL = "factorial"
+    CONTINUOUS = "continuous"
 
 
 class NumericValidation(BaseModel):
@@ -68,7 +113,7 @@ class QuantileStep(BaseModel):
 
     name: Literal["quantile"]
     max_centroids: int = 1000
-    output_distribution: Literal["uniform", "normal"] = "uniform"
+    target_distribution: TargetDistribution = TargetDistribution.UNIFORM
 
 
 NormalizerStep = Annotated[
@@ -88,7 +133,7 @@ class NormalizationConfig(BaseModel):
       ``[{"name": "winsorize", "clip_q": [0.05, 0.95]}, "standard"]``
     """
 
-    method: _MethodLiteral | NormalizerStep | list[_MethodLiteral | NormalizerStep]
+    method: Normalization | NormalizerStep | list[Normalization | NormalizerStep]
 
     @model_validator(mode="after")
     def check_pipeline_length(self) -> NormalizationConfig:
@@ -101,28 +146,33 @@ class NormalizationConfig(BaseModel):
 class CovariateConfig(BaseModel):
     """Configuration for a single covariate."""
 
-    type: Literal["numeric", "categorical", "boolean", "integer"]
+    type: CovariateType
     required: bool = False
     description: str = ""
     validation: NumericValidation | CategoricalValidation | None = None
     normalization: NormalizationConfig | None = None
-    encoding: Literal["onehot", "ordinal"] | None = None
+    encoding: Encoding | None = None
 
     @model_validator(mode="after")
     def check_validation_type(self) -> CovariateConfig:
         if self.validation is not None:
-            if self.type in ("numeric", "integer") and isinstance(
+            if self.type in (CovariateType.NUMERIC, CovariateType.INTEGER) and isinstance(
                 self.validation, CategoricalValidation
             ):
                 msg = f"Categorical validation not allowed for {self.type} covariate"
                 raise ValueError(msg)
-            if self.type == "categorical" and isinstance(self.validation, NumericValidation):
+            if self.type == CovariateType.CATEGORICAL and isinstance(
+                self.validation, NumericValidation
+            ):
                 msg = "Numeric validation not allowed for categorical covariate"
                 raise ValueError(msg)
-        if self.encoding is not None and self.type != "categorical":
+        if self.encoding is not None and self.type != CovariateType.CATEGORICAL:
             msg = f"Encoding only applies to categorical covariates, got type={self.type}"
             raise ValueError(msg)
-        if self.normalization is not None and self.type not in ("numeric", "integer"):
+        if self.normalization is not None and self.type not in (
+            CovariateType.NUMERIC,
+            CovariateType.INTEGER,
+        ):
             msg = f"Normalization only applies to numeric/integer covariates, got type={self.type}"
             raise ValueError(msg)
         return self
@@ -131,13 +181,13 @@ class CovariateConfig(BaseModel):
 class OutcomeConfig(BaseModel):
     """Configuration for the experiment outcome variable."""
 
-    type: Literal["binary", "continuous", "ordinal"]
+    type: OutcomeType
     min: float | None = None
     max: float | None = None
 
     @model_validator(mode="after")
     def check_bounds(self) -> OutcomeConfig:
-        if self.type == "binary" and (self.min is not None or self.max is not None):
+        if self.type == OutcomeType.BINARY and (self.min is not None or self.max is not None):
             msg = "Binary outcomes have implicit bounds [0, 1]; do not specify min/max"
             raise ValueError(msg)
         if self.min is not None and self.max is not None and self.min >= self.max:
@@ -149,18 +199,8 @@ class OutcomeConfig(BaseModel):
 class ModelConfig(BaseModel):
     """Configuration for the treatment assignment model."""
 
-    type: str
+    type: ModelType
     hyperparameters: dict[str, Any] = Field(default_factory=dict)
-
-    @model_validator(mode="after")
-    def check_model_type(self) -> ModelConfig:
-        from designate.models import _MODEL_REGISTRY
-
-        if self.type not in _MODEL_REGISTRY:
-            available = ", ".join(sorted(_MODEL_REGISTRY))
-            msg = f"Unknown model type {self.type!r}. Available: {available}"
-            raise ValueError(msg)
-        return self
 
 
 class BalancerConfig(BaseModel):
@@ -171,9 +211,37 @@ class BalancerConfig(BaseModel):
 
 
 class TreatmentConfig(BaseModel):
-    """Treatment arm configuration."""
+    """Treatment configuration supporting discrete, factorial, and continuous structures."""
 
-    labels: list[str] = Field(min_length=2)
+    structure: TreatmentStructure = TreatmentStructure.DISCRETE
+    labels: list[str] | None = None
+    factors: dict[str, list[str]] | None = None
+    range: tuple[float, float] | None = None
+    name: str = "treatment"
+
+    @model_validator(mode="after")
+    def check_treatment_fields(self) -> TreatmentConfig:
+        match self.structure:
+            case TreatmentStructure.DISCRETE:
+                if not self.labels or len(self.labels) < 2:
+                    msg = "Discrete treatments require labels (at least 2)"
+                    raise ValueError(msg)
+            case TreatmentStructure.FACTORIAL:
+                if not self.factors or len(self.factors) < 1:
+                    msg = "Factorial treatments require at least one factor"
+                    raise ValueError(msg)
+                for fname, levels in self.factors.items():
+                    if len(levels) < 2:
+                        msg = f"Factor {fname!r} needs at least 2 levels"
+                        raise ValueError(msg)
+            case TreatmentStructure.CONTINUOUS:
+                if self.range is None:
+                    msg = "Continuous treatments require a (min, max) range"
+                    raise ValueError(msg)
+                if self.range[0] >= self.range[1]:
+                    msg = f"range min ({self.range[0]}) must be < max ({self.range[1]})"
+                    raise ValueError(msg)
+        return self
 
 
 class ExperimentMetadata(BaseModel):

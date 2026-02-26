@@ -66,7 +66,7 @@ class TestDeserializeErrors:
             "class": "SomeModel",
             "payload": "abc123",
         }
-        with pytest.raises(ValueError, match="Unsupported envelope format"):
+        with pytest.raises(ValueError, match="is not a valid SerializationFormat"):
             deserialize_model(json.dumps(envelope).encode())
 
     def test_unknown_class_raises(self):

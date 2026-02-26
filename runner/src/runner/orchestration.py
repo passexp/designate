@@ -14,6 +14,7 @@ from designate.services.assignment import AssignmentService
 from designate.services.model_update import ModelUpdateService
 from designate.services.monitor import MonitorAction, MonitorService
 from designate.storage.base import StorageBackend
+from designate.types import AssignmentResult
 
 from runner.config import RuntimeConfig
 
@@ -103,7 +104,9 @@ class AsyncOrchestrator:
 
     # ── Public API ─────────────────────────────────────────────────────
 
-    async def submit_and_assign(self, participant_id: str, covariates: dict[str, Any]) -> str:
+    async def submit_and_assign(
+        self, participant_id: str, covariates: dict[str, Any]
+    ) -> AssignmentResult:
         """Run synchronous assignment in the thread pool.
 
         Args:
@@ -111,7 +114,7 @@ class AsyncOrchestrator:
             covariates: Raw covariate dict.
 
         Returns:
-            The assigned treatment label.
+            A typed assignment result.
         """
         loop = asyncio.get_running_loop()
         return await loop.run_in_executor(

@@ -1,5 +1,6 @@
 """Treatment assignment models."""
 
+from enum import StrEnum
 from typing import Any
 
 from designate.models.base import BaseModel, ModelMetadata
@@ -10,12 +11,23 @@ from designate.models.joblib_model import JoblibModel
 from designate.models.serialization import deserialize_model, peek_envelope, serialize_model
 from designate.models.thompson_sampling import ThompsonSamplingModel
 
-_MODEL_REGISTRY: dict[str, type[BaseModel]] = {
-    "fixed_probability": FixedProbabilityModel,
-    "double_thompson_sampling": DoubleThompsonSamplingModel,
-    "thompson_sampling": ThompsonSamplingModel,
-    "bwd": BWDModel,
-    "joblib": JoblibModel,
+
+class ModelType(StrEnum):
+    """Built-in model type identifiers."""
+
+    FIXED_PROBABILITY = "fixed_probability"
+    DOUBLE_THOMPSON_SAMPLING = "double_thompson_sampling"
+    THOMPSON_SAMPLING = "thompson_sampling"
+    BWD = "bwd"
+    JOBLIB = "joblib"
+
+
+_MODEL_REGISTRY: dict[ModelType, type[BaseModel]] = {
+    ModelType.FIXED_PROBABILITY: FixedProbabilityModel,
+    ModelType.DOUBLE_THOMPSON_SAMPLING: DoubleThompsonSamplingModel,
+    ModelType.THOMPSON_SAMPLING: ThompsonSamplingModel,
+    ModelType.BWD: BWDModel,
+    ModelType.JOBLIB: JoblibModel,
 }
 
 # Mapping from class name (as written by to_dict) to concrete class.
@@ -28,11 +40,11 @@ _CLASS_REGISTRY: dict[str, type[BaseModel]] = {
 }
 
 
-def get_model_class(name: str) -> type[BaseModel]:
+def get_model_class(name: ModelType) -> type[BaseModel]:
     """Look up a model class by its registry name.
 
     Args:
-        name: Registry key (e.g. ``"fixed_probability"``).
+        name: A ``ModelType`` member (e.g. ``ModelType.FIXED_PROBABILITY``).
 
     Returns:
         The corresponding ``BaseModel`` subclass.
@@ -47,11 +59,11 @@ def get_model_class(name: str) -> type[BaseModel]:
     return _MODEL_REGISTRY[name]
 
 
-def register_model(name: str, cls: type[BaseModel]) -> None:
+def register_model(name: ModelType, cls: type[BaseModel]) -> None:
     """Register a custom model class.
 
     Args:
-        name: Registry key.
+        name: A ``ModelType`` member.
         cls: A ``BaseModel`` subclass.
     """
     _MODEL_REGISTRY[name] = cls
@@ -88,6 +100,7 @@ __all__ = [
     "FixedProbabilityModel",
     "JoblibModel",
     "ModelMetadata",
+    "ModelType",
     "ThompsonSamplingModel",
     "deserialize_model",
     "get_model_class",

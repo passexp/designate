@@ -11,7 +11,7 @@ import json
 from datetime import UTC, datetime
 from unittest.mock import MagicMock, patch
 
-from designate.db.base import DatabaseBackend
+from designate.db.base import DatabaseBackend, Predicate
 
 # ── Helpers ──
 
@@ -168,7 +168,7 @@ class TestQueryParticipants:
         t = datetime(2025, 6, 1, tzinfo=UTC)
         backend.query_participants(
             ["participant_id"],
-            where={"response_time_before": t},
+            where={Predicate.RESPONSE_TIME_BEFORE: t},
         )
         params = mock_conn.execute.call_args[0][1]
         # Should pass the datetime object directly, not an ISO string
@@ -189,7 +189,7 @@ class TestCount:
         backend, mock_conn = _make_mock_postgres()
         mock_conn.execute.return_value.fetchone.return_value = (7,)
 
-        count = backend.count_participants(where={"response_is_not_null": True})
+        count = backend.count_participants(where={Predicate.RESPONSE_IS_NOT_NULL: True})
         assert count == 7
         sql = mock_conn.execute.call_args[0][0]
         assert "response IS NOT NULL" in sql

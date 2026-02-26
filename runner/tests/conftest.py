@@ -6,12 +6,14 @@ from pathlib import Path
 
 from designate.config.schema import (
     CovariateConfig,
+    CovariateType,
     ExperimentConfig,
     ExperimentMetadata,
     ModelConfig,
     TreatmentConfig,
 )
 from designate.db.sqlite import SQLiteBackend
+from designate.models import ModelType
 from designate.models.fixed import FixedProbabilityModel
 from designate.models.serialization import serialize_model
 from designate.storage.memory import MemoryStorage
@@ -27,9 +29,11 @@ def make_test_app(tmp_path: str):
 
     config = ExperimentConfig(
         experiment=ExperimentMetadata(name="test"),
-        covariates={"age": CovariateConfig(type="numeric")},
+        covariates={"age": CovariateConfig(type=CovariateType.NUMERIC)},
         treatments=TreatmentConfig(labels=["A", "B"]),
-        model=ModelConfig(type="fixed_probability", hyperparameters={"treatments": ["A", "B"]}),
+        model=ModelConfig(
+            type=ModelType.FIXED_PROBABILITY, hyperparameters={"treatments": ["A", "B"]}
+        ),
     )
 
     db = SQLiteBackend(tmp_path)
