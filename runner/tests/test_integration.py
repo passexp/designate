@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import httpx
 import pytest
 from designate.config.schema import (
     CovariateConfig,
@@ -112,27 +113,37 @@ class TestEndToEndFlow:
         assert row["response"] == "42.5"
         assert row["response_time"] is not None
 
-    def test_async_submit_then_assign_treatment(self):
-        """Fire-and-forget submit → blocking assign-treatment → verify."""
-        # Step 1: Fire-and-forget
-        resp = self.client.post(
-            "/submit-covariates",
-            json={"participant_id": "user-002", "covariates": {"age": 30}},
-        )
-        assert resp.status_code == 202
-        assert resp.json()["participant_id"] == "user-002"
+    @pytest.mark.asyncio
+    async def test_async_submit_then_assign_treatment(self):
+        """Fire-and-forget submit → blocking assign-treatment → verify.
 
-        # Step 2: Block until assignment is ready
-        resp = self.client.get("/assign-treatment/user-002?timeout=5")
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data["participant_id"] == "user-002"
-        assert data["treatment"] in ("control", "treatment")
+        Uses httpx.AsyncClient so the background task created by
+        submit-covariates can run concurrently with the blocking
+        assign-treatment endpoint on the same event loop.
+        """
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=self.app),
+            base_url="http://testserver",
+        ) as ac:
+            # Step 1: Fire-and-forget
+            resp = await ac.post(
+                "/submit-covariates",
+                json={"participant_id": "user-002", "covariates": {"age": 30}},
+            )
+            assert resp.status_code == 202
+            assert resp.json()["participant_id"] == "user-002"
 
-        # Step 3: get-treatment also works now
-        resp = self.client.get("/get-treatment/user-002")
-        assert resp.status_code == 200
-        assert resp.json()["treatment"] == data["treatment"]
+            # Step 2: Block until assignment is ready
+            resp = await ac.get("/assign-treatment/user-002", params={"timeout": "5"})
+            assert resp.status_code == 200
+            data = resp.json()
+            assert data["participant_id"] == "user-002"
+            assert data["treatment"] in ("control", "treatment")
+
+            # Step 3: get-treatment also works now
+            resp = await ac.get("/get-treatment/user-002")
+            assert resp.status_code == 200
+            assert resp.json()["treatment"] == data["treatment"]
 
     def test_multiple_participants(self):
         """Assign multiple participants and verify all are tracked."""
