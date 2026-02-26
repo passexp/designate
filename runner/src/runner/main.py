@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from contextlib import asynccontextmanager
@@ -11,7 +12,7 @@ from typing import Any
 from designate.config import load_config
 from designate.db import DatabaseBackend, SQLiteBackend
 from designate.storage import FilesystemStorage
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from pydantic import BaseModel
 
 from runner.config import RuntimeConfig
@@ -45,10 +46,49 @@ class TrainResponse(BaseModel):
     version: str
 
 
+class AcceptedResponse(BaseModel):
+    participant_id: str
+
+
 class HealthResponse(BaseModel):
     status: str
     model_version: str | None
     database: bool
+
+
+# ── Pending assignment coordination ──────────────────────────────
+
+
+class PendingAssignments:
+    """Track in-flight background assignments via asyncio.Event objects."""
+
+    def __init__(self) -> None:
+        self._events: dict[str, asyncio.Event] = {}
+        self._errors: dict[str, str] = {}
+
+    def register(self, participant_id: str) -> None:
+        self._events[participant_id] = asyncio.Event()
+
+    def signal(self, participant_id: str, error: str | None = None) -> None:
+        if error is not None:
+            self._errors[participant_id] = error
+        event = self._events.get(participant_id)
+        if event is not None:
+            event.set()
+
+    async def wait(self, participant_id: str, timeout: float) -> str | None:
+        """Wait for assignment to complete. Returns error string or None on success."""
+        event = self._events.get(participant_id)
+        if event is None:
+            return None
+        try:
+            await asyncio.wait_for(event.wait(), timeout=timeout)
+        finally:
+            self._events.pop(participant_id, None)
+        return self._errors.pop(participant_id, None)
+
+    def has(self, participant_id: str) -> bool:
+        return participant_id in self._events
 
 
 @asynccontextmanager
@@ -85,6 +125,7 @@ async def lifespan(app: FastAPI):
     app.state.orchestrator = orch
     app.state.db = db
     app.state.metrics = Metrics()
+    app.state.pending = PendingAssignments()
 
     yield
 
@@ -123,12 +164,89 @@ def _get_metrics(request: Request) -> Metrics:
     return getattr(request.app.state, "metrics", Metrics())
 
 
+def _get_pending(request: Request) -> PendingAssignments:
+    pending = getattr(request.app.state, "pending", None)
+    if pending is None:
+        raise HTTPException(status_code=503, detail="Service not initialized")
+    return pending
+
+
 # ── Endpoints ──────────────────────────────────────────────────────
 
 
-@app.post("/submit-covariates", response_model=TreatmentResponse)
-async def submit_covariates(request: SubmitCovariatesRequest, raw: Request) -> TreatmentResponse:
-    """Submit participant covariates and receive a treatment assignment."""
+@app.post("/submit-covariates", response_model=AcceptedResponse, status_code=202)
+async def submit_covariates(request: SubmitCovariatesRequest, raw: Request) -> AcceptedResponse:
+    """Submit participant covariates and kick off treatment assignment in the background."""
+    orch = _get_orchestrator(raw)
+    metrics = _get_metrics(raw)
+    pending = _get_pending(raw)
+
+    pending.register(request.participant_id)
+    asyncio.create_task(
+        _background_assign(orch, metrics, pending, request.participant_id, request.covariates)
+    )
+    return AcceptedResponse(participant_id=request.participant_id)
+
+
+async def _background_assign(
+    orch: AsyncOrchestrator,
+    metrics: Metrics,
+    pending: PendingAssignments,
+    participant_id: str,
+    covariates: dict[str, Any],
+) -> None:
+    """Run assignment in the background and signal completion."""
+    try:
+        with metrics.time_assignment():
+            await orch.submit_and_assign(participant_id, covariates)
+        metrics.set_model_version(orch.model_version)
+        pending.signal(participant_id)
+    except Exception as exc:
+        logger.exception("Background assignment failed for %s", participant_id)
+        pending.signal(participant_id, error=str(exc))
+
+
+@app.get("/assign-treatment/{participant_id}", response_model=TreatmentResponse)
+async def assign_treatment(
+    participant_id: str,
+    request: Request,
+    timeout: float = Query(default=30.0, gt=0, le=300),
+) -> TreatmentResponse:
+    """Block until the participant's treatment assignment is ready, then return it."""
+    db = _get_db(request)
+    pending = _get_pending(request)
+
+    # Already assigned — return immediately.
+    row = db.get_participant(participant_id, ["treatment", "model_version"])
+    if row is not None:
+        return TreatmentResponse(
+            participant_id=participant_id,
+            treatment=row["treatment"],
+            model_version=row.get("model_version"),
+        )
+
+    # Assignment is in flight — wait for it.
+    if pending.has(participant_id):
+        try:
+            error = await pending.wait(participant_id, timeout=timeout)
+        except TimeoutError as exc:
+            raise HTTPException(status_code=408, detail="Assignment timed out") from exc
+        if error is not None:
+            raise HTTPException(status_code=503, detail=error)
+        row = db.get_participant(participant_id, ["treatment", "model_version"])
+        if row is not None:
+            return TreatmentResponse(
+                participant_id=participant_id,
+                treatment=row["treatment"],
+                model_version=row.get("model_version"),
+            )
+
+    raise HTTPException(status_code=404, detail=f"Participant {participant_id!r} not found")
+
+
+@app.post("/assign", response_model=TreatmentResponse)
+async def assign(request: SubmitCovariatesRequest, raw: Request) -> TreatmentResponse:
+    """Submit covariates and return the treatment assignment synchronously."""
     orch = _get_orchestrator(raw)
     metrics = _get_metrics(raw)
     try:
