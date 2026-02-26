@@ -11,12 +11,14 @@ from pathlib import Path
 import pytest
 from designate.config.schema import (
     CovariateConfig,
+    CovariateType,
     ExperimentConfig,
     ExperimentMetadata,
     ModelConfig,
     TreatmentConfig,
 )
 from designate.db.sqlite import SQLiteBackend
+from designate.models import ModelType
 from designate.models.fixed import FixedProbabilityModel
 from designate.models.serialization import serialize_model
 from designate.storage.memory import MemoryStorage
@@ -31,9 +33,11 @@ from runner.orchestration import AsyncOrchestrator
 def experiment_config() -> ExperimentConfig:
     return ExperimentConfig(
         experiment=ExperimentMetadata(name="test-experiment"),
-        covariates={"age": CovariateConfig(type="numeric")},
+        covariates={"age": CovariateConfig(type=CovariateType.NUMERIC)},
         treatments=TreatmentConfig(labels=["A", "B"]),
-        model=ModelConfig(type="fixed_probability", hyperparameters={"treatments": ["A", "B"]}),
+        model=ModelConfig(
+            type=ModelType.FIXED_PROBABILITY, hyperparameters={"treatments": ["A", "B"]}
+        ),
     )
 
 

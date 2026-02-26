@@ -3,6 +3,7 @@ import json
 import numpy as np
 import pytest
 from numpy.random import default_rng
+from onorm.quantile import TargetDistribution
 
 from onorm import (
     MinMaxScaler,
@@ -472,7 +473,7 @@ def test_pipeline_with_quantile_transformer(rng):
     pipeline = Pipeline(
         [
             Winsorizer(n_dim=n_dim, clip_q=(0.05, 0.95)),
-            QuantileTransformer(n_dim=n_dim, target_distribution="uniform"),
+            QuantileTransformer(n_dim=n_dim, target_distribution=TargetDistribution.UNIFORM),
         ]
     )
 

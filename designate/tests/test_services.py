@@ -8,13 +8,16 @@ from datetime import UTC, datetime
 import pytest
 from designate.config.schema import (
     CovariateConfig,
+    CovariateType,
     ExperimentConfig,
     ExperimentMetadata,
     ModelConfig,
+    Normalization,
     NormalizationConfig,
     TreatmentConfig,
 )
 from designate.db.sqlite import SQLiteBackend
+from designate.models import ModelType
 from designate.models.fixed import FixedProbabilityModel
 from designate.models.serialization import deserialize_model, serialize_model
 from designate.services.assignment import AssignmentService
@@ -31,10 +34,12 @@ def config() -> ExperimentConfig:
     return ExperimentConfig(
         experiment=ExperimentMetadata(name="test-experiment"),
         covariates={
-            "age": CovariateConfig(type="numeric"),
+            "age": CovariateConfig(type=CovariateType.NUMERIC),
         },
         treatments=TreatmentConfig(labels=["A", "B"]),
-        model=ModelConfig(type="fixed_probability", hyperparameters={"treatments": ["A", "B"]}),
+        model=ModelConfig(
+            type=ModelType.FIXED_PROBABILITY, hyperparameters={"treatments": ["A", "B"]}
+        ),
     )
 
 
@@ -311,12 +316,14 @@ def norm_config() -> ExperimentConfig:
         experiment=ExperimentMetadata(name="norm-experiment"),
         covariates={
             "age": CovariateConfig(
-                type="numeric",
-                normalization=NormalizationConfig(method="standard"),
+                type=CovariateType.NUMERIC,
+                normalization=NormalizationConfig(method=Normalization.STANDARD),
             ),
         },
         treatments=TreatmentConfig(labels=["A", "B"]),
-        model=ModelConfig(type="fixed_probability", hyperparameters={"treatments": ["A", "B"]}),
+        model=ModelConfig(
+            type=ModelType.FIXED_PROBABILITY, hyperparameters={"treatments": ["A", "B"]}
+        ),
     )
 
 
@@ -327,16 +334,18 @@ def mixed_norm_config() -> ExperimentConfig:
         experiment=ExperimentMetadata(name="mixed-norm-experiment"),
         covariates={
             "age": CovariateConfig(
-                type="numeric",
-                normalization=NormalizationConfig(method="standard"),
+                type=CovariateType.NUMERIC,
+                normalization=NormalizationConfig(method=Normalization.STANDARD),
             ),
             "income": CovariateConfig(
-                type="numeric",
-                normalization=NormalizationConfig(method="minmax"),
+                type=CovariateType.NUMERIC,
+                normalization=NormalizationConfig(method=Normalization.MINMAX),
             ),
         },
         treatments=TreatmentConfig(labels=["A", "B"]),
-        model=ModelConfig(type="fixed_probability", hyperparameters={"treatments": ["A", "B"]}),
+        model=ModelConfig(
+            type=ModelType.FIXED_PROBABILITY, hyperparameters={"treatments": ["A", "B"]}
+        ),
     )
 
 

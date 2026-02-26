@@ -157,7 +157,7 @@ class DatabaseBackend(ABC):
     def query_participants(
         self,
         fields: list[str],
-        where: dict[str, Any] | None = None,
+        where: dict[Predicate, Any] | None = None,
         order_by: str | None = None,
         limit: int | None = None,
     ) -> list[dict[str, Any]]:
@@ -189,7 +189,7 @@ class DatabaseBackend(ABC):
         rows = self._conn.execute(sql, params).fetchall()
         return [self._row_to_dict(r, fields) for r in rows]
 
-    def count_participants(self, where: dict[str, Any] | None = None) -> int:
+    def count_participants(self, where: dict[Predicate, Any] | None = None) -> int:
         """Count participants matching the given predicates."""
         sql = "SELECT COUNT(*) FROM participants"
         params: list[Any] = []
@@ -239,7 +239,7 @@ class DatabaseBackend(ABC):
         """Commit the current transaction.  Override for autocommit backends."""
         self._conn.commit()
 
-    def _build_where(self, predicates: dict[str, Any]) -> tuple[list[str], list[Any]]:
+    def _build_where(self, predicates: dict[Predicate, Any]) -> tuple[list[str], list[Any]]:
         """Map named predicates to SQL WHERE clauses."""
         d = self._dialect
         clauses: list[str] = []

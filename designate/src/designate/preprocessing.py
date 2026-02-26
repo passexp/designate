@@ -48,8 +48,7 @@ def _build_single_normalizer(step: _SingleStep, n_dim: int) -> Normalizer:
         )
     # MinMaxStep has no extra params
 
-    name = step.name
-    return _NORMALIZER_MAP[name](**kwargs)
+    return _NORMALIZER_MAP[Normalization(step.name)](**kwargs)
 
 
 def _resolve_method(
@@ -141,7 +140,7 @@ def build_pipeline(config: ExperimentConfig) -> Pipeline | None:
         raise ValueError(msg)
 
     method = methods.pop()
-    cls = _NORMALIZER_MAP[method]
+    cls = _NORMALIZER_MAP[Normalization(method)]
     return Pipeline([cls(n_dim=n_dim)])
 
 

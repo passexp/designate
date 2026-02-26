@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from designate.models import get_model_class, model_from_dict, register_model
+from designate.models import ModelType, get_model_class, model_from_dict, register_model
 from designate.models.base import BaseModel, ModelMetadata
 from designate.models.bwd_model import BWDModel
 from designate.models.dts import DoubleThompsonSamplingModel
@@ -24,20 +24,20 @@ def _label(result: AssignmentResult) -> str:
 
 class TestRegistry:
     def test_lookup_fixed(self):
-        assert get_model_class("fixed_probability") is FixedProbabilityModel
+        assert get_model_class(ModelType.FIXED_PROBABILITY) is FixedProbabilityModel
 
     def test_lookup_thompson(self):
-        assert get_model_class("thompson_sampling") is ThompsonSamplingModel
+        assert get_model_class(ModelType.THOMPSON_SAMPLING) is ThompsonSamplingModel
 
     def test_lookup_dts(self):
-        assert get_model_class("double_thompson_sampling") is DoubleThompsonSamplingModel
+        assert get_model_class(ModelType.DOUBLE_THOMPSON_SAMPLING) is DoubleThompsonSamplingModel
 
     def test_lookup_bwd(self):
-        assert get_model_class("bwd") is BWDModel
+        assert get_model_class(ModelType.BWD) is BWDModel
 
     def test_unknown_name_raises(self):
         with pytest.raises(KeyError, match="Unknown model type"):
-            get_model_class("nonexistent")
+            get_model_class("nonexistent")  # type: ignore[arg-type]
 
     def test_register_custom(self):
         class DummyModel(BaseModel):
@@ -54,8 +54,8 @@ class TestRegistry:
             def from_dict(cls, data):
                 return cls()
 
-        register_model("dummy_test", DummyModel)
-        assert get_model_class("dummy_test") is DummyModel
+        register_model("dummy_test", DummyModel)  # type: ignore[arg-type]
+        assert get_model_class("dummy_test") is DummyModel  # type: ignore[arg-type]
 
     def test_model_from_dict_dispatches(self):
         m = FixedProbabilityModel(treatments=["A", "B"])
