@@ -5,7 +5,7 @@ from __future__ import annotations
 import enum
 
 from designate.config.schema import ExperimentConfig
-from designate.db.base import DatabaseBackend
+from designate.db.base import DatabaseBackend, Predicate
 
 
 class MonitorAction(enum.Enum):
@@ -55,10 +55,13 @@ class MonitorService:
 
         if last_checkpoint is not None:
             new_count = self._db.count_participants(
-                where={"response_is_not_null": True, "response_time_after": last_checkpoint}
+                where={
+                    Predicate.RESPONSE_IS_NOT_NULL: True,
+                    Predicate.RESPONSE_TIME_AFTER: last_checkpoint,
+                }
             )
         else:
-            new_count = self._db.count_participants(where={"response_is_not_null": True})
+            new_count = self._db.count_participants(where={Predicate.RESPONSE_IS_NOT_NULL: True})
 
         if new_count >= self._retrain_threshold:
             return MonitorAction.FULL_RETRAIN

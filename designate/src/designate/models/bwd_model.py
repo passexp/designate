@@ -23,6 +23,8 @@ from typing import Any
 
 import numpy as np
 
+from designate.types import AssignmentResult, DiscreteAssignment
+
 from .base import BaseModel
 from .rng import restore_rng_state, serialize_rng_state
 
@@ -444,7 +446,7 @@ class BWDModel(BaseModel):
         probs = self._compute_tree_probs(x)
         return {self.treatment_labels[i]: probs[i] for i in range(len(self.treatment_labels))}
 
-    def assign_treatment(self, covariates: dict[str, Any]) -> str:
+    def assign_treatment(self, covariates: dict[str, Any]) -> AssignmentResult:
         """Walk the tree atomically, letting each walker decide and update.
 
         Each internal-node walker independently samples its direction and
@@ -455,7 +457,7 @@ class BWDModel(BaseModel):
         x = self._covariates_to_array(covariates)
         idx = self._assign_index(x)
         self.metadata.n_training_samples += 1
-        return self.treatment_labels[idx]
+        return DiscreteAssignment(label=self.treatment_labels[idx])
 
     # ── Serialization ────────────────────────────────────────────
 

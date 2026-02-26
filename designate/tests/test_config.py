@@ -10,11 +10,15 @@ from designate.config.loader import load_config
 from designate.config.schema import (
     CategoricalValidation,
     CovariateConfig,
+    CovariateType,
+    Encoding,
     ExperimentConfig,
     MinMaxStep,
+    Normalization,
     NormalizationConfig,
     NumericValidation,
     OutcomeConfig,
+    OutcomeType,
     QuantileStep,
     StandardStep,
     TreatmentConfig,
@@ -88,28 +92,28 @@ def test_treatment_labels_valid():
 
 
 def test_numeric_covariate():
-    cov = CovariateConfig(type="numeric", validation=NumericValidation(min=0, max=100))
+    cov = CovariateConfig(type=CovariateType.NUMERIC, validation=NumericValidation(min=0, max=100))
     assert cov.type == "numeric"
 
 
 def test_categorical_covariate_with_encoding():
     cov = CovariateConfig(
-        type="categorical",
+        type=CovariateType.CATEGORICAL,
         validation=CategoricalValidation(allowed_values=["a", "b"]),
-        encoding="onehot",
+        encoding=Encoding.ONEHOT,
     )
     assert cov.encoding == "onehot"
 
 
 def test_boolean_covariate():
-    cov = CovariateConfig(type="boolean")
+    cov = CovariateConfig(type=CovariateType.BOOLEAN)
     assert cov.type == "boolean"
 
 
 def test_integer_covariate_with_normalization():
     cov = CovariateConfig(
-        type="integer",
-        normalization=NormalizationConfig(method="standard"),
+        type=CovariateType.INTEGER,
+        normalization=NormalizationConfig(method=Normalization.STANDARD),
     )
     assert cov.normalization is not None
 
@@ -118,7 +122,7 @@ def test_integer_covariate_with_normalization():
 
 
 def test_normalization_string_method():
-    nc = NormalizationConfig(method="winsorize")
+    nc = NormalizationConfig(method=Normalization.WINSORIZE)
     assert nc.method == "winsorize"
 
 
@@ -146,9 +150,13 @@ def test_normalization_standard_step_params():
 
 
 def test_normalization_quantile_step_params():
-    nc = NormalizationConfig(method=QuantileStep(name="quantile", output_distribution="normal"))
+    from onorm.quantile import TargetDistribution
+
+    nc = NormalizationConfig(
+        method=QuantileStep(name="quantile", target_distribution=TargetDistribution.NORMAL)
+    )
     assert isinstance(nc.method, QuantileStep)
-    assert nc.method.output_distribution == "normal"
+    assert nc.method.target_distribution == "normal"
 
 
 def test_normalization_minmax_step():
@@ -158,7 +166,7 @@ def test_normalization_minmax_step():
 
 def test_normalization_pipeline_chain():
     nc = NormalizationConfig(
-        method=[WinsorizeStep(name="winsorize", clip_q=(0.05, 0.95)), "standard"]
+        method=[WinsorizeStep(name="winsorize", clip_q=(0.05, 0.95)), Normalization.STANDARD]
     )
     assert isinstance(nc.method, list)
     assert len(nc.method) == 2
@@ -182,7 +190,7 @@ def test_normalization_pipeline_empty_list_raises():
 
 def test_normalization_pipeline_single_element_raises():
     with pytest.raises(ValidationError, match="Pipeline must have at least 2 steps"):
-        NormalizationConfig(method=["standard"])
+        NormalizationConfig(method=[Normalization.STANDARD])
 
 
 def test_normalization_invalid_method_raises():
@@ -213,22 +221,29 @@ def test_normalization_round_trip():
 
 def test_encoding_on_non_categorical_raises():
     with pytest.raises(ValidationError, match="Encoding only applies"):
-        CovariateConfig(type="numeric", encoding="onehot")
+        CovariateConfig(type=CovariateType.NUMERIC, encoding=Encoding.ONEHOT)
 
 
 def test_normalization_on_categorical_raises():
     with pytest.raises(ValidationError, match="Normalization only applies"):
-        CovariateConfig(type="categorical", normalization=NormalizationConfig(method="standard"))
+        CovariateConfig(
+            type=CovariateType.CATEGORICAL,
+            normalization=NormalizationConfig(method=Normalization.STANDARD),
+        )
 
 
 def test_numeric_validation_on_categorical_raises():
     with pytest.raises(ValidationError, match="Numeric validation not allowed"):
-        CovariateConfig(type="categorical", validation=NumericValidation(min=0, max=100))
+        CovariateConfig(
+            type=CovariateType.CATEGORICAL, validation=NumericValidation(min=0, max=100)
+        )
 
 
 def test_categorical_validation_on_numeric_raises():
     with pytest.raises(ValidationError, match="Categorical validation not allowed"):
-        CovariateConfig(type="numeric", validation=CategoricalValidation(allowed_values=["a"]))
+        CovariateConfig(
+            type=CovariateType.NUMERIC, validation=CategoricalValidation(allowed_values=["a"])
+        )
 
 
 # ── Numeric range validation ──
@@ -248,41 +263,41 @@ def test_numeric_min_equals_max():
 
 
 def test_outcome_binary():
-    oc = OutcomeConfig(type="binary")
+    oc = OutcomeConfig(type=OutcomeType.BINARY)
     assert oc.type == "binary"
     assert oc.min is None
     assert oc.max is None
 
 
 def test_outcome_continuous_with_bounds():
-    oc = OutcomeConfig(type="continuous", min=0.0, max=100.0)
+    oc = OutcomeConfig(type=OutcomeType.CONTINUOUS, min=0.0, max=100.0)
     assert oc.min == 0.0
     assert oc.max == 100.0
 
 
 def test_outcome_continuous_no_bounds():
-    oc = OutcomeConfig(type="continuous")
+    oc = OutcomeConfig(type=OutcomeType.CONTINUOUS)
     assert oc.min is None
 
 
 def test_outcome_ordinal():
-    oc = OutcomeConfig(type="ordinal", min=1, max=5)
+    oc = OutcomeConfig(type=OutcomeType.ORDINAL, min=1, max=5)
     assert oc.type == "ordinal"
 
 
 def test_outcome_binary_with_bounds_raises():
     with pytest.raises(ValidationError, match="Binary outcomes have implicit bounds"):
-        OutcomeConfig(type="binary", min=0, max=1)
+        OutcomeConfig(type=OutcomeType.BINARY, min=0, max=1)
 
 
 def test_outcome_min_ge_max_raises():
     with pytest.raises(ValidationError, match="min.*must be < max"):
-        OutcomeConfig(type="continuous", min=10, max=5)
+        OutcomeConfig(type=OutcomeType.CONTINUOUS, min=10, max=5)
 
 
 def test_outcome_min_eq_max_raises():
     with pytest.raises(ValidationError, match="min.*must be < max"):
-        OutcomeConfig(type="continuous", min=5, max=5)
+        OutcomeConfig(type=OutcomeType.CONTINUOUS, min=5, max=5)
 
 
 def test_config_with_outcome():
@@ -311,7 +326,7 @@ def test_model_config_with_hyperparameters():
 
 def test_model_config_unknown_type_raises():
     data = _minimal_config(model={"type": "nonexistent"})
-    with pytest.raises(ValidationError, match="Unknown model type"):
+    with pytest.raises(ValidationError, match="Input should be"):
         ExperimentConfig.model_validate(data)
 
 

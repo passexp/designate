@@ -2,34 +2,60 @@
 
 __version__ = "0.1.0"
 
+from designate.config.schema import (
+    CovariateType,
+    Encoding,
+    Normalization,
+    OutcomeType,
+    TreatmentStructure,
+)
 from designate.experiment import (
     BWD,
     BinaryOutcome,
     Boolean,
     Categorical,
     ContinuousOutcome,
+    ContinuousTreatment,
+    DiscreteTreatments,
     DoubleThompsonSampling,
-    Encoding,
     Experiment,
+    FactorialTreatments,
     FixedProbability,
     Integer,
-    Normalization,
     Numeric,
     ThompsonSampling,
+    TreatmentSpec,
+)
+from designate.types import (
+    AssignmentResult,
+    ContinuousAssignment,
+    DiscreteAssignment,
+    FactorialAssignment,
 )
 
 __all__ = [
+    "AssignmentResult",
     "BWD",
     "BinaryOutcome",
     "Boolean",
     "Categorical",
+    "ContinuousAssignment",
     "ContinuousOutcome",
+    "ContinuousTreatment",
+    "CovariateType",
+    "DiscreteAssignment",
+    "DiscreteTreatments",
     "DoubleThompsonSampling",
     "Encoding",
     "Experiment",
+    "FactorialAssignment",
+    "FactorialTreatments",
     "FixedProbability",
     "Integer",
     "Normalization",
     "Numeric",
+    "OutcomeType",
     "ThompsonSampling",
+    "TreatmentSpec",
+    "TreatmentStructure",
 ]

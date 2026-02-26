@@ -13,12 +13,14 @@ import httpx
 import pytest
 from designate.config.schema import (
     CovariateConfig,
+    CovariateType,
     ExperimentConfig,
     ExperimentMetadata,
     ModelConfig,
     TreatmentConfig,
 )
 from designate.db.sqlite import SQLiteBackend
+from designate.models import ModelType
 from designate.models.fixed import FixedProbabilityModel
 from designate.models.serialization import serialize_model
 from designate.storage.memory import MemoryStorage
@@ -36,11 +38,11 @@ def _make_test_app(tmp_path: str):
     config = ExperimentConfig(
         experiment=ExperimentMetadata(name="integration-test"),
         covariates={
-            "age": CovariateConfig(type="numeric"),
+            "age": CovariateConfig(type=CovariateType.NUMERIC),
         },
         treatments=TreatmentConfig(labels=["control", "treatment"]),
         model=ModelConfig(
-            type="fixed_probability",
+            type=ModelType.FIXED_PROBABILITY,
             hyperparameters={"treatments": ["control", "treatment"]},
         ),
     )

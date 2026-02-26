@@ -8,19 +8,23 @@ from datetime import UTC, datetime
 import pytest
 from designate.config.schema import (
     CovariateConfig,
+    CovariateType,
     ExperimentConfig,
     ExperimentMetadata,
     ModelConfig,
+    Normalization,
     NormalizationConfig,
     TreatmentConfig,
 )
 from designate.db.sqlite import SQLiteBackend
+from designate.models import ModelType
 from designate.models.fixed import FixedProbabilityModel
 from designate.models.serialization import deserialize_model, serialize_model
 from designate.services.assignment import AssignmentService
 from designate.services.model_update import ModelUpdateService
 from designate.services.monitor import MonitorAction, MonitorService
 from designate.storage.memory import MemoryStorage
+from designate.types import DiscreteAssignment
 
 # ── Fixtures ──
 
@@ -30,10 +34,12 @@ def config() -> ExperimentConfig:
     return ExperimentConfig(
         experiment=ExperimentMetadata(name="test-experiment"),
         covariates={
-            "age": CovariateConfig(type="numeric"),
+            "age": CovariateConfig(type=CovariateType.NUMERIC),
         },
         treatments=TreatmentConfig(labels=["A", "B"]),
-        model=ModelConfig(type="fixed_probability", hyperparameters={"treatments": ["A", "B"]}),
+        model=ModelConfig(
+            type=ModelType.FIXED_PROBABILITY, hyperparameters={"treatments": ["A", "B"]}
+        ),
     )
 
 
@@ -69,7 +75,8 @@ class TestAssignmentService:
         svc.load_model()
 
         treatment = svc.assign("p1", {"age": 30})
-        assert treatment in ("A", "B")
+        assert isinstance(treatment, DiscreteAssignment)
+        assert treatment.label in ("A", "B")
 
         row = db.get_participant("p1", ["treatment", "raw_data", "processed_data"])
         assert row is not None
@@ -109,7 +116,8 @@ class TestAssignmentService:
 
         for i in range(10):
             t = svc.assign(f"p{i}", {"age": 20 + i})
-            assert t in ("A", "B")
+            assert isinstance(t, DiscreteAssignment)
+            assert t.label in ("A", "B")
 
         assert db.count_participants() == 10
 
@@ -294,7 +302,8 @@ class TestEndToEnd:
         assign_svc.load_model(new_version)
         assert assign_svc.model_version == new_version
         t = assign_svc.assign("p_new", {"age": 35})
-        assert t in ("A", "B")
+        assert isinstance(t, DiscreteAssignment)
+        assert t.label in ("A", "B")
 
 
 # ── AssignmentService with normalizers (designate-a4k) ──
@@ -307,12 +316,14 @@ def norm_config() -> ExperimentConfig:
         experiment=ExperimentMetadata(name="norm-experiment"),
         covariates={
             "age": CovariateConfig(
-                type="numeric",
-                normalization=NormalizationConfig(method="standard"),
+                type=CovariateType.NUMERIC,
+                normalization=NormalizationConfig(method=Normalization.STANDARD),
             ),
         },
         treatments=TreatmentConfig(labels=["A", "B"]),
-        model=ModelConfig(type="fixed_probability", hyperparameters={"treatments": ["A", "B"]}),
+        model=ModelConfig(
+            type=ModelType.FIXED_PROBABILITY, hyperparameters={"treatments": ["A", "B"]}
+        ),
     )
 
 
@@ -323,16 +334,18 @@ def mixed_norm_config() -> ExperimentConfig:
         experiment=ExperimentMetadata(name="mixed-norm-experiment"),
         covariates={
             "age": CovariateConfig(
-                type="numeric",
-                normalization=NormalizationConfig(method="standard"),
+                type=CovariateType.NUMERIC,
+                normalization=NormalizationConfig(method=Normalization.STANDARD),
             ),
             "income": CovariateConfig(
-                type="numeric",
-                normalization=NormalizationConfig(method="minmax"),
+                type=CovariateType.NUMERIC,
+                normalization=NormalizationConfig(method=Normalization.MINMAX),
             ),
         },
         treatments=TreatmentConfig(labels=["A", "B"]),
-        model=ModelConfig(type="fixed_probability", hyperparameters={"treatments": ["A", "B"]}),
+        model=ModelConfig(
+            type=ModelType.FIXED_PROBABILITY, hyperparameters={"treatments": ["A", "B"]}
+        ),
     )
 
 
@@ -349,7 +362,8 @@ class TestAssignmentServiceNormalization:
         assert svc._pipeline is not None
 
         treatment = svc.assign("p1", {"age": 30})
-        assert treatment in ("A", "B")
+        assert isinstance(treatment, DiscreteAssignment)
+        assert treatment.label in ("A", "B")
 
         row = db.get_participant("p1", ["processed_data"])
         assert row is not None
@@ -369,7 +383,8 @@ class TestAssignmentServiceNormalization:
         assert svc._pipeline is None
 
         treatment = svc.assign("p1", {"age": 30, "income": 50000})
-        assert treatment in ("A", "B")
+        assert isinstance(treatment, DiscreteAssignment)
+        assert treatment.label in ("A", "B")
 
         row = db.get_participant("p1", ["processed_data"])
         assert row is not None
@@ -414,7 +429,8 @@ class TestAssignmentServiceNormalization:
 
         # Assign another participant — should use restored normalizer state
         treatment = svc2.assign("p_new", {"age": 35})
-        assert treatment in ("A", "B")
+        assert isinstance(treatment, DiscreteAssignment)
+        assert treatment.label in ("A", "B")
 
     def test_save_and_load_per_covariate_normalizer(self, mixed_norm_config, db, storage):
         """Per-covariate normalizers persist and restore across model loads."""
@@ -436,7 +452,8 @@ class TestAssignmentServiceNormalization:
         assert "income" in svc2._normalizers
 
         treatment = svc2.assign("p_new", {"age": 35, "income": 55000})
-        assert treatment in ("A", "B")
+        assert isinstance(treatment, DiscreteAssignment)
+        assert treatment.label in ("A", "B")
 
     def test_save_normalizer_without_model_raises(self, norm_config, db, storage):
         """save_normalizer() raises when no model is loaded."""
@@ -453,4 +470,5 @@ class TestAssignmentServiceNormalization:
         # Pipeline should be fresh (no saved normalizer for this version)
         assert svc._pipeline is not None
         treatment = svc.assign("p1", {"age": 30})
-        assert treatment in ("A", "B")
+        assert isinstance(treatment, DiscreteAssignment)
+        assert treatment.label in ("A", "B")

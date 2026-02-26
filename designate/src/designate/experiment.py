@@ -8,13 +8,15 @@ etc.) replace raw config dicts with structured, IDE-friendly objects.
 Typical usage::
 
     from designate import Experiment, Numeric, ThompsonSampling
+    from designate.experiment import DiscreteTreatments
 
     exp = Experiment(
-        treatments=["control", "treatment"],
+        treatments=DiscreteTreatments(labels=("control", "treatment")),
         covariates={"age": Numeric(min=18, max=80), "income": Numeric()},
     )
 
-    treatment = exp.assign("user-001", {"age": 32, "income": 50_000})
+    result = exp.assign("user-001", {"age": 32, "income": 50_000})
+    print(result.label)  # "control" or "treatment"
     exp.submit_outcome("user-001", 1)
     version = exp.train()
 """
@@ -25,48 +27,37 @@ import json
 import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from enum import StrEnum
 from typing import Any
 
 from designate.config.schema import (
     CategoricalValidation,
     CovariateConfig,
+    CovariateType,
+    Encoding,
     ExperimentConfig,
     ExperimentMetadata,
     ModelConfig,
+    Normalization,
     NormalizationConfig,
     NumericValidation,
     OutcomeConfig,
+    OutcomeType,
     TreatmentConfig,
+    TreatmentStructure,
 )
 from designate.db import SQLiteBackend
 from designate.db.base import DatabaseBackend
-from designate.models import get_model_class
+from designate.models import ModelType, get_model_class
 from designate.models.serialization import serialize_model
 from designate.services import AssignmentService, ModelUpdateService
 from designate.storage import MemoryStorage
 from designate.storage.base import StorageBackend
+from designate.types import (
+    AssignmentResult,
+    DiscreteAssignment,
+)
 
 logger = logging.getLogger(__name__)
-
-# ── Enums ─────────────────────────────────────────────────────────────
-
-
-class Normalization(StrEnum):
-    """Normalization methods for numeric covariates."""
-
-    STANDARD = "standard"
-    MINMAX = "minmax"
-    WINSORIZE = "winsorize"
-    QUANTILE = "quantile"
-
-
-class Encoding(StrEnum):
-    """Encoding methods for categorical covariates."""
-
-    ONEHOT = "onehot"
-    ORDINAL = "ordinal"
-
 
 # ── Covariate type constructors ───────────────────────────────────────
 
@@ -234,6 +225,37 @@ class ContinuousOutcome:
 
 OutcomeSpec = BinaryOutcome | ContinuousOutcome
 
+# ── Treatment type constructors ──────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class DiscreteTreatments:
+    """A fixed set of K treatment arms."""
+
+    labels: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class FactorialTreatments:
+    """M treatment factors, each with discrete levels.
+
+    The treatment space is the Cartesian product of all factor levels.
+    """
+
+    factors: dict[str, tuple[str, ...]]
+
+
+@dataclass(frozen=True)
+class ContinuousTreatment:
+    """A single real-valued treatment variable in a bounded range."""
+
+    min: float
+    max: float
+    name: str = "treatment"
+
+
+TreatmentSpec = DiscreteTreatments | FactorialTreatments | ContinuousTreatment
+
 # ── Config builders (internal) ────────────────────────────────────────
 
 _SEED_VERSION = "v00000000T000000"
@@ -247,8 +269,8 @@ def _covariate_to_config(spec: CovariateSpec) -> CovariateConfig:
             validation = NumericValidation(min=spec.min, max=spec.max)
         normalization = None
         if spec.normalize is not None:
-            normalization = NormalizationConfig(method=spec.normalize.value)
-        cov_type = "numeric" if isinstance(spec, Numeric) else "integer"
+            normalization = NormalizationConfig(method=spec.normalize)
+        cov_type = CovariateType.NUMERIC if isinstance(spec, Numeric) else CovariateType.INTEGER
         return CovariateConfig(
             type=cov_type,
             validation=validation,
@@ -260,13 +282,33 @@ def _covariate_to_config(spec: CovariateSpec) -> CovariateConfig:
         if spec.values is not None:
             validation = CategoricalValidation(allowed_values=list(spec.values))
         return CovariateConfig(
-            type="categorical",
+            type=CovariateType.CATEGORICAL,
             validation=validation,
-            encoding=spec.encoding.value,
+            encoding=spec.encoding,
             required=spec.required,
         )
     # Boolean
-    return CovariateConfig(type="boolean", required=spec.required)
+    return CovariateConfig(type=CovariateType.BOOLEAN, required=spec.required)
+
+
+def _treatment_to_config(spec: TreatmentSpec) -> TreatmentConfig:
+    """Convert a treatment type constructor to a TreatmentConfig."""
+    if isinstance(spec, DiscreteTreatments):
+        return TreatmentConfig(
+            structure=TreatmentStructure.DISCRETE,
+            labels=list(spec.labels),
+        )
+    if isinstance(spec, FactorialTreatments):
+        return TreatmentConfig(
+            structure=TreatmentStructure.FACTORIAL,
+            factors={k: list(v) for k, v in spec.factors.items()},
+        )
+    # ContinuousTreatment
+    return TreatmentConfig(
+        structure=TreatmentStructure.CONTINUOUS,
+        range=(spec.min, spec.max),
+        name=spec.name,
+    )
 
 
 def _model_to_config(
@@ -278,7 +320,7 @@ def _model_to_config(
     """Convert a model type constructor to a ModelConfig."""
     if isinstance(spec, ThompsonSampling):
         return ModelConfig(
-            type="thompson_sampling",
+            type=ModelType.THOMPSON_SAMPLING,
             hyperparameters={
                 "treatment_labels": treatments,
                 "prior_alpha": spec.prior_alpha,
@@ -293,7 +335,7 @@ def _model_to_config(
             name for name, s in covariates.items() if isinstance(s, (Numeric, Integer))
         ]
         return ModelConfig(
-            type="bwd",
+            type=ModelType.BWD,
             hyperparameters={
                 "treatment_labels": treatments,
                 "D": len(numeric_names),
@@ -310,10 +352,10 @@ def _model_to_config(
         hp: dict[str, Any] = {"treatments": treatments}
         if spec.treatment_probs is not None:
             hp["treatment_probs"] = dict(spec.treatment_probs)
-        return ModelConfig(type="fixed_probability", hyperparameters=hp)
+        return ModelConfig(type=ModelType.FIXED_PROBABILITY, hyperparameters=hp)
     # DoubleThompsonSampling
     return ModelConfig(
-        type="double_thompson_sampling",
+        type=ModelType.DOUBLE_THOMPSON_SAMPLING,
         hyperparameters={
             "alpha": spec.alpha,
             "n_mc": spec.n_mc,
@@ -325,13 +367,21 @@ def _model_to_config(
 def _outcome_to_config(spec: OutcomeSpec) -> OutcomeConfig:
     """Convert an outcome type constructor to an OutcomeConfig."""
     if isinstance(spec, BinaryOutcome):
-        return OutcomeConfig(type="binary")
-    return OutcomeConfig(type="continuous", min=spec.min, max=spec.max)
+        return OutcomeConfig(type=OutcomeType.BINARY)
+    return OutcomeConfig(type=OutcomeType.CONTINUOUS, min=spec.min, max=spec.max)
+
+
+def _discrete_labels(spec: TreatmentSpec) -> list[str]:
+    """Extract flat treatment labels for models (discrete only for now)."""
+    if isinstance(spec, DiscreteTreatments):
+        return list(spec.labels)
+    msg = f"Model requires discrete treatment labels, got {type(spec).__name__}"
+    raise TypeError(msg)
 
 
 def _build_config(
     name: str,
-    treatments: list[str],
+    treatments: TreatmentSpec,
     covariates: dict[str, CovariateSpec],
     model: ModelSpec,
     outcome: OutcomeSpec,
@@ -339,13 +389,15 @@ def _build_config(
 ) -> ExperimentConfig:
     """Build an ExperimentConfig from type constructors."""
     covariate_configs = {k: _covariate_to_config(v) for k, v in covariates.items()}
-    model_config = _model_to_config(model, treatments, covariates, seed)
+    labels = _discrete_labels(treatments)
+    model_config = _model_to_config(model, labels, covariates, seed)
     outcome_config = _outcome_to_config(outcome)
+    treatment_config = _treatment_to_config(treatments)
 
     return ExperimentConfig(
         experiment=ExperimentMetadata(name=name),
         covariates=covariate_configs,
-        treatments=TreatmentConfig(labels=treatments),
+        treatments=treatment_config,
         outcome=outcome_config,
         model=model_config,
     )
@@ -377,7 +429,7 @@ class Experiment:
     started with minimal configuration.
 
     Args:
-        treatments: Treatment arm labels (at least 2).
+        treatments: Treatment specification (discrete, factorial, or continuous).
         covariates: Mapping of covariate names to type constructors.
         name: Experiment name (for metadata).
         model: Model configuration.  Defaults to Thompson Sampling with
@@ -390,17 +442,18 @@ class Experiment:
     Example::
 
         exp = Experiment(
-            treatments=["control", "treatment"],
+            treatments=DiscreteTreatments(labels=("control", "treatment")),
             covariates={"age": Numeric(), "income": Numeric()},
         )
-        treatment = exp.assign("user-001", {"age": 32, "income": 50_000})
+        result = exp.assign("user-001", {"age": 32, "income": 50_000})
+        print(result.label)
         exp.submit_outcome("user-001", 1)
         exp.train()
     """
 
     def __init__(
         self,
-        treatments: list[str],
+        treatments: TreatmentSpec,
         covariates: dict[str, CovariateSpec],
         *,
         name: str = "experiment",
@@ -415,6 +468,7 @@ class Experiment:
         if outcome is None:
             outcome = BinaryOutcome()
 
+        self._treatments = treatments
         self._config = _build_config(name, treatments, covariates, model, outcome, seed)
         self._db = db if db is not None else SQLiteBackend(":memory:")
         self._storage = storage if storage is not None else MemoryStorage()
@@ -427,7 +481,7 @@ class Experiment:
 
     # ── Runner-parity methods ─────────────────────────────────────
 
-    def assign(self, participant_id: str, covariates: dict[str, Any]) -> str:
+    def assign(self, participant_id: str, covariates: dict[str, Any]) -> AssignmentResult:
         """Assign a treatment to a participant.
 
         Normalizes covariates, computes assignment probabilities from the
@@ -439,7 +493,7 @@ class Experiment:
             covariates: Raw covariate values.
 
         Returns:
-            The assigned treatment label.
+            A typed assignment result matching the treatment structure.
         """
         return self._assignment_svc.assign(participant_id, covariates)
 
@@ -484,7 +538,7 @@ class Experiment:
         self._assignment_svc.save_normalizer()
         return version
 
-    def get_treatment(self, participant_id: str) -> str:
+    def get_treatment(self, participant_id: str) -> AssignmentResult:
         """Look up the treatment assigned to a participant.
 
         Equivalent to ``GET /get-treatment/{participant_id}`` on the runner.
@@ -493,7 +547,7 @@ class Experiment:
             participant_id: Participant identifier.
 
         Returns:
-            The treatment label.
+            A typed assignment result matching the treatment structure.
 
         Raises:
             KeyError: If the participant has not been assigned.
@@ -502,7 +556,7 @@ class Experiment:
         if row is None:
             msg = f"Participant {participant_id!r} not found"
             raise KeyError(msg)
-        return row["treatment"]
+        return DiscreteAssignment(label=row["treatment"])
 
     # ── Properties ────────────────────────────────────────────────
 
