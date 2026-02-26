@@ -1,0 +1,26 @@
+experiment:
+  name: docker-integration-test
+  description: Minimal config for Docker integration testing
+
+covariates:
+  age:
+    type: numeric
+    required: true
+  score:
+    type: numeric
+    required: true
+
+treatments:
+  labels:
+    - control
+    - treatment
+
+outcome:
+  type: continuous
+
+model:
+  type: fixed_probability
+  hyperparameters:
+    treatments:
+      - control
+      - treatment
