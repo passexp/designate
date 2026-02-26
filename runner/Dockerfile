@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM ghcr.io/astral-sh/uv:0.6-python3.12-bookworm-slim AS builder
+FROM ghcr.io/astral-sh/uv:0.10-python3.12-bookworm-slim AS builder
 
 WORKDIR /app
 
