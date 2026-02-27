@@ -1,54 +1,44 @@
 # Designate
 
-Designate is an online experimental design platform. It orchestrates real-time participant assignment, covariate normalization, and adaptive treatment balancing.
+Designate handles treatment assignment for experiments. Covariates are normalized on the fly, groups stay balanced, and models adapt as outcomes arrive.
 
-## How It Works
+```python
+from designate import Experiment, Numeric, DiscreteTreatments
 
+exp = Experiment(
+    treatments=DiscreteTreatments(labels=("control", "treatment")),
+    covariates={"age": Numeric(min=18, max=80), "income": Numeric()},
+)
+
+result = exp.assign("user-001", {"age": 32, "income": 50_000})
+print(result.label)  # "control" or "treatment"
 ```
-Participant covariates → onorm (normalize) → designate-core (assign treatment + persist)
-```
 
-1. Covariates arrive via the runner API or directly through the Python library
-2. **onorm** normalizes them incrementally (constant memory)
-3. **designate-core** assigns treatment using its built-in models (fixed probability, Thompson sampling, BWD, etc.) while maintaining covariate balance
-4. **designate-core** persists results and manages model lifecycle
+That call normalized the covariates, chose a treatment, and recorded the assignment — no batch step, no manual bookkeeping.
+
+**Pluggable models** — Fixed probability for standard A/B tests. Thompson sampling for adaptive allocation. Dueling bandits for pairwise comparisons. Balancing Walk Design for covariate-balanced trials. [Choosing a model →](design/models/index.md)
+
+**Online normalization** — Covariates are normalized incrementally with constant memory (Welford's algorithm, TDigest quantiles, streaming min-max). No historical data stored. [Normalization →](design/normalization.md)
+
+**Library or service** — `pip install designate-core` for direct Python use, or deploy the included FastAPI runner as a web service.
+
+**Persistent lifecycle** — Models checkpoint, retrain on new outcomes, and version themselves. Storage backends include filesystem, SQLite, and PostgreSQL. [Architecture →](design/architecture.md)
 
 ## Get Started
 
 === "Python Library"
 
-    Run experiments directly in Python — no server needed.
-
     ```bash
     pip install designate-core
     ```
 
-    ```python
-    from designate import Experiment, Numeric, DiscreteTreatments
-
-    exp = Experiment(
-        treatments=DiscreteTreatments(labels=("control", "treatment")),
-        covariates={"age": Numeric(min=18, max=80), "income": Numeric()},
-    )
-
-    result = exp.assign("user-001", {"age": 32, "income": 50_000})
-    print(result.label)  # "control" or "treatment"
-    ```
-
     [Python Quick Start →](quick-start/python.md)
 
-=== "Web Service (Runner)"
-
-    Deploy as a FastAPI web service with automatic model management.
+=== "Web Service"
 
     ```bash
     export DESIGNATE_CONFIG=experiment.yaml
     uv run uvicorn runner.src.runner.main:app --host 0.0.0.0 --port 8000
-    ```
-
-    ```bash
-    curl -X POST http://localhost:8000/submit-covariates \
-      -d '{"participant_id": "user-001", "covariates": {"age": 32}}'
     ```
 
     [Runner Quick Start →](quick-start/runner.md)
