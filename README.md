@@ -11,7 +11,7 @@ Designate handles treatment assignment for experiments. Covariates are normalize
 
 ## Use Cases
 
-**Standard A/B test** — Fixed probability assignment. No adaptation, maximum statistical power for estimating treatment effects.
+**Fixed-probability trial** — Assign participants with static probabilities across any number of arms. No adaptation, maximum statistical power for estimating treatment effects.
 
 **Adaptive bandit** — Thompson sampling shifts allocation toward better-performing arms as outcomes arrive. Minimizes participant exposure to worse treatments.
 
