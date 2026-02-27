@@ -77,7 +77,8 @@ print(treatment.label)
 
 ## Next Steps
 
-- [Tutorial](../tutorial.ipynb) — Full interactive notebook walkthrough with Thompson Sampling and BWD
+- [Experiment API Example](../examples/experiment-api.ipynb) — Interactive notebook walkthrough with the high-level API
+- [Power-User Example](../examples/power-user.ipynb) — Full notebook walkthrough with services, backends, and models
 - [Choosing a Model](../design/models/index.md) — Compare assignment models
 - [Experiment Configuration](../configure/experiments.md) — YAML config examples for the runner
 - [Quick Start: Online (Runner)](runner.md) — Deploy as a web service
