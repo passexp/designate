@@ -24,7 +24,7 @@ jobs:
         with:
           enable-cache: true
 
-      - run: uv sync --group docs
+      - run: uv sync --all-packages --group docs
 
       - name: Build site
         run: uv run mkdocs build --strict
