@@ -7,7 +7,17 @@
 [![License](https://img.shields.io/pypi/l/designate-core)](https://pypi.org/project/designate-core/)
 [![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-000000.svg)](https://github.com/astral-sh/ruff)
 
-An online experimental design platform. Designate orchestrates real-time participant assignment, covariate normalization, and adaptive treatment balancing.
+Designate handles treatment assignment for experiments. Covariates are normalized on the fly, groups stay balanced, and models adapt as outcomes arrive. Model retraining, versioning, and normalization happen automatically — you define the experiment and Designate runs it.
+
+## Use Cases
+
+**Fixed-probability trial** — Assign participants with static probabilities across any number of arms.
+
+**Adaptive bandit** — Thompson sampling shifts allocation toward better-performing arms as outcomes arrive. Minimizes participant exposure to worse treatments.
+
+**Covariate-balanced trial** — Balancing Walk Design maintains multivariate covariate balance across treatment arms as participants enroll.
+
+**Pairwise comparisons** — Double Thompson sampling for head-to-head preferences, where the outcome is naturally a comparison rather than an absolute score.
 
 ## Workspace Layout
 
@@ -17,17 +27,6 @@ designate/
 ├── onorm/        # onorm — online normalization for streaming covariates
 └── runner/       # FastAPI deployment app (not published)
 ```
-
-## Data Flow
-
-```
-Participant covariates → onorm (normalize) → designate-core (assign treatment + persist)
-```
-
-1. Covariates arrive via the runner API
-2. **onorm** normalizes them incrementally (constant memory)
-3. **designate-core** assigns treatment using pluggable models (fixed probability, Thompson sampling, Balancing Walk Design, etc.)
-4. **designate-core** persists results and manages model lifecycle
 
 ## Packages
 
@@ -51,10 +50,10 @@ uv run ty check                 # Type check
 
 ## Documentation
 
-- [Getting Started](docs/getting-started.md) — from zero to a running experiment
-- [Architecture](docs/architecture.md) — system design, data flow, model lifecycle
-- [Experiment Configs](docs/experiment-configs.md) — configuration examples and reference
-- [Runner API](runner/README.md) — endpoints and deployment
+- [Quick Start](docs/quick-start/python.md) — From zero to a running experiment
+- [Architecture](docs/design/architecture.md) — System design, data flow, model lifecycle
+- [Experiment Configuration](docs/configure/experiments.md) — Configuration examples and reference
+- [API Reference](docs/operate/api-reference.md) — REST endpoints
 
 ## License
 
