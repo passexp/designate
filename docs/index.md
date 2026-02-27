@@ -1,6 +1,6 @@
 # Designate
 
-Designate handles treatment assignment for experiments. Covariates are normalized on the fly, groups stay balanced, and models adapt as outcomes arrive.
+Designate handles treatment assignment for experiments. Covariates are normalized on the fly, groups stay balanced, and models adapt as outcomes arrive. Model retraining, versioning, and normalization happen automatically — you define the experiment and Designate runs it.
 
 ```python
 from designate import Experiment, Numeric, DiscreteTreatments

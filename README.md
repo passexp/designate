@@ -7,11 +7,11 @@
 [![License](https://img.shields.io/pypi/l/designate-core)](https://pypi.org/project/designate-core/)
 [![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-000000.svg)](https://github.com/astral-sh/ruff)
 
-Designate handles treatment assignment for experiments. Covariates are normalized on the fly, groups stay balanced, and models adapt as outcomes arrive.
+Designate handles treatment assignment for experiments. Covariates are normalized on the fly, groups stay balanced, and models adapt as outcomes arrive. Model retraining, versioning, and normalization happen automatically — you define the experiment and Designate runs it.
 
 ## Use Cases
 
-**Fixed-probability trial** — Assign participants with static probabilities across any number of arms. No adaptation, maximum statistical power for estimating treatment effects.
+**Fixed-probability trial** — Assign participants with static probabilities across any number of arms.
 
 **Adaptive bandit** — Thompson sampling shifts allocation toward better-performing arms as outcomes arrive. Minimizes participant exposure to worse treatments.
 
