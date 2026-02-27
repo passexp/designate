@@ -8,7 +8,9 @@ nav:
   - Quick Start:
       - Python Library: quick-start/python.md
       - Online (Runner): quick-start/runner.md
-  - Tutorial: tutorial.ipynb
+  - Examples:
+      - Experiment API: examples/experiment-api.ipynb
+      - Power-User Interface: examples/power-user.ipynb
   - Design:
       - Assignment Models:
           - Choosing a Model: design/models/index.md
@@ -72,3 +74,4 @@ plugins:
   - search
   - mkdocs-jupyter:
       include_source: true
+      execute: true
