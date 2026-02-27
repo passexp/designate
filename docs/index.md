@@ -55,7 +55,7 @@ Participant covariates → onorm (normalize) → designate-core (assign treatmen
 
 ## Quick Links
 
-- [Tutorial](tutorial.ipynb) — Interactive notebook walkthrough
+- [Examples](examples/experiment-api.ipynb) — Interactive notebook walkthroughs
 - [Choosing a Model](design/models/index.md) — Compare assignment models
 - [Experiment Configuration](configure/experiments.md) — Annotated config examples
 - [Deployment](operate/deployment.md) — Docker, PostgreSQL, production setup
