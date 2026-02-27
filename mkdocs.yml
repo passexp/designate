@@ -5,19 +5,26 @@ repo_name: "designate"
 
 nav:
   - Home: index.md
-  - Getting Started: getting-started.md
-  - Architecture: architecture.md
-  - Experiment Configs: experiment-configs.md
-  - Packages:
-      - designate-core:
-          - Overview: designate-core/index.md
-          - Interactive Tutorial: designate-core/interactive-tutorial.ipynb
-      - onorm:
-          - Overview: onorm/index.md
-      - runner:
-          - Overview: runner/index.md
-  - Models:
-      - BWD: bwd/index.md
+  - Quick Start:
+      - Python Library: quick-start/python.md
+      - Online (Runner): quick-start/runner.md
+  - Tutorial: tutorial.ipynb
+  - Design:
+      - Assignment Models:
+          - Choosing a Model: design/models/index.md
+          - Fixed Probability: design/models/fixed-probability.md
+          - Thompson Sampling: design/models/thompson-sampling.md
+          - Double Thompson Sampling: design/models/double-thompson-sampling.md
+          - Balancing Walk Design: design/models/bwd.md
+      - Normalization: design/normalization.md
+      - Architecture: design/architecture.md
+  - Configure:
+      - Experiment Configuration: configure/experiments.md
+      - Config Schema Reference: configure/config-schema.md
+      - Environment Variables: configure/environment-variables.md
+  - Operate:
+      - Deployment: operate/deployment.md
+      - API Reference: operate/api-reference.md
 
 theme:
   name: "material"
