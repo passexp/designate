@@ -14,6 +14,7 @@ from designate.models.serialization import (
     serialize_model,
 )
 from designate.models.thompson_sampling import ThompsonSamplingModel
+from designate.models.tsallis_inf import TsallisInfModel
 
 
 class TestSerializeModel:
@@ -55,6 +56,20 @@ class TestSerializeModel:
         restored = deserialize_model(data)
 
         assert isinstance(restored, DoubleThompsonSamplingModel)
+        assert restored.to_dict() == original.to_dict()
+
+    def test_roundtrip_tsallis_inf(self):
+        original = TsallisInfModel(
+            treatment_labels=["X", "Y"],
+            outcome_mode="reward",
+            seed=42,
+        )
+        original.partial_fit({}, "X", response=0.8)
+        original.partial_fit({}, "Y", response=0.3)
+        data = serialize_model(original)
+        restored = deserialize_model(data)
+
+        assert isinstance(restored, TsallisInfModel)
         assert restored.to_dict() == original.to_dict()
 
 

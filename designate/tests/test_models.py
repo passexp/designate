@@ -10,6 +10,7 @@ from designate.models.bwd_model import BWDModel
 from designate.models.dts import DoubleThompsonSamplingModel
 from designate.models.fixed import FixedProbabilityModel
 from designate.models.thompson_sampling import ThompsonSamplingModel
+from designate.models.tsallis_inf import TsallisInfModel
 from designate.types import AssignmentResult, DiscreteAssignment
 
 
@@ -34,6 +35,9 @@ class TestRegistry:
 
     def test_lookup_bwd(self):
         assert get_model_class(ModelType.BWD) is BWDModel
+
+    def test_lookup_tsallis_inf(self):
+        assert get_model_class(ModelType.TSALLIS_INF) is TsallisInfModel
 
     def test_unknown_name_raises(self):
         with pytest.raises(KeyError, match="Unknown model type"):
@@ -251,12 +255,13 @@ class TestBaseModelInterface:
         (ThompsonSamplingModel, {"treatment_labels": ["A", "B"], "seed": 42}),
         (DoubleThompsonSamplingModel, {"seed": 42}),
         (BWDModel, {"treatment_labels": ["A", "B"], "D": 2, "seed": 42}),
+        (TsallisInfModel, {"treatment_labels": ["A", "B"], "seed": 42}),
     ]
 
     @pytest.mark.parametrize(
         ("cls", "kwargs"),
         MODELS_AND_CONFIGS,
-        ids=["fixed", "thompson", "dts", "bwd"],
+        ids=["fixed", "thompson", "dts", "bwd", "tsallis_inf"],
     )
     def test_is_base_model(self, cls, kwargs):
         m = cls(**kwargs)
@@ -265,7 +270,7 @@ class TestBaseModelInterface:
     @pytest.mark.parametrize(
         ("cls", "kwargs"),
         MODELS_AND_CONFIGS,
-        ids=["fixed", "thompson", "dts", "bwd"],
+        ids=["fixed", "thompson", "dts", "bwd", "tsallis_inf"],
     )
     def test_has_metadata(self, cls, kwargs):
         m = cls(**kwargs)
@@ -276,7 +281,7 @@ class TestBaseModelInterface:
     @pytest.mark.parametrize(
         ("cls", "kwargs"),
         MODELS_AND_CONFIGS,
-        ids=["fixed", "thompson", "dts", "bwd"],
+        ids=["fixed", "thompson", "dts", "bwd", "tsallis_inf"],
     )
     def test_validate_probabilities(self, cls, kwargs):
         m = cls(**kwargs)
@@ -285,7 +290,7 @@ class TestBaseModelInterface:
     @pytest.mark.parametrize(
         ("cls", "kwargs"),
         MODELS_AND_CONFIGS,
-        ids=["fixed", "thompson", "dts", "bwd"],
+        ids=["fixed", "thompson", "dts", "bwd", "tsallis_inf"],
     )
     def test_to_dict_has_required_keys(self, cls, kwargs):
         import contextlib
@@ -645,3 +650,209 @@ class TestBWDCovariateBalance:
         freq = count_b / N
         # phi=0 means p = q always, so freq should be very close to q
         assert abs(freq - q) < 0.05, f"phi=0 frequency {freq:.3f} not near {q}"
+
+
+# ── TsallisInfModel ──
+
+
+class TestTsallisInfModel:
+    def test_not_trained_initially(self):
+        m = TsallisInfModel(treatment_labels=["A", "B"], seed=42)
+        assert not m.is_trained()
+
+    def test_train_requires_responses(self):
+        m = TsallisInfModel(seed=42)
+        with pytest.raises(ValueError, match="requires response data"):
+            m.train(covariates={}, treatments=["A", "B"])
+
+    def test_train_length_mismatch_raises(self):
+        m = TsallisInfModel(seed=42)
+        with pytest.raises(ValueError, match="length mismatch"):
+            m.train(covariates={}, treatments=["A", "B"], responses=[1])
+
+    def test_train_sets_state(self):
+        m = TsallisInfModel(seed=42)
+        m.train(
+            covariates={},
+            treatments=["A", "B", "A", "B"],
+            responses=[1, 0, 1, 0],
+        )
+        assert m.is_trained()
+        assert len(m.treatment_labels) == 2
+        assert set(m.treatment_labels) == {"A", "B"}
+        assert m.t == 4
+
+    def test_compute_probs_sums_to_one(self):
+        m = TsallisInfModel(seed=42)
+        m.train(
+            covariates={},
+            treatments=["A", "B", "A", "B"],
+            responses=[1, 0, 1, 0],
+        )
+        probs = m.compute_treatment_probs({})
+        assert sum(probs.values()) == pytest.approx(1.0, abs=1e-10)
+
+    def test_compute_probs_untrained_raises(self):
+        m = TsallisInfModel(treatment_labels=["A", "B"], seed=42)
+        with pytest.raises(ValueError, match="trained"):
+            m.compute_treatment_probs({})
+
+    def test_compute_probs_all_positive(self):
+        """Tsallis-INF provides implicit exploration: all probs > 0."""
+        m = TsallisInfModel(treatment_labels=["A", "B"], seed=42)
+        # Give A very good outcomes, B very bad
+        for _ in range(20):
+            m.partial_fit({}, "A", response=1.0)
+            m.partial_fit({}, "B", response=0.0)
+        probs = m.compute_treatment_probs({})
+        assert all(p > 0 for p in probs.values())
+
+    def test_outcome_mode_reward(self):
+        """In reward mode, arm with higher reward should get higher probability."""
+        m = TsallisInfModel(treatment_labels=["A", "B"], outcome_mode="reward", seed=42)
+        for _ in range(20):
+            m.partial_fit({}, "A", response=0.9)
+            m.partial_fit({}, "B", response=0.1)
+        probs = m.compute_treatment_probs({})
+        assert probs["A"] > probs["B"]
+
+    def test_outcome_mode_loss(self):
+        """In loss mode, arm with lower loss should get higher probability."""
+        m = TsallisInfModel(treatment_labels=["A", "B"], outcome_mode="loss", seed=42)
+        for _ in range(20):
+            m.partial_fit({}, "A", response=0.1)
+            m.partial_fit({}, "B", response=0.9)
+        probs = m.compute_treatment_probs({})
+        assert probs["A"] > probs["B"]
+
+    def test_outcome_mode_invalid_raises(self):
+        with pytest.raises(ValueError):
+            TsallisInfModel(treatment_labels=["A", "B"], outcome_mode="invalid")
+
+    def test_metadata_after_training(self):
+        m = TsallisInfModel(seed=42)
+        m.train(
+            covariates={},
+            treatments=["A", "B", "A", "B"],
+            responses=[1, 0, 1, 0],
+        )
+        meta = m.get_metadata()
+        assert meta.model_type == "TsallisInf"
+        assert meta.n_training_samples == 4
+        assert meta.hyperparameters is not None
+        assert meta.hyperparameters["outcome_mode"] == "reward"
+
+    def test_to_dict_from_dict_roundtrip(self):
+        m = TsallisInfModel(seed=42)
+        m.train(
+            covariates={},
+            treatments=["A", "B", "A", "B"],
+            responses=[1, 0, 1, 0],
+        )
+        d = m.to_dict()
+        m2 = TsallisInfModel.from_dict(d)
+        assert m2.treatment_labels == m.treatment_labels
+        assert m2.cumulative_losses == pytest.approx(m.cumulative_losses)
+        assert m2.t == m.t
+        assert m2.outcome_mode == m.outcome_mode
+
+    def test_to_dict_structure(self):
+        m = TsallisInfModel(treatment_labels=["A", "B"], seed=42)
+        m.partial_fit({}, "A", response=0.5)
+        d = m.to_dict()
+        assert d["version"] == "1.0"
+        assert d["class"] == "TsallisInfModel"
+        assert "treatment_labels" in d["config"]
+        assert "cumulative_losses" in d["state"]
+        assert "t" in d["state"]
+
+    def test_roundtrip_preserves_assignment(self):
+        """After roundtrip, both instances produce identical probabilities."""
+        m = TsallisInfModel(treatment_labels=["A", "B"], seed=42)
+        for _ in range(10):
+            m.partial_fit({}, "A", response=0.8)
+            m.partial_fit({}, "B", response=0.3)
+
+        d = m.to_dict()
+        m2 = TsallisInfModel.from_dict(d)
+
+        p1 = m.compute_treatment_probs({})
+        p2 = m2.compute_treatment_probs({})
+        assert p1 == pytest.approx(p2)
+
+    def test_from_dict_wrong_class_raises(self):
+        with pytest.raises(ValueError, match="Cannot deserialize"):
+            TsallisInfModel.from_dict({"class": "WrongClass"})
+
+    def test_partial_fit(self):
+        m = TsallisInfModel(treatment_labels=["A", "B"], seed=42)
+        m.partial_fit({}, "A", response=1.0)
+        assert m.is_trained()
+        assert m.t == 1
+
+    def test_partial_fit_requires_response(self):
+        m = TsallisInfModel(treatment_labels=["A", "B"], seed=42)
+        with pytest.raises(ValueError, match="requires a response"):
+            m.partial_fit({}, "A")
+
+    def test_partial_fit_discovers_new_arm(self):
+        m = TsallisInfModel(treatment_labels=["A", "B"], seed=42)
+        m.partial_fit({}, "A", response=0.5)
+        m.partial_fit({}, "C", response=0.5)  # new arm
+        assert "C" in m.treatment_labels
+        assert "C" in m.cumulative_losses
+
+    def test_three_treatments(self):
+        m = TsallisInfModel(seed=42)
+        m.train(
+            covariates={},
+            treatments=["A", "B", "C", "A", "B", "C"],
+            responses=[1, 0.5, 0, 1, 0.5, 0],
+        )
+        assert len(m.treatment_labels) == 3
+        probs = m.compute_treatment_probs({})
+        assert len(probs) == 3
+        assert sum(probs.values()) == pytest.approx(1.0, abs=1e-10)
+
+    def test_assign_treatment(self):
+        m = TsallisInfModel(treatment_labels=["A", "B"], seed=42)
+        m.partial_fit({}, "A", response=0.5)
+        result = m.assign_treatment({})
+        assert isinstance(result, DiscreteAssignment)
+        assert result.label in ("A", "B")
+
+    def test_model_from_dict_dispatch(self):
+        m = TsallisInfModel(treatment_labels=["A", "B"], seed=42)
+        m.partial_fit({}, "A", response=0.5)
+        d = m.to_dict()
+        restored = model_from_dict(d)
+        assert isinstance(restored, TsallisInfModel)
+
+    def test_uniform_initial_probs(self):
+        """Before any asymmetric feedback, probabilities are uniform."""
+        m = TsallisInfModel(treatment_labels=["A", "B", "C"], seed=42)
+        # One round of equal feedback per arm
+        m.partial_fit({}, "A", response=0.5)
+        m.partial_fit({}, "B", response=0.5)
+        m.partial_fit({}, "C", response=0.5)
+        probs = m.compute_treatment_probs({})
+        # All arms got the same loss, but due to importance weighting, the
+        # cumulative losses differ slightly.  Still, probs should be roughly uniform.
+        for p in probs.values():
+            assert abs(p - 1 / 3) < 0.15
+
+    def test_rescaling_with_custom_bounds(self):
+        """Outcome rescaling works for non-default bounds."""
+        m = TsallisInfModel(
+            treatment_labels=["A", "B"],
+            outcome_mode="reward",
+            outcome_min=0.0,
+            outcome_max=10.0,
+            seed=42,
+        )
+        # A gets max reward (10), B gets min reward (0)
+        for _ in range(20):
+            m.partial_fit({}, "A", response=10.0)
+            m.partial_fit({}, "B", response=0.0)
+        probs = m.compute_treatment_probs({})
+        assert probs["A"] > probs["B"]
