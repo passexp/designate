@@ -59,18 +59,7 @@ All model state is JSON-serializable. Models are stored as envelope-wrapped JSON
 
 ## Pluggable Model System
 
-Models implement the `BaseModel` interface:
-
-```python
-class BaseModel(ABC):
-    def train(self, covariates, treatments, responses=None, **kw): ...
-    def compute_treatment_probs(self, processed_covariates) -> dict[str, float]: ...
-    def to_dict(self) -> dict: ...
-    @classmethod
-    def from_dict(cls, data) -> BaseModel: ...
-```
-
-Built-in models:
+Models implement the `BaseModel` interface. See [Choosing a Model](models/index.md) for details on each built-in model.
 
 | Model | Registry Key | Description |
 |-------|-------------|-------------|

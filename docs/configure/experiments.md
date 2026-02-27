@@ -1,8 +1,8 @@
-# Experiment Configuration Guide
+# Experiment Configuration
 
 Designate experiments are defined in YAML or JSON config files. This guide provides complete, annotated examples for common experiment types.
 
-For the full schema reference, see the [config reference](https://github.com/passexp/designate/blob/main/runner/docs/experiment-config.md).
+For the full field-by-field schema, see the [Config Schema Reference](config-schema.md).
 
 ## Config Structure
 
@@ -155,15 +155,6 @@ balancer:
 **Behavior:** Incoming covariates are normalized incrementally (z-score for age, winsorization for BMI, min-max for severity). The BWD algorithm uses normalized covariates to make assignment decisions that maintain multivariate balance across treatment arms. No raw covariate data is stored in the normalizers — only running statistics.
 
 **When to use:** You need balanced covariate distributions across arms (common in clinical trials), especially with continuous covariates that vary in scale.
-
-**Normalization methods:**
-
-| Method | Algorithm | Best For |
-|--------|-----------|----------|
-| `standard` | Welford's online mean/variance | General-purpose z-scoring |
-| `minmax` | Running min/max tracking | Bounded variables with known range |
-| `winsorize` | TDigest quantile clipping | Variables with outliers |
-| `quantile` | TDigest + inverse CDF | Heavy-tailed or skewed distributions |
 
 ---
 
