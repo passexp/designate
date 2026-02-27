@@ -10,6 +10,7 @@ from designate.models.fixed import FixedProbabilityModel
 from designate.models.joblib_model import JoblibModel
 from designate.models.serialization import deserialize_model, peek_envelope, serialize_model
 from designate.models.thompson_sampling import ThompsonSamplingModel
+from designate.models.tsallis_inf import TsallisInfModel
 
 
 class ModelType(StrEnum):
@@ -20,6 +21,7 @@ class ModelType(StrEnum):
     THOMPSON_SAMPLING = "thompson_sampling"
     BWD = "bwd"
     JOBLIB = "joblib"
+    TSALLIS_INF = "tsallis_inf"
 
 
 _MODEL_REGISTRY: dict[ModelType, type[BaseModel]] = {
@@ -28,6 +30,7 @@ _MODEL_REGISTRY: dict[ModelType, type[BaseModel]] = {
     ModelType.THOMPSON_SAMPLING: ThompsonSamplingModel,
     ModelType.BWD: BWDModel,
     ModelType.JOBLIB: JoblibModel,
+    ModelType.TSALLIS_INF: TsallisInfModel,
 }
 
 # Mapping from class name (as written by to_dict) to concrete class.
@@ -37,6 +40,7 @@ _CLASS_REGISTRY: dict[str, type[BaseModel]] = {
     "ThompsonSamplingModel": ThompsonSamplingModel,
     "BWDModel": BWDModel,
     "JoblibModel": JoblibModel,
+    "TsallisInfModel": TsallisInfModel,
 }
 
 
@@ -102,6 +106,7 @@ __all__ = [
     "ModelMetadata",
     "ModelType",
     "ThompsonSamplingModel",
+    "TsallisInfModel",
     "deserialize_model",
     "get_model_class",
     "model_from_dict",
