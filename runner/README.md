@@ -16,6 +16,6 @@ FastAPI deployment app for designate experiments. Not published to PyPI.
 
 ## Documentation
 
-- [Deployment guide](docs/deployment.md) — Docker setup, production deployment, monitoring
+- [Deployment guide](docs/deployment.md) — Infrastructure provisioning, pricing, Docker setup
 - [Experiment config reference](docs/experiment-config.md) — Covariates, models, balancers
 - [Runtime config reference](docs/runtime-config.md) — Environment variables and defaults
