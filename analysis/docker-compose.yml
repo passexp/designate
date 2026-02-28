@@ -1,0 +1,36 @@
+# Analysis-only compose — connects to the runner's existing postgres.
+#
+# Usage:
+#   1. Start the experiment:   cd runner && docker compose up -d
+#   2. Start analysis:         cd analysis && docker compose up -d
+#   3. Open JupyterLab:        http://localhost:8888
+#   4. Stop analysis only:     cd analysis && docker compose down
+#      (the experiment keeps running)
+
+services:
+  jupyter:
+    build:
+      context: ..
+      dockerfile: analysis/Dockerfile
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://designate:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/designate
+      STORAGE_PATH: /data/model_storage
+      JUPYTER_TOKEN: ${JUPYTER_TOKEN:?Set JUPYTER_TOKEN in .env}
+    volumes:
+      - model_storage:/data/model_storage:ro
+      - ./notebooks:/app/notebooks
+    ports:
+      - "${JUPYTER_PORT:-8888}:8888"
+    networks:
+      - runner
+
+volumes:
+  model_storage:
+    external: true
+    name: runner_model_storage
+
+networks:
+  runner:
+    external: true
+    name: runner_default

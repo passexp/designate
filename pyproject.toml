@@ -16,7 +16,7 @@ docs = [
 ]
 
 [tool.uv.workspace]
-members = ["designate", "onorm", "runner"]
+members = ["designate", "onorm", "runner", "analysis"]
 
 [tool.ruff]
 line-length = 100
