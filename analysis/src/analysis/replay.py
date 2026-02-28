@@ -1,0 +1,278 @@
+"""Replay engine for estimating treatment assignment probabilities.
+
+Provides two levels of API:
+
+- ``run_replication``: runs a single assignment sequence through the full
+  pipeline (preprocess → normalize → compute_probs → assign).  Returns
+  per-participant probabilities for that run.  Useful for interactive
+  exploration and custom accumulation patterns.
+
+- ``replay``: runs many replications with optional shuffling, accumulating
+  only marginal probabilities in O(n_participants × n_treatments) memory.
+"""
+
+from __future__ import annotations
+
+import copy
+from concurrent.futures import ProcessPoolExecutor
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+from designate.config.schema import ExperimentConfig
+from designate.models import get_model_class
+from designate.preprocessing import (
+    build_normalizers,
+    build_pipeline,
+    get_normalizable_names,
+    preprocess_covariates,
+)
+
+
+@dataclass
+class ReplicationResult:
+    """Result of a single assignment replication.
+
+    Attributes:
+        order: Participant indices in the processing order used.
+        probs: Treatment probabilities at the moment of assignment,
+            shape ``(n_participants, n_treatments)``.  Rows are in the
+            *original* participant order (not processing order).
+        assignments: Treatment label assigned to each participant,
+            in original order.
+        treatment_labels: Ordered treatment label names corresponding
+            to the columns of ``probs``.
+    """
+
+    order: list[int]
+    probs: np.ndarray
+    assignments: list[str]
+    treatment_labels: list[str]
+
+
+@dataclass
+class ReplayResult:
+    """Aggregated result from many replications.
+
+    Attributes:
+        treatment_labels: Ordered treatment label names corresponding
+            to the columns of ``marginal_probs``.
+        marginal_probs: Mean treatment probabilities averaged over
+            replications, shape ``(n_participants, n_treatments)``.
+        assignment_counts: Number of times each treatment was assigned
+            per participant, shape ``(n_participants, n_treatments)``.
+        n_replications: Total number of replications executed.
+    """
+
+    treatment_labels: list[str]
+    marginal_probs: np.ndarray
+    assignment_counts: np.ndarray
+    n_replications: int
+
+
+def _build_model(config: ExperimentConfig, seed: int) -> Any:
+    """Instantiate a fresh model from config with a specific seed."""
+    model_cls = get_model_class(config.model.type)
+    hyperparams = dict(config.model.hyperparameters)
+    hyperparams["seed"] = seed
+    return model_cls(**hyperparams)
+
+
+def _build_normalizer_state(
+    config: ExperimentConfig,
+) -> tuple[Any | None, dict[str, Any] | None, list[str]]:
+    """Build fresh normalizer(s) from config.
+
+    Returns:
+        (pipeline, per_covariate_normalizers, normalizable_names)
+    """
+    normalizable_names = get_normalizable_names(config)
+    if not normalizable_names:
+        return None, None, normalizable_names
+    try:
+        pipeline = build_pipeline(config)
+        return pipeline, None, normalizable_names
+    except ValueError:
+        normalizers = build_normalizers(config)
+        return None, (normalizers if normalizers else None), normalizable_names
+
+
+def _normalize_in_place(
+    processed: dict[str, float],
+    pipeline: Any | None,
+    normalizers: dict[str, Any] | None,
+    normalizable_names: list[str],
+) -> None:
+    """Apply normalizer(s) to processed covariates, mutating in place."""
+    if pipeline is not None and normalizable_names:
+        x = np.array([processed[name] for name in normalizable_names])
+        x_norm = pipeline.partial_fit_transform(x)
+        for i, name in enumerate(normalizable_names):
+            processed[name] = float(x_norm[i])
+    elif normalizers is not None:
+        for name, norm in normalizers.items():
+            if name in processed:
+                x = np.array([processed[name]])
+                x_norm = norm.partial_fit_transform(x)
+                processed[name] = float(x_norm[0])
+
+
+def run_replication(
+    config: ExperimentConfig,
+    participants: list[dict[str, Any]],
+    seed: int = 42,
+    order: list[int] | None = None,
+) -> ReplicationResult:
+    """Run one full assignment sequence and return per-participant probabilities.
+
+    Faithfully reproduces the production pipeline from
+    ``AssignmentService.assign``: preprocess → normalize → compute_probs →
+    assign.
+
+    Args:
+        config: Experiment configuration driving model and normalizer setup.
+        participants: List of raw covariate dicts (one per participant).
+        seed: Random seed passed to the model constructor.
+        order: Processing order as a list of participant indices.
+            ``None`` uses the original order ``[0, 1, ..., n-1]``.
+
+    Returns:
+        A ``ReplicationResult`` with per-participant probabilities and
+        assignments in original participant order.
+    """
+    n = len(participants)
+    if order is None:
+        order = list(range(n))
+
+    model = _build_model(config, seed)
+    pipeline, normalizers, normalizable_names = _build_normalizer_state(config)
+    treatment_labels = list(config.treatments.labels or [])
+
+    n_treatments = len(treatment_labels)
+    probs = np.zeros((n, n_treatments))
+    assignments: list[str | None] = [None] * n
+
+    for idx in order:
+        processed = preprocess_covariates(participants[idx], config)
+        _normalize_in_place(processed, pipeline, normalizers, normalizable_names)
+
+        # Record probabilities BEFORE assignment mutates model state
+        prob_dict = model.compute_treatment_probs(processed)
+        for t, label in enumerate(treatment_labels):
+            probs[idx, t] = prob_dict.get(label, 0.0)
+
+        # Assign and advance model state
+        result = model.assign_treatment(processed)
+        assignments[idx] = result.label
+
+    return ReplicationResult(
+        order=order,
+        probs=probs,
+        assignments=[a or "" for a in assignments],
+        treatment_labels=treatment_labels,
+    )
+
+
+def _run_single_replication_worker(
+    config_dict: dict[str, Any],
+    participants: list[dict[str, Any]],
+    seed: int,
+    perm_indices: list[int],
+) -> tuple[np.ndarray, list[str]]:
+    """Worker function for parallel execution.
+
+    Accepts serializable arguments so it can be dispatched to a
+    ``ProcessPoolExecutor``.
+
+    Returns:
+        (probs, assignments) — the same arrays as ``ReplicationResult``.
+    """
+    config = ExperimentConfig.model_validate(config_dict)
+    result = run_replication(config, participants, seed=seed, order=perm_indices)
+    return result.probs, result.assignments
+
+
+def replay(
+    config: ExperimentConfig,
+    participants: list[dict[str, Any]],
+    n_replications: int = 1000,
+    seed: int = 42,
+    shuffle: bool = True,
+    n_jobs: int = 1,
+) -> ReplayResult:
+    """Estimate marginal treatment probabilities via Monte Carlo replications.
+
+    Each replication initialises a fresh model (with seed ``master_seed +
+    replication_index``) and, optionally, a random participant ordering.
+    Only marginal probabilities are accumulated, so memory usage is
+    O(n_participants × n_treatments) regardless of ``n_replications``.
+
+    Args:
+        config: Experiment configuration.
+        participants: List of raw covariate dicts.
+        n_replications: Number of Monte Carlo replications.
+        seed: Master random seed for reproducibility.
+        shuffle: If ``True``, permute participant order each replication.
+            If ``False``, keep original order and only vary the model seed.
+        n_jobs: Number of parallel workers.  ``1`` runs sequentially.
+
+    Returns:
+        A ``ReplayResult`` with averaged probabilities and assignment counts.
+    """
+    n = len(participants)
+    treatment_labels = list(config.treatments.labels or [])
+    n_treatments = len(treatment_labels)
+
+    prob_sum = np.zeros((n, n_treatments))
+    assignment_counts = np.zeros((n, n_treatments), dtype=int)
+    label_to_idx = {label: i for i, label in enumerate(treatment_labels)}
+
+    rng = np.random.default_rng(seed)
+    original_order = list(range(n))
+
+    def _accumulate(probs: np.ndarray, assignments: list[str]) -> None:
+        prob_sum[:] += probs
+        for i, label in enumerate(assignments):
+            t = label_to_idx.get(label)
+            if t is not None:
+                assignment_counts[i, t] += 1
+
+    if n_jobs == 1:
+        for rep in range(n_replications):
+            order = rng.permutation(n).tolist() if shuffle else original_order
+            rep_seed = seed + rep + 1
+            result = run_replication(config, participants, seed=rep_seed, order=order)
+            _accumulate(result.probs, result.assignments)
+    else:
+        config_dict = config.model_dump()
+
+        # Pre-generate all permutations so results are reproducible
+        orders = [
+            rng.permutation(n).tolist() if shuffle else copy.copy(original_order)
+            for _ in range(n_replications)
+        ]
+        seeds = [seed + rep + 1 for rep in range(n_replications)]
+
+        with ProcessPoolExecutor(max_workers=n_jobs) as executor:
+            futures = [
+                executor.submit(
+                    _run_single_replication_worker,
+                    config_dict,
+                    participants,
+                    seeds[rep],
+                    orders[rep],
+                )
+                for rep in range(n_replications)
+            ]
+            for future in futures:
+                probs, assignments = future.result()
+                _accumulate(probs, assignments)
+
+    marginal_probs = prob_sum / n_replications
+
+    return ReplayResult(
+        treatment_labels=treatment_labels,
+        marginal_probs=marginal_probs,
+        assignment_counts=assignment_counts,
+        n_replications=n_replications,
+    )
