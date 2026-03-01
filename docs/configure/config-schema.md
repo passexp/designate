@@ -1,6 +1,6 @@
 # Config Schema Reference
 
-The experiment config defines your experimental design: covariates, treatments, model, and balancer. It is loaded from a YAML or JSON file specified by `DESIGNATE_CONFIG`.
+The experiment config defines your experimental design: covariates, treatments, and model. It is loaded from a YAML or JSON file specified by `DESIGNATE_CONFIG`.
 
 For annotated examples, see the [Experiment Configuration](experiments.md) guide.
 
@@ -21,7 +21,10 @@ covariates:             # required, at least one
     encoding: ...           # optional, categorical only
 
 treatments:
-  labels: [string, ...]    # required, min 2
+  structure: discrete | factorial | continuous  # default "discrete"
+  labels: [string, ...]    # discrete: required, min 2
+  factors: {name: [...]}   # factorial: required
+  range: [min, max]        # continuous: required
 
 outcome:                   # optional
   type: binary | continuous | ordinal
@@ -31,10 +34,6 @@ outcome:                   # optional
 model:
   type: string             # required
   hyperparameters: {}      # optional, type-dependent
-
-balancer:                  # optional
-  type: string
-  params: {}
 ```
 
 ## Covariates
@@ -99,12 +98,39 @@ covariates:
 
 ## Treatments
 
+The treatment config supports three structures via the `structure` field. The default is `discrete`.
+
+### Discrete (default)
+
 ```yaml
 treatments:
   labels: ["Control", "Treatment"]
 ```
 
 At least two labels are required. Labels are strings used throughout the system to identify treatment arms.
+
+### Factorial
+
+```yaml
+treatments:
+  structure: factorial
+  factors:
+    dosage: ["low", "high"]
+    timing: ["morning", "evening"]
+```
+
+Each factor must have at least two levels. The treatment space is the Cartesian product of all factor levels.
+
+### Continuous
+
+```yaml
+treatments:
+  structure: continuous
+  range: [0.0, 1.0]
+  name: dosage
+```
+
+`range` specifies the `[min, max]` interval. `name` defaults to `"treatment"`.
 
 ## Outcome
 
@@ -169,25 +195,6 @@ model:
     seed: 42        # Optional random seed
 ```
 
-## Balancer
-
-Optional. Adds covariate-adaptive assignment balancing on top of the model's probabilities.
-
-```yaml
-balancer:
-  type: bwd
-  params:
-    delta: 0.05
-    q: 0.5
-```
-
-| Type | Description |
-|------|-------------|
-| `bwd` | Balancing Walk Design (binary treatments) |
-| `bwd_random` | BWD with randomized tie-breaking |
-| `multi_bwd` | Multi-arm BWD for k > 2 treatments |
-| `online` | Auto-expanding wrapper for streaming settings |
-
 ## Complete Examples
 
 ### Simple A/B Test
@@ -246,7 +253,4 @@ model:
     prior_beta: 1.0
     outcome_min: 0
     outcome_max: 100
-
-balancer:
-  type: multi_bwd
 ```

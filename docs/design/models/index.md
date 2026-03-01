@@ -38,4 +38,4 @@ class BaseModel(ABC):
     def from_dict(cls, data) -> BaseModel: ...
 ```
 
-Custom models can be registered via `register_model("name", MyModelClass)`.
+Custom models can be registered via `register_model(ModelType("name"), MyModelClass)`.
