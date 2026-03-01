@@ -34,6 +34,11 @@ nav:
       - Deployment: analysis/deployment.md
   - Develop:
       - Contributing: develop/contributing.md
+      - Internals:
+          - Database Schemas: develop/database.md
+          - Storage Backends: develop/storage.md
+          - Model System: develop/models.md
+          - Service Layer: develop/services.md
       - Code of Conduct: develop/code-of-conduct.md
 
 theme:
