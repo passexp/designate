@@ -1,0 +1,77 @@
+/* === Font family overrides for mkdocs-material === */
+:root {
+  --md-text-font: "Domitian", "Palatino Linotype", Palatino, serif;
+  --md-code-font: "Monaspace Argon", "Fira Code", ui-monospace, monospace;
+}
+
+/* === Heading typography — URW Classico (Optima-based) === */
+.md-typeset h1,
+.md-typeset h2,
+.md-typeset h3,
+.md-typeset h4,
+.md-typeset h5,
+.md-typeset h6 {
+  font-family: "URW Classico", Optima, "Segoe UI", sans-serif;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.md-typeset h1 {
+  font-size: 2em;
+  margin-bottom: 0.6em;
+}
+
+.md-typeset h2 {
+  margin-top: 1.8em;
+}
+
+/* Site title and navigation use heading font */
+.md-header__topic,
+.md-tabs__link,
+.md-nav__link {
+  font-family: "URW Classico", Optima, "Segoe UI", sans-serif;
+}
+
+/* === Body typography === */
+.md-typeset {
+  line-height: 1.7;
+  font-size: 0.82rem;
+}
+
+/* === Content width — give serif text more room === */
+.md-grid {
+  max-width: 72rem;
+}
+
+/* === Code blocks === */
+.md-typeset code {
+  font-size: 0.82em;
+  letter-spacing: -0.02em;
+}
+
+.md-typeset pre {
+  border-radius: 0.4rem;
+  border: 1px solid var(--md-default-fg-color--lightest);
+}
+
+/* === Blockquotes === */
+.md-typeset blockquote {
+  font-style: italic;
+  border-left: 3px solid var(--md-accent-fg-color);
+  padding-left: 1.2em;
+  color: var(--md-default-fg-color--light);
+}
+
+/* === Admonition titles use heading font === */
+.md-typeset .admonition-title,
+.md-typeset details summary {
+  font-family: "URW Classico", Optima, "Segoe UI", sans-serif;
+  font-weight: 700;
+}
+
+/* === Table headers use heading font === */
+.md-typeset table:not([class]) th {
+  font-family: "URW Classico", Optima, "Segoe UI", sans-serif;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
