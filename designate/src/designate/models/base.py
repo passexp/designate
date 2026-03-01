@@ -60,6 +60,7 @@ class BaseModel(ABC):
             model_type=self.__class__.__name__,
         )
         self._is_trained = False
+        self.last_assignment_probs: dict[str, float] | None = None
 
     @abstractmethod
     def train(
@@ -124,6 +125,9 @@ class BaseModel(ABC):
         method and raise ``NotImplementedError`` from
         ``compute_treatment_probs`` instead.
 
+        After assignment, ``last_assignment_probs`` holds the probability
+        dict that was used for sampling.
+
         Args:
             covariates: Preprocessed (and normalized) covariate values.
 
@@ -131,6 +135,7 @@ class BaseModel(ABC):
             A typed assignment result (e.g. ``DiscreteAssignment``).
         """
         probs = self.compute_treatment_probs(covariates)
+        self.last_assignment_probs = probs
         treatments = list(probs.keys())
         weights = np.array([probs[t] for t in treatments])
         rng: np.random.Generator = getattr(self, "_rng", np.random.default_rng())
