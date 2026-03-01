@@ -16,13 +16,39 @@ print(result.label)  # "control" or "treatment"
 
 That call normalized the covariates, chose a treatment, and recorded the assignment — no batch step, no manual bookkeeping.
 
-**Pluggable models** — Fixed probability for standard A/B tests. Thompson sampling for adaptive allocation. Dueling bandits for pairwise comparisons. Balancing Walk Design for covariate-balanced trials. [Choosing a model →](design/models/index.md)
+<div class="grid cards" markdown>
 
-**Online normalization** — Covariates are normalized incrementally with constant memory (Welford's algorithm, TDigest quantiles, streaming min-max). No historical data stored. [Normalization →](design/normalization.md)
+-   :material-puzzle:{ .lg .middle } __Pluggable models__
 
-**Library or service** — `pip install designate-core` for direct Python use, or deploy the included FastAPI runner as a web service.
+    ---
 
-**Persistent lifecycle** — Models checkpoint, retrain on new outcomes, and version themselves. Storage backends include filesystem, SQLite, and PostgreSQL. [Architecture →](design/architecture.md)
+    Fixed probability for standard A/B tests. Thompson sampling for adaptive allocation. Dueling bandits for pairwise comparisons. Balancing Walk Design for covariate-balanced trials.
+
+    [:octicons-arrow-right-24: Choosing a model](design/models/index.md)
+
+-   :material-chart-bell-curve-cumulative:{ .lg .middle } __Online normalization__
+
+    ---
+
+    Covariates are normalized incrementally with constant memory (Welford's algorithm, TDigest quantiles, streaming min-max). No historical data stored.
+
+    [:octicons-arrow-right-24: Normalization](design/normalization.md)
+
+-   :material-package-variant:{ .lg .middle } __Library or service__
+
+    ---
+
+    `pip install designate-core` for direct Python use, or deploy the included FastAPI runner as a web service.
+
+-   :material-database-sync:{ .lg .middle } __Persistent lifecycle__
+
+    ---
+
+    Models checkpoint, retrain on new outcomes, and version themselves. Storage backends include filesystem, SQLite, and PostgreSQL.
+
+    [:octicons-arrow-right-24: Architecture](design/architecture.md)
+
+</div>
 
 ## Get Started
 
