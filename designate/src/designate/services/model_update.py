@@ -45,7 +45,7 @@ class ModelUpdateService:
             The new version string.
         """
         version_time = datetime.now(UTC)
-        version = f"v{version_time.strftime('%Y%m%dT%H%M%S')}"
+        version = f"v{version_time.strftime('%Y%m%dT%H%M%S%f')}"
 
         # Query training data — all participants with responses
         rows = self._db.query_participants(
@@ -106,7 +106,7 @@ class ModelUpdateService:
         model = deserialize_model(data)
 
         version_time = datetime.now(UTC)
-        version = f"v{version_time.strftime('%Y%m%dT%H%M%S')}"
+        version = f"v{version_time.strftime('%Y%m%dT%H%M%S%f')}"
 
         # Query only new data since the last checkpoint
         rows = self._db.query_participants(
