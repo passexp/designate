@@ -37,7 +37,7 @@ services:
     ports:
       - "18000:8000"
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      test: ["CMD", "python", "-c", "import urllib.request, sys;\ntry: urllib.request.urlopen('http://localhost:8000/health', timeout=5)\nexcept Exception: sys.exit(1)"]
       interval: 5s
       timeout: 5s
       retries: 15
@@ -59,7 +59,7 @@ services:
     ports:
       - "18888:8888"
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8888/api', timeout=5)"]
+      test: ["CMD", "python", "-c", "import urllib.request, sys;\ntry: urllib.request.urlopen('http://localhost:8888/api', timeout=5)\nexcept Exception: sys.exit(1)"]
       interval: 5s
       timeout: 5s
       retries: 15
