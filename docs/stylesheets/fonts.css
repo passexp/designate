@@ -1,0 +1,69 @@
+/* Domitian — body text (Palatino-based serif) */
+@font-face {
+  font-family: "Domitian";
+  src: url("../assets/fonts/Domitian-Roman.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Domitian";
+  src: url("../assets/fonts/Domitian-Italic.woff2") format("woff2");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Domitian";
+  src: url("../assets/fonts/Domitian-Bold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Domitian";
+  src: url("../assets/fonts/Domitian-BoldItalic.woff2") format("woff2");
+  font-weight: 700;
+  font-style: italic;
+  font-display: swap;
+}
+
+/* URW Classico — headings (Optima-based humanist sans) */
+@font-face {
+  font-family: "URW Classico";
+  src: url("../assets/fonts/URWClassico-Reg.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "URW Classico";
+  src: url("../assets/fonts/URWClassico-Ita.woff2") format("woff2");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+@font-face {
+  font-family: "URW Classico";
+  src: url("../assets/fonts/URWClassico-Bol.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "URW Classico";
+  src: url("../assets/fonts/URWClassico-BolIta.woff2") format("woff2");
+  font-weight: 700;
+  font-style: italic;
+  font-display: swap;
+}
+
+/* Monaspace Argon — code (variable humanist mono from GitHub Next) */
+@font-face {
+  font-family: "Monaspace Argon";
+  src: url("../assets/fonts/MonaspaceArgonVarVF[wght,wdth,slnt].woff2")
+    format("woff2-variations");
+  font-weight: 200 800;
+  font-style: normal;
+  font-display: swap;
+}
