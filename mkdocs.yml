@@ -41,9 +41,9 @@ theme:
   font: false
   custom_dir: docs/overrides
   icon:
-    logo: material/flask-outline
+    logo: material/sitemap-outline
     repo: fontawesome/brands/github
-  favicon: material/flask-outline
+  favicon: material/sitemap-outline
   features:
     - content.code.annotate
     - navigation.tabs
