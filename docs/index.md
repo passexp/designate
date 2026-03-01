@@ -23,35 +23,53 @@ That call normalized the covariates, chose a treatment, and recorded the assignm
 
 <div class="grid cards" markdown>
 
--   :material-puzzle:{ .lg .middle } __Pluggable models__
+-   :material-shuffle-variant:{ .lg .middle } __Adaptive treatment assignment__
 
     ---
 
-    Fixed probability for standard A/B tests. Thompson sampling for adaptive allocation. Dueling bandits for pairwise comparisons. Balancing Walk Design for covariate-balanced trials.
+    Choose from fixed-probability A/B tests, multi-arm bandits, pairwise comparisons, or covariate-balanced designs. Swap models without changing your integration.
 
     [:octicons-arrow-right-24: Choosing a model](design/models/index.md)
 
--   :material-chart-bell-curve-cumulative:{ .lg .middle } __Online normalization__
+-   :material-chart-bell-curve-cumulative:{ .lg .middle } __Automatic normalization__
 
     ---
 
-    Covariates are normalized incrementally with constant memory (Welford's algorithm, TDigest quantiles, streaming min-max). No historical data stored.
+    Covariates are normalized incrementally as participants arrive. No batch preprocessing, no historical data stored — just constant-memory streaming statistics.
 
     [:octicons-arrow-right-24: Normalization](design/normalization.md)
 
--   :material-package-variant:{ .lg .middle } __Library or service__
+-   :material-sync-circle:{ .lg .middle } __Self-managing lifecycle__
 
     ---
 
-    `pip install designate-core` for direct Python use, or deploy the included FastAPI runner as a web service.
-
--   :material-database-sync:{ .lg .middle } __Persistent lifecycle__
-
-    ---
-
-    Models checkpoint, retrain on new outcomes, and version themselves. Storage backends include filesystem, SQLite, and PostgreSQL.
+    Models retrain automatically when outcomes arrive, checkpoint their state, and hot-swap into the live experiment — no manual intervention or downtime.
 
     [:octicons-arrow-right-24: Architecture](design/architecture.md)
+
+-   :material-clock-check-outline:{ .lg .middle } __Timestamp-based reproducibility__
+
+    ---
+
+    Every assignment is versioned. UTC timestamps partition training data at version boundaries, so you can trace exactly which model produced each decision.
+
+    [:octicons-arrow-right-24: Architecture](design/architecture.md)
+
+-   :material-package-variant:{ .lg .middle } __Library or API__
+
+    ---
+
+    `pip install designate-core` for direct Python use, or run the included FastAPI service for HTTP-based assignment. Same experiment config, same behavior.
+
+    [:octicons-arrow-right-24: Quick start](quick-start/python.md)
+
+-   :material-rocket-launch:{ .lg .middle } __Production-ready deployment__
+
+    ---
+
+    One config file, one `docker compose up`. Deploy to any cloud provider with PostgreSQL and health monitoring out of the box.
+
+    [:octicons-arrow-right-24: Deployment](operate/deployment.md)
 
 </div>
 
