@@ -114,10 +114,7 @@ covariates:
 
 model:
   type: bwd
-
-balancer:
-  type: bwd
-  params:
+  hyperparameters:
     delta: 0.05
 ```
 

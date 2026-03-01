@@ -1,6 +1,6 @@
 # Architecture
 
-Designate is a uv workspace of three packages that together provide online adaptive experimental design.
+Designate is a uv workspace of four packages that together provide online adaptive experimental design.
 
 ## Workspace Structure
 
@@ -9,13 +9,15 @@ designate/                    # Workspace root
 ├── designate/                # PyPI: designate-core — models, services, storage, config
 ├── onorm/                    # PyPI: onorm — online normalization
 ├── runner/                   # FastAPI deployment app (not published)
+├── analysis/                 # PyPI: designate-analysis — JupyterLab analysis environment
 └── pyproject.toml            # Workspace config
 ```
 
 **Dependency graph:**
 
 ```
-runner → designate-core → onorm
+runner   → designate-core → onorm
+analysis → designate-core
 ```
 
 The runner depends on designate-core, which depends on onorm. Balancing Walk Design (BWD) is implemented natively in designate-core — there is no external BWD dependency.
@@ -68,14 +70,14 @@ Models implement the `BaseModel` interface. See [Choosing a Model](models/index.
 | `DoubleThompsonSamplingModel` | `double_thompson_sampling` | Dueling bandits variant of Thompson sampling |
 | `BWDModel` | `bwd` | Covariate-adaptive assignment via Balancing Walk Design |
 
-Custom models can be registered via `register_model("name", MyModelClass)`.
+Custom models can be registered via `register_model(ModelType("name"), MyModelClass)`.
 
 ## Services
 
 The three core services in designate-core orchestrate the assignment pipeline:
 
 - **`AssignmentService`** — Loads the current model, preprocesses incoming covariates (validation, normalization via onorm, encoding), computes treatment probabilities, samples a treatment, and persists the result
-- **`MonitorService`** — Periodically checks whether enough responses have been collected to trigger a batch update or full retrain
+- **`MonitorService`** — Checks whether enough responses have been collected to trigger a batch update or full retrain (called periodically by the runner's orchestrator)
 - **`ModelUpdateService`** — Performs the actual model training: queries historical data from the database, fits the model, serializes it, and saves to storage with a versioned key
 
 ## Storage and Database
@@ -94,8 +96,8 @@ Both backends share a common `DatabaseBackend` base class with a `Dialect` syste
 
 ## Key Design Decisions
 
-- **Online algorithms only** — Normalizers and balancers never store raw data, maintaining constant memory regardless of participant count
-- **JSON-serializable state** — All model, normalizer, and balancer state serializes to JSON for storage and versioning
+- **Online algorithms only** — Normalizers and models never store raw data, maintaining constant memory regardless of participant count
+- **JSON-serializable state** — All model and normalizer state serializes to JSON for storage and versioning
 - **UTC timestamps** — All timestamps are UTC; version boundaries use `response_time < version_time` to partition training data
 - **Envelope serialization** — Models are wrapped in a versioned envelope format that supports both JSON and binary (joblib) payloads
 - **Thread pool for sync services** — The runner wraps synchronous designate-core services in a `ThreadPoolExecutor` to avoid blocking the async FastAPI event loop

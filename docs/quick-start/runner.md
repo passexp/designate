@@ -59,14 +59,14 @@ Set the config path and start the server:
 
 ```bash
 export DESIGNATE_CONFIG=experiment.yaml
-uv run uvicorn runner.src.runner.main:app --host 0.0.0.0 --port 8000
+uv run uvicorn runner.main:app --host 0.0.0.0 --port 8000
 ```
 
 The server starts with a local SQLite database (`designate.db`) and filesystem model storage (`./model_storage/`). Both are created automatically.
 
 ## Submit a Participant
 
-Assign a treatment by posting covariates:
+Submit covariates to start treatment assignment:
 
 ```bash
 curl -X POST http://localhost:8000/submit-covariates \
@@ -75,6 +75,20 @@ curl -X POST http://localhost:8000/submit-covariates \
     "participant_id": "user-001",
     "covariates": {"age": 32, "country": "us"}
   }'
+```
+
+Response (`202 Accepted`):
+
+```json
+{
+  "participant_id": "user-001"
+}
+```
+
+Assignment runs in the background. Retrieve the result by polling:
+
+```bash
+curl http://localhost:8000/assign-treatment/user-001
 ```
 
 Response:
@@ -86,6 +100,8 @@ Response:
   "model_version": "v00000000T000000"
 }
 ```
+
+For a single blocking call that submits covariates and returns the treatment in one step, use `POST /assign` instead (see [API Reference](../operate/api-reference.md)).
 
 ## Check the Assignment
 
