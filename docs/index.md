@@ -5,19 +5,38 @@ hide:
 
 # Designate
 
-Designate handles treatment assignment for experiments. Covariates are normalized on the fly, groups stay balanced, and models adapt as outcomes arrive. Model retraining, versioning, and normalization happen automatically — you define the experiment and Designate runs it.
+Designate handles treatment assignment for experiments. Adaptive balancing, online normalization, model retraining, and versioned storage all happen behind a minimal interface — you define the experiment and Designate runs it.
 
-```python
-from designate import Experiment, Numeric, DiscreteTreatments
+Under the hood there is a full pipeline: covariates are normalized on the fly, groups stay balanced as participants arrive, and models retrain and hot-swap as outcomes accumulate. None of that complexity leaks into the API.
 
-exp = Experiment(
-    treatments=DiscreteTreatments(labels=("control", "treatment")),
-    covariates={"age": Numeric(min=18, max=80), "income": Numeric()},
-)
+=== "Python"
 
-result = exp.assign("user-001", {"age": 32, "income": 50_000})
-print(result.label)  # "control" or "treatment"
-```
+    ```python
+    from designate import Experiment, Numeric, DiscreteTreatments
+
+    exp = Experiment(
+        treatments=DiscreteTreatments(labels=("control", "treatment")),
+        covariates={"age": Numeric(min=18, max=80), "income": Numeric()},
+    )
+
+    result = exp.assign("user-001", {"age": 32, "income": 50_000})
+    print(result.label)  # "control" or "treatment"
+    ```
+
+=== "Web Service"
+
+    ```bash
+    # Assign a treatment
+    curl -X POST http://localhost:8000/assign \
+      -H "Content-Type: application/json" \
+      -d '{"participant_id": "user-001", "covariates": {"age": 32, "income": 50000}}'
+    # → {"participant_id": "user-001", "treatment": "control", "model_version": "v20260217T120000"}
+
+    # Submit an outcome
+    curl -X POST http://localhost:8000/submit-response \
+      -H "Content-Type: application/json" \
+      -d '{"participant_id": "user-001", "response": 73.5}'
+    ```
 
 That call normalized the covariates, chose a treatment, and recorded the assignment — no batch step, no manual bookkeeping.
 
