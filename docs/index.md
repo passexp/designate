@@ -5,9 +5,9 @@ hide:
 
 # Designate
 
-Designate handles treatment assignment for experiments. Adaptive balancing, online normalization, model retraining, and versioned storage all happen behind a minimal interface — you define the experiment and Designate runs it.
+Designate handles adaptive treatment assignment and covariate normalization for online experiments. Doing this well requires solving problems across statistics, machine learning, engineering, and infrastructure — Designate handles that complexity so that you can plug it in wherever you run experiments.
 
-Under the hood there is a full pipeline: covariates are normalized on the fly, groups stay balanced as participants arrive, and models retrain and hot-swap as outcomes accumulate. None of that complexity leaks into the API.
+Behind the API is a full pipeline — streaming normalization, covariate balancing, model retraining, and versioned storage — but you interact with a single call. Advanced users can configure every layer; everyone else gets an effective design out of the box.
 
 === "Python"
 
