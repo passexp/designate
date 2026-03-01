@@ -9,8 +9,4 @@ window.MathJax = {
     ignoreHtmlClass: ".*|",
     processHtmlClass: "arithmatex",
   },
-  loader: {
-    paths: { font: "https://cdn.jsdelivr.net/npm/@mathjax" },
-    load: ["[font]/mathjax-pagella-font"],
-  },
 };
