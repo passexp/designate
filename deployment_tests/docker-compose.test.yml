@@ -33,6 +33,7 @@ services:
       LOG_LEVEL: DEBUG
     volumes:
       - ./config:/app/config:ro
+      - model_storage:/data/model_storage
     ports:
       - "18000:8000"
     healthcheck:
@@ -41,3 +42,28 @@ services:
       timeout: 5s
       retries: 15
       start_period: 10s
+
+  jupyter:
+    build:
+      context: ..
+      dockerfile: analysis/Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://designate:testpassword@postgres:5432/designate_test
+      STORAGE_PATH: /data/model_storage
+      JUPYTER_TOKEN: test-token
+    volumes:
+      - model_storage:/data/model_storage:ro
+    ports:
+      - "18888:8888"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8888/api', timeout=5)"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+      start_period: 10s
+
+volumes:
+  model_storage:
