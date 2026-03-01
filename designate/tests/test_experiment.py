@@ -340,3 +340,112 @@ class TestConfigGeneration:
         )
         cov = exp.config.covariates["flag"]
         assert cov.type == "boolean"
+
+
+# ── Notebook helpers ──
+
+
+class TestNotebookHelpers:
+    def test_repr(self):
+        exp = Experiment(
+            treatments=DiscreteTreatments(labels=("A", "B")),
+            covariates={"x": Numeric()},
+            name="demo",
+            seed=42,
+        )
+        r = repr(exp)
+        assert "demo" in r
+        assert "thompson_sampling" in r
+        assert "A" in r and "B" in r
+        assert "x" in r
+        assert "n_participants=0" in r
+
+    def test_n_participants_zero(self):
+        exp = Experiment(
+            treatments=DiscreteTreatments(labels=("A", "B")),
+            covariates={"x": Numeric()},
+        )
+        assert exp.n_participants == 0
+
+    def test_n_participants_after_assign(self):
+        exp = Experiment(
+            treatments=DiscreteTreatments(labels=("A", "B")),
+            covariates={"x": Numeric()},
+            seed=42,
+        )
+        exp.assign("p1", {"x": 1.0})
+        exp.assign("p2", {"x": 2.0})
+        assert exp.n_participants == 2
+
+    def test_predict_returns_probs(self):
+        exp = Experiment(
+            treatments=DiscreteTreatments(labels=("A", "B")),
+            covariates={"x": Numeric()},
+            seed=42,
+        )
+        probs = exp.predict({"x": 5.0})
+        assert set(probs.keys()) == {"A", "B"}
+        assert abs(sum(probs.values()) - 1.0) < 0.05
+
+    def test_predict_does_not_create_participant(self):
+        exp = Experiment(
+            treatments=DiscreteTreatments(labels=("A", "B")),
+            covariates={"x": Numeric()},
+            seed=42,
+        )
+        exp.predict({"x": 5.0})
+        assert exp.n_participants == 0
+
+    def test_predict_fixed_probability(self):
+        exp = Experiment(
+            treatments=DiscreteTreatments(labels=("A", "B")),
+            covariates={"x": Numeric()},
+            model=FixedProbability(treatment_probs={"A": 0.7, "B": 0.3}),
+        )
+        probs = exp.predict({"x": 1.0})
+        assert abs(probs["A"] - 0.7) < 1e-6
+        assert abs(probs["B"] - 0.3) < 1e-6
+
+    def test_predict_bwd(self):
+        exp = Experiment(
+            treatments=DiscreteTreatments(labels=("A", "B")),
+            covariates={"x": Numeric(), "y": Numeric()},
+            model=BWD(),
+            seed=42,
+        )
+        probs = exp.predict({"x": 1.0, "y": 2.0})
+        assert set(probs.keys()) == {"A", "B"}
+        assert abs(sum(probs.values()) - 1.0) < 0.05
+
+
+# ── Assignment probabilities persistence ──
+
+
+class TestAssignmentProbsPersistence:
+    def test_assignment_probs_stored_thompson(self):
+        exp = Experiment(
+            treatments=DiscreteTreatments(labels=("A", "B")),
+            covariates={"x": Numeric()},
+            seed=42,
+        )
+        exp.assign("p1", {"x": 1.0})
+        row = exp._db.get_participant("p1", ["assignment_probs"])
+        assert row is not None
+        probs = row["assignment_probs"]
+        assert isinstance(probs, dict)
+        assert set(probs.keys()) == {"A", "B"}
+        assert abs(sum(probs.values()) - 1.0) < 0.05
+
+    def test_assignment_probs_stored_bwd(self):
+        exp = Experiment(
+            treatments=DiscreteTreatments(labels=("A", "B")),
+            covariates={"x": Numeric(), "y": Numeric()},
+            model=BWD(),
+            seed=42,
+        )
+        exp.assign("p1", {"x": 1.0, "y": 2.0})
+        row = exp._db.get_participant("p1", ["assignment_probs"])
+        assert row is not None
+        probs = row["assignment_probs"]
+        assert isinstance(probs, dict)
+        assert set(probs.keys()) == {"A", "B"}

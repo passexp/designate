@@ -75,6 +75,21 @@ treatment = exp.get_treatment("user-001")
 print(treatment.label)
 ```
 
+## Inspect Probabilities
+
+Preview what the model would assign without creating a participant record:
+
+```python
+probs = exp.predict({"age": 55, "income": 70_000, "country": "de"})
+print(probs)  # {"control": 0.48, "treatment": 0.52}
+```
+
+Check how many participants have been assigned:
+
+```python
+print(exp.n_participants)
+```
+
 ## Next Steps
 
 - [Experiment API Example](../examples/experiment-api.ipynb) — Interactive notebook walkthrough with the high-level API

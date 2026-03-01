@@ -558,6 +558,27 @@ class Experiment:
             raise KeyError(msg)
         return DiscreteAssignment(label=row["treatment"])
 
+    def predict(self, covariates: dict[str, Any]) -> dict[str, float]:
+        """Compute treatment probabilities without assigning.
+
+        Preprocesses and normalizes covariates the same way ``assign`` does,
+        then queries the model for assignment probabilities.  No participant
+        record is created and model state is **not** mutated.
+
+        Useful in notebooks for inspecting what the model would do for
+        hypothetical covariate values.
+
+        Args:
+            covariates: Raw covariate values.
+
+        Returns:
+            Dictionary mapping treatment labels to probabilities.
+        """
+        from designate.preprocessing import preprocess_covariates
+
+        processed = preprocess_covariates(covariates, self._config)
+        return self._assignment_svc.predict(processed)
+
     # ── Properties ────────────────────────────────────────────────
 
     @property
@@ -569,3 +590,24 @@ class Experiment:
     def config(self) -> ExperimentConfig:
         """The underlying experiment configuration."""
         return self._config
+
+    @property
+    def n_participants(self) -> int:
+        """Number of participants assigned so far."""
+        return self._db.count_participants()
+
+    # ── Display ───────────────────────────────────────────────────
+
+    def __repr__(self) -> str:
+        treatments = self._config.treatments
+        labels = treatments.labels or []
+        covs = list(self._config.covariates.keys())
+        return (
+            f"Experiment("
+            f"name={self._config.experiment.name!r}, "
+            f"model={self._config.model.type}, "
+            f"treatments={labels}, "
+            f"covariates={covs}, "
+            f"n_participants={self.n_participants}, "
+            f"version={self.model_version!r})"
+        )
