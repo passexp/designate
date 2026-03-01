@@ -17,6 +17,8 @@ import pytest
 
 COMPOSE_FILE = Path(__file__).parent / "docker-compose.test.yml"
 BASE_URL = "http://localhost:18000"
+JUPYTER_BASE_URL = "http://localhost:18888"
+JUPYTER_TOKEN = "test-token"
 
 
 def _docker_env() -> dict[str, str]:
@@ -68,6 +70,24 @@ def _wait_for_healthy(timeout: int = 90) -> None:
     raise TimeoutError(f"Runner did not become healthy within {timeout}s. Last error: {last_error}")
 
 
+def _wait_for_jupyter_healthy(timeout: int = 90) -> None:
+    """Poll the JupyterLab API endpoint until it returns 200 or timeout."""
+    deadline = time.monotonic() + timeout
+    last_error: Exception | None = None
+    headers = {"Authorization": f"token {JUPYTER_TOKEN}"}
+    while time.monotonic() < deadline:
+        try:
+            resp = httpx.get(f"{JUPYTER_BASE_URL}/api", headers=headers, timeout=5)
+            if resp.status_code == 200:
+                return
+        except (httpx.ConnectError, httpx.ReadError, httpx.TimeoutException) as exc:
+            last_error = exc
+        time.sleep(2)
+    raise TimeoutError(
+        f"JupyterLab did not become healthy within {timeout}s. Last error: {last_error}"
+    )
+
+
 @pytest.fixture(scope="session")
 def docker_services():
     """Start containers, wait for health, yield base URL, then tear down."""
@@ -88,6 +108,13 @@ def docker_services():
         _compose("down", "-v", "--remove-orphans")
         raise RuntimeError(f"Runner never became healthy. Logs:\n{logs.stdout}") from None
 
+    try:
+        _wait_for_jupyter_healthy()
+    except TimeoutError:
+        logs = _compose("logs", "jupyter", "--tail=100")
+        _compose("down", "-v", "--remove-orphans")
+        raise RuntimeError(f"JupyterLab never became healthy. Logs:\n{logs.stdout}") from None
+
     yield BASE_URL
 
     _compose("down", "-v", "--remove-orphans")
@@ -98,6 +125,19 @@ def client(docker_services: str) -> httpx.Client:
     """Return an httpx client pointed at the running service."""
     with httpx.Client(base_url=docker_services, timeout=35) as c:
         yield c
+
+
+@pytest.fixture()
+def jupyter_client(docker_services: str) -> httpx.Client:
+    """Return an httpx client pointed at the JupyterLab service."""
+    headers = {"Authorization": f"token {JUPYTER_TOKEN}"}
+    with httpx.Client(base_url=JUPYTER_BASE_URL, timeout=35, headers=headers) as c:
+        yield c
+
+
+def exec_in_jupyter(*cmd: str, timeout: int = 30) -> subprocess.CompletedProcess[str]:
+    """Run a command inside the jupyter container via docker compose exec."""
+    return _compose("exec", "-T", "jupyter", *cmd, timeout=timeout)
 
 
 def make_participant_id(prefix: str = "test") -> str:
