@@ -4,6 +4,98 @@
   --md-code-font: "Monaspace Argon", "Fira Code", ui-monospace, monospace;
 }
 
+/* ================================================================
+   Color Palette — Light mode
+   ================================================================ */
+[data-md-color-scheme="default"] {
+  /* Primary: deep blue-slate (header, nav bar) */
+  --md-primary-fg-color:             #3d4f5f;
+  --md-primary-fg-color--light:      #5a7186;
+  --md-primary-fg-color--dark:       #2b3a47;
+  --md-primary-bg-color:             hsla(0, 0%, 100%, 1);
+  --md-primary-bg-color--light:      hsla(0, 0%, 100%, 0.7);
+
+  /* Accent: scholarly blue (links, interactive elements) */
+  --md-accent-fg-color:              #4a6fa5;
+  --md-accent-fg-color--transparent: hsla(214, 38%, 47%, 0.1);
+  --md-accent-bg-color:              hsla(0, 0%, 100%, 1);
+  --md-accent-bg-color--light:       hsla(0, 0%, 100%, 0.7);
+
+  /* Foreground: blue-tinted charcoal */
+  --md-default-fg-color:             hsla(200, 25%, 14%, 0.87);
+  --md-default-fg-color--light:      hsla(200, 25%, 14%, 0.54);
+  --md-default-fg-color--lighter:    hsla(200, 25%, 14%, 0.32);
+  --md-default-fg-color--lightest:   hsla(200, 25%, 14%, 0.07);
+
+  /* Background: warm cream */
+  --md-default-bg-color:             #faf8f5;
+  --md-default-bg-color--light:      hsla(37, 33%, 97%, 0.7);
+  --md-default-bg-color--lighter:    hsla(37, 33%, 97%, 0.3);
+  --md-default-bg-color--lightest:   hsla(37, 33%, 97%, 0.12);
+
+  /* Code */
+  --md-code-bg-color:                #f3f1ed;
+  --md-code-fg-color:                #2c3e4a;
+  --md-code-hl-color:                hsla(50, 80%, 65%, 0.5);
+  --md-code-hl-color--light:         hsla(50, 80%, 65%, 0.15);
+
+  /* Links */
+  --md-typeset-a-color:              #4a6fa5;
+
+  /* Footer: dark slate */
+  --md-footer-fg-color:              hsla(0, 0%, 100%, 1);
+  --md-footer-fg-color--light:       hsla(0, 0%, 100%, 0.7);
+  --md-footer-fg-color--lighter:     hsla(0, 0%, 100%, 0.3);
+  --md-footer-bg-color:              #2b3a47;
+  --md-footer-bg-color--dark:        #1e2b35;
+}
+
+/* ================================================================
+   Color Palette — Dark mode
+   ================================================================ */
+[data-md-color-scheme="slate"] {
+  /* Primary: dark header blending with background */
+  --md-primary-fg-color:             #2a3544;
+  --md-primary-fg-color--light:      #4a6275;
+  --md-primary-fg-color--dark:       #1e2835;
+  --md-primary-bg-color:             hsla(200, 15%, 92%, 1);
+  --md-primary-bg-color--light:      hsla(200, 15%, 92%, 0.7);
+
+  /* Accent: lifted scholarly blue */
+  --md-accent-fg-color:              #7b9ec9;
+  --md-accent-fg-color--transparent: hsla(214, 40%, 63%, 0.1);
+  --md-accent-bg-color:              hsla(0, 0%, 100%, 1);
+  --md-accent-bg-color--light:       hsla(0, 0%, 100%, 0.7);
+
+  /* Foreground: soft warm white */
+  --md-default-fg-color:             hsla(200, 15%, 95%, 0.87);
+  --md-default-fg-color--light:      hsla(200, 15%, 95%, 0.54);
+  --md-default-fg-color--lighter:    hsla(200, 15%, 95%, 0.32);
+  --md-default-fg-color--lightest:   hsla(200, 15%, 95%, 0.07);
+
+  /* Background: deep blue-slate */
+  --md-default-bg-color:             #1c2530;
+  --md-default-bg-color--light:      hsla(215, 22%, 15%, 0.7);
+  --md-default-bg-color--lighter:    hsla(215, 22%, 15%, 0.3);
+  --md-default-bg-color--lightest:   hsla(215, 22%, 15%, 0.12);
+
+  /* Code */
+  --md-code-bg-color:                #232e3a;
+  --md-code-fg-color:                #c8d5df;
+  --md-code-hl-color:                hsla(50, 55%, 50%, 0.3);
+  --md-code-hl-color--light:         hsla(50, 55%, 50%, 0.1);
+
+  /* Links */
+  --md-typeset-a-color:              #7b9ec9;
+
+  /* Footer: deepest slate */
+  --md-footer-fg-color:              hsla(0, 0%, 100%, 1);
+  --md-footer-fg-color--light:       hsla(0, 0%, 100%, 0.7);
+  --md-footer-fg-color--lighter:     hsla(0, 0%, 100%, 0.3);
+  --md-footer-bg-color:              #141c25;
+  --md-footer-bg-color--dark:        #0e141b;
+}
+
 /* === Heading typography — URW Classico (Optima-based) === */
 .md-typeset h1,
 .md-typeset h2,
