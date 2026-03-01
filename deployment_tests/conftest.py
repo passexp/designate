@@ -64,7 +64,7 @@ def _wait_for_healthy(timeout: int = 90) -> None:
             resp = httpx.get(f"{BASE_URL}/health", timeout=5)
             if resp.status_code == 200:
                 return
-        except (httpx.ConnectError, httpx.ReadError, httpx.TimeoutException) as exc:
+        except httpx.TransportError as exc:
             last_error = exc
         time.sleep(2)
     raise TimeoutError(f"Runner did not become healthy within {timeout}s. Last error: {last_error}")
@@ -80,7 +80,7 @@ def _wait_for_jupyter_healthy(timeout: int = 90) -> None:
             resp = httpx.get(f"{JUPYTER_BASE_URL}/api", headers=headers, timeout=5)
             if resp.status_code == 200:
                 return
-        except (httpx.ConnectError, httpx.ReadError, httpx.TimeoutException) as exc:
+        except httpx.TransportError as exc:
             last_error = exc
         time.sleep(2)
     raise TimeoutError(
