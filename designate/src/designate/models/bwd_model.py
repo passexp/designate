@@ -453,8 +453,15 @@ class BWDModel(BaseModel):
         advances its own RNG, matching the BWD algorithm in Arbour et al.
         (2022).  This ensures walk updates are consistent with the
         stochastic decisions each walker actually made.
+
+        After assignment, ``last_assignment_probs`` holds the probability
+        dict computed before the walk advanced.
         """
         x = self._covariates_to_array(covariates)
+        probs = self._compute_tree_probs(x)
+        self.last_assignment_probs = {
+            self.treatment_labels[i]: probs[i] for i in range(len(self.treatment_labels))
+        }
         idx = self._assign_index(x)
         self.metadata.n_training_samples += 1
         return DiscreteAssignment(label=self.treatment_labels[idx])

@@ -207,20 +207,21 @@ class AssignmentService:
             # update (BWD) override assign_treatment directly; bandit models
             # use the default compute_treatment_probs → random.choices path.
             result = self._model.assign_treatment(processed)
+            assignment_probs = self._model.last_assignment_probs
 
         # Extract the storable label from the typed result
         treatment_str = result.label if isinstance(result, DiscreteAssignment) else str(result)
 
         # Persist (DB has its own thread-safety via per-thread connections)
-        self._db.upsert_participant(
-            participant_id,
-            {
-                "raw_data": covariates,
-                "processed_data": processed,
-                "treatment": treatment_str,
-                "model_version": self._model_version,
-            },
-        )
+        fields: dict[str, Any] = {
+            "raw_data": covariates,
+            "processed_data": processed,
+            "treatment": treatment_str,
+            "model_version": self._model_version,
+        }
+        if assignment_probs is not None:
+            fields["assignment_probs"] = assignment_probs
+        self._db.upsert_participant(participant_id, fields)
 
         logger.info("Assigned %s to participant %s", result, participant_id)
         return result
@@ -259,6 +260,28 @@ class AssignmentService:
         else:
             return
         logger.info("Saved normalizer state for version %s", version)
+
+    def predict(self, processed_covariates: dict[str, float]) -> dict[str, float]:
+        """Compute treatment probabilities without assigning or persisting.
+
+        Unlike ``assign``, this does **not** update normalizer state, mutate
+        the model, or write to the database.  It is intended for read-only
+        inspection of the model's current behaviour.
+
+        Args:
+            processed_covariates: Already-preprocessed covariate values
+                (output of ``preprocess_covariates``).
+
+        Returns:
+            Dictionary mapping treatment labels to probabilities.
+
+        Raises:
+            RuntimeError: If no model is loaded.
+        """
+        if self._model is None:
+            msg = "No model loaded — call load_model() first"
+            raise RuntimeError(msg)
+        return self._model.compute_treatment_probs(processed_covariates)
 
     @property
     def model_version(self) -> str | None:
