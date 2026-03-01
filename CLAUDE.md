@@ -1,6 +1,6 @@
 # Designate
 
-Designate is an online experimental design platform. It orchestrates real-time participant assignment, covariate normalization, and adaptive treatment balancing across a uv workspace of three packages.
+Designate is an online experimental design platform. It orchestrates real-time participant assignment, covariate normalization, and adaptive treatment balancing across a uv workspace of four packages.
 
 ## Architecture
 
@@ -9,6 +9,7 @@ designate/                    # Workspace root
 ├── designate/                # PyPI: designate-core — models, services, storage, config
 ├── onorm/                    # PyPI: onorm — online normalization (streaming covariate preprocessing)
 ├── runner/                   # FastAPI deployment app (not published)
+├── analysis/                 # PyPI: designate-analysis — JupyterLab analysis environment
 ├── pyproject.toml            # Workspace config, shared ruff/ty settings
 └── .github/workflows/        # CI + PyPI publishing
 ```
@@ -31,7 +32,7 @@ from designate.config import load_config, ExperimentConfig
 ```
 
 Key paths:
-- `designate/src/designate/models/` — pluggable model system (fixed probability, Thompson sampling, dueling bandits, Balancing Walk Design)
+- `designate/src/designate/models/` — pluggable model system (fixed probability, Thompson sampling, dueling bandits, Balancing Walk Design, Tsallis-INF, joblib wrapper)
 - `designate/src/designate/services/` — assignment, monitoring, model update orchestration
 - `designate/src/designate/storage/` — filesystem and in-memory model artifact backends
 - `designate/src/designate/db/` — SQLite and PostgreSQL participant/checkpoint storage
@@ -42,7 +43,7 @@ Key paths:
 
 Online normalization library for streaming data. All normalizers update incrementally with constant memory.
 
-- **Normalizers:** StandardScaler (Welford's), MinMaxScaler, Winsorizer (TDigest), QuantileTransformer (TDigest + inverse CDF), MultivariateNormalizer (online covariance + Cholesky)
+- **Normalizers:** StandardScaler (Welford's), MinMaxScaler, Winsorizer (TDigest), QuantileTransformer (TDigest + inverse CDF), MultivariateNormalizer (online covariance + Cholesky), FeatureHasher (hashing trick)
 - **Pipeline:** Chain normalizers sequentially via `Pipeline`
 - **API pattern:** `partial_fit(x)` → `transform(x)` → `partial_fit_transform(x)` with JSON serialization (`to_json`/`from_json`)
 
@@ -57,7 +58,7 @@ Core dependencies: numpy, scipy, fastdigest
 FastAPI deployment app that wires designate-core and onorm into a web service. Not published to PyPI.
 
 Key paths:
-- `runner/src/` — app entry point and config
+- `runner/src/runner/` — app entry point, config, metrics, middleware, and orchestration
 
 ## Tooling
 
@@ -76,7 +77,7 @@ Do not introduce other package managers, linters, formatters, or type checkers.
 ```bash
 # Dependencies
 uv sync                     # Install/sync all workspace packages
-uv sync --all-packages      # Include all optional deps
+uv sync --all-packages      # Sync all packages in the workspace
 
 # Code quality
 uv run ruff check .         # Lint
