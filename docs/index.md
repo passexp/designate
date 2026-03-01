@@ -38,7 +38,7 @@ That call normalized the covariates, chose a treatment, and recorded the assignm
 
     ```bash
     export DESIGNATE_CONFIG=experiment.yaml
-    uv run uvicorn runner.src.runner.main:app --host 0.0.0.0 --port 8000
+    uv run uvicorn runner.main:app --host 0.0.0.0 --port 8000
     ```
 
     [Runner Quick Start →](quick-start/runner.md)

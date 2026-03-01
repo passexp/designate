@@ -30,10 +30,7 @@ where $q$ is the target marginal probability, $\phi$ controls the balance–rand
 ```yaml
 model:
   type: bwd
-
-balancer:
-  type: bwd
-  params:
+  hyperparameters:
     delta: 0.05  # Imbalance tolerance
     q: 0.5       # Target assignment probability
 ```
@@ -87,9 +84,6 @@ For experiments with more than two arms, BWDModel uses a binary tree of walkers.
 ```yaml
 model:
   type: bwd
-
-balancer:
-  type: multi_bwd
 ```
 
 ## BWD vs. Other Models

@@ -6,7 +6,7 @@ The designate runner exposes a REST API for participant assignment, outcome coll
 
 | Method | Path | Description |
 |--------|------|-------------|
-| POST | [`/submit-covariates`](#post-submit-covariates) | Submit covariates, receive treatment assignment |
+| POST | [`/submit-covariates`](#post-submit-covariates) | Submit covariates, start background assignment |
 | POST | [`/assign`](#post-assign) | Synchronous assignment (submit + assign in one call) |
 | GET | [`/assign-treatment/{id}`](#get-assign-treatmentid) | Wait for and return a pending assignment |
 | GET | [`/get-treatment/{id}`](#get-get-treatmentid) | Look up an existing treatment assignment |
@@ -20,7 +20,7 @@ The designate runner exposes a REST API for participant assignment, outcome coll
 
 ### POST `/submit-covariates`
 
-Submit participant covariates and receive a treatment assignment.
+Submit participant covariates and start treatment assignment in the background.
 
 **Request:**
 
@@ -31,15 +31,15 @@ Submit participant covariates and receive a treatment assignment.
 }
 ```
 
-**Response** (`200 OK`):
+**Response** (`202 Accepted`):
 
 ```json
 {
-  "participant_id": "user-001",
-  "treatment": "control",
-  "model_version": "v20260217T120000"
+  "participant_id": "user-001"
 }
 ```
+
+Assignment runs asynchronously. Use [`GET /assign-treatment/{id}`](#get-assign-treatmentid) to wait for the result.
 
 ---
 
