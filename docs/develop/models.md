@@ -1,0 +1,206 @@
+# Model System
+
+The model system is designate's primary extension point. All treatment assignment models implement the `BaseModel` interface, register themselves in a class registry, and serialize to a JSON-compatible envelope format for storage and versioning.
+
+Source files:
+
+- `designate/src/designate/models/base.py` — `BaseModel` abstract base class, `ModelMetadata`
+- `designate/src/designate/models/__init__.py` — registries, `ModelType` enum, `register_model`
+- `designate/src/designate/models/serialization.py` — envelope serialization
+
+For choosing between the built-in models from a user perspective, see [Choosing a Model](../design/models/index.md).
+
+## BaseModel Interface
+
+Every model must implement four abstract methods:
+
+```python
+class BaseModel(ABC):
+    supported_structures: ClassVar[frozenset[str]] = frozenset({"discrete"})
+
+    @abstractmethod
+    def train(self, covariates, treatments, responses=None, **kwargs) -> None: ...
+
+    @abstractmethod
+    def compute_treatment_probs(self, processed_covariates) -> dict[str, float]: ...
+
+    @abstractmethod
+    def to_dict(self) -> dict[str, Any]: ...
+
+    @classmethod
+    @abstractmethod
+    def from_dict(cls, data) -> "BaseModel": ...
+```
+
+| Method | Purpose |
+|--------|---------|
+| `train` | Batch training on historical data. Receives covariates as `dict[str, list]`, treatments as `list[str]`, and optional responses. |
+| `compute_treatment_probs` | Return a `dict[str, float]` mapping treatment labels to probabilities (must sum to 1.0) for a single participant. |
+| `to_dict` | Serialize to a JSON-compatible dict with keys `version`, `class`, `config` (hyperparameters), and `state` (learned parameters). |
+| `from_dict` | Classmethod to reconstruct a model from the dict produced by `to_dict`. |
+
+### Optional Methods
+
+**`partial_fit(covariates, treatment, response=None)`** — Online learning entry point for a single observation. The default raises `NotImplementedError`. Models that are naturally online (Thompson Sampling, BWD) should override this. `ModelUpdateService` catches `NotImplementedError` and falls back to full retrain automatically.
+
+**`assign_treatment(covariates) → AssignmentResult`** — The default implementation calls `compute_treatment_probs` and samples from the distribution. Models where assignment is inseparable from state update (e.g., BWD's random walk) should override this and raise `NotImplementedError` from `compute_treatment_probs` instead.
+
+### Class Variables
+
+**`supported_structures`** — A `frozenset[str]` declaring which treatment structures the model supports (e.g., `{"discrete"}`, `{"discrete", "factorial"}`). Defaults to `{"discrete"}`.
+
+### Metadata
+
+Every model carries a `ModelMetadata` dataclass:
+
+```python
+@dataclass
+class ModelMetadata:
+    version: str
+    trained_at: datetime
+    n_training_samples: int
+    n_features: int | None = None
+    feature_names: list[str] | None = None
+    treatment_labels: list[str] | None = None
+    model_type: str | None = None
+    hyperparameters: dict[str, Any] | None = None
+    training_metrics: dict[str, float] | None = None
+    additional_info: dict[str, Any] | None = None
+```
+
+Metadata is initialized with defaults in `BaseModel.__init__` and should be updated by the model during `train` or `partial_fit`.
+
+## Model Registry
+
+Two registries dispatch model lookup:
+
+- **`_MODEL_REGISTRY`** — maps `ModelType` enum values to classes. Used by `get_model_class()` when creating models from config.
+- **`_CLASS_REGISTRY`** — maps class name strings to classes. Used by `model_from_dict()` during deserialization.
+
+```python
+class ModelType(StrEnum):
+    FIXED_PROBABILITY = "fixed_probability"
+    THOMPSON_SAMPLING = "thompson_sampling"
+    DOUBLE_THOMPSON_SAMPLING = "double_thompson_sampling"
+    BWD = "bwd"
+    TSALLIS_INF = "tsallis_inf"
+    JOBLIB = "joblib"
+```
+
+### Registering a Custom Model
+
+```python
+from designate.models import ModelType, register_model
+
+register_model(ModelType("my_model"), MyModel)
+```
+
+`register_model` adds the class to both registries, so it can be instantiated from config (`model.type: my_model`) and deserialized from storage.
+
+## Serialization
+
+Models are serialized through a two-layer process:
+
+1. **Model layer**: `model.to_dict()` produces a dict with `version`, `class`, `config`, and `state` keys.
+2. **Envelope layer**: `serialize_model(model)` wraps the dict in a versioned envelope (see [Storage Backends](storage.md#serialization-envelope)).
+
+Deserialization reverses this:
+
+1. `deserialize_model(data)` parses the envelope, identifies the `format` and `class`.
+2. For JSON payloads, it calls `model_from_dict(payload)`.
+3. `model_from_dict` looks up the class in `_CLASS_REGISTRY` and calls `cls.from_dict(data)`.
+
+The `peek_envelope(data)` function reads envelope metadata (`format_version`, `format`, `class`) without deserializing the payload — useful for inspecting stored models.
+
+## Built-in Models
+
+| Model | Online | Assignment | Key Idea |
+|-------|--------|------------|----------|
+| `FixedProbabilityModel` | No | Probability sampling | Static probabilities, no learning |
+| `ThompsonSamplingModel` | Yes (`partial_fit`) | Probability sampling | Beta-Bernoulli posteriors, adapts to outcomes |
+| `DoubleThompsonSamplingModel` | Yes (`partial_fit`) | Probability sampling | Pairwise Beta posteriors for dueling bandits |
+| `BWDModel` | Yes (`partial_fit`) | Custom `assign_treatment` | Covariate-adaptive balance via random walk |
+| `TsallisInfModel` | Yes (`partial_fit`) | Probability sampling | Tsallis-INF for adversarial bandits |
+| `JoblibModel` | No | Probability sampling | Wraps sklearn/XGBoost models via joblib |
+
+## Adding a New Model
+
+### 1. Create the module
+
+Add a new file in `designate/src/designate/models/` (e.g., `my_model.py`):
+
+```python
+from typing import Any, ClassVar
+from designate.models.base import BaseModel
+
+class MyModel(BaseModel):
+    supported_structures: ClassVar[frozenset[str]] = frozenset({"discrete"})
+
+    def __init__(self, *, alpha: float = 1.0, seed: int | None = None) -> None:
+        super().__init__()
+        self._alpha = alpha
+        # Store hyperparameters in metadata
+        self.metadata.hyperparameters = {"alpha": alpha}
+
+    def train(self, covariates, treatments, responses=None, **kwargs) -> None:
+        # Batch training logic
+        self._is_trained = True
+        self.metadata.n_training_samples = len(treatments)
+
+    def compute_treatment_probs(self, processed_covariates) -> dict[str, float]:
+        # Return treatment probabilities
+        return {"Control": 0.5, "Treatment": 0.5}
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "version": "1",
+            "class": "MyModel",
+            "config": {"alpha": self._alpha},
+            "state": {
+                # Learned parameters go here — must be JSON-serializable
+            },
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "MyModel":
+        config = data.get("config", {})
+        model = cls(alpha=config.get("alpha", 1.0))
+        state = data.get("state", {})
+        # Restore learned state from dict
+        model._is_trained = True
+        return model
+```
+
+### 2. Register in `__init__.py`
+
+Add the import and register in both registries:
+
+```python
+from designate.models.my_model import MyModel
+
+class ModelType(StrEnum):
+    # ... existing entries ...
+    MY_MODEL = "my_model"
+
+_MODEL_REGISTRY[ModelType.MY_MODEL] = MyModel
+_CLASS_REGISTRY["MyModel"] = MyModel
+```
+
+Add `MyModel` to the `__all__` list.
+
+### 3. Add tests
+
+Create `designate/tests/test_my_model.py` covering:
+
+- Construction with default and custom hyperparameters
+- `train` on sample data, verify `is_trained()` is `True`
+- `compute_treatment_probs` returns valid probabilities (non-negative, sum to 1.0)
+- Round-trip serialization: `from_dict(model.to_dict())` produces equivalent state
+- `partial_fit` if supported (or verify it raises `NotImplementedError`)
+
+### Design Constraints
+
+- **JSON-serializable state**: `to_dict()` must return a dict that survives `json.dumps` / `json.loads`. Use base64 encoding for numpy arrays if needed.
+- **Constant memory**: Models should not store raw participant data. Store only sufficient statistics.
+- **Deterministic from seed**: If the model uses randomness, accept a `seed` parameter and use `numpy.random.Generator` for reproducibility.
+- **`class` key must match**: The `"class"` value in `to_dict()` must exactly match the class name in `_CLASS_REGISTRY`.
