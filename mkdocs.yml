@@ -38,9 +38,8 @@ nav:
 
 theme:
   name: "material"
-  font:
-    text: Fira Sans
-    code: Fira Code
+  font: false
+  custom_dir: docs/overrides
   icon:
     logo: material/flask-outline
     repo: fontawesome/brands/github
@@ -56,8 +55,13 @@ theme:
       primary: blue grey
       accent: indigo
 
+extra_css:
+  - stylesheets/fonts.css
+  - stylesheets/custom.css
+
 extra_javascript:
-  - https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js
+  - javascripts/mathjax.js
+  - https://cdn.jsdelivr.net/npm/mathjax@4/es5/tex-mml-chtml-nofont.js
 
 markdown_extensions:
   - meta
