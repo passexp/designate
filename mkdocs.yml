@@ -27,6 +27,13 @@ nav:
   - Operate:
       - Deployment: operate/deployment.md
       - API Reference: operate/api-reference.md
+  - Analysis:
+      - Getting Started: analysis/index.md
+      - Data Extraction: analysis/data.md
+      - Replay Engine: analysis/replay.md
+      - Deployment: analysis/deployment.md
+  - Develop:
+      - Contributing: develop/contributing.md
 
 theme:
   name: "material"
