@@ -9,4 +9,7 @@ window.MathJax = {
     ignoreHtmlClass: ".*|",
     processHtmlClass: "arithmatex",
   },
+  output: {
+    font: "mathjax-pagella",
+  },
 };
