@@ -134,6 +134,8 @@ class AsyncOrchestrator:
             # Save normalizer state before training so it's checkpointed
             await loop.run_in_executor(self._pool, self._assignment.save_normalizer)
             version = await loop.run_in_executor(self._pool, self._updater.train)
+            # Carry normalizer forward to the new version so load_model finds it
+            await loop.run_in_executor(self._pool, self._assignment.save_normalizer, version)
             await loop.run_in_executor(self._pool, self._assignment.load_model, version)
             logger.info("Manual train completed, model updated to %s", version)
         return version
@@ -165,6 +167,10 @@ class AsyncOrchestrator:
                         logger.info("Monitor triggered batch update")
                         version = await loop.run_in_executor(self._pool, self._updater.batch_update)
 
+                    # Carry normalizer forward to the new version
+                    await loop.run_in_executor(
+                        self._pool, self._assignment.save_normalizer, version
+                    )
                     await loop.run_in_executor(self._pool, self._assignment.load_model, version)
                     logger.info("Model updated to %s via monitor", version)
             except asyncio.CancelledError:

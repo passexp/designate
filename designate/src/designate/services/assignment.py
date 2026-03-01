@@ -225,22 +225,28 @@ class AssignmentService:
         logger.info("Assigned %s to participant %s", result, participant_id)
         return result
 
-    def save_normalizer(self) -> None:
+    def save_normalizer(self, version: str | None = None) -> None:
         """Persist the current normalizer state to storage.
 
         Supports both single-pipeline and per-covariate normalizer modes.
         Should be called after a batch of assignments to checkpoint the
         normalizer alongside the current model version.
 
+        Args:
+            version: Version to save under.  Defaults to the currently
+                loaded model version.
+
         Raises:
-            RuntimeError: If no model version is loaded.
+            RuntimeError: If no model version is loaded and *version* is
+                not provided.
         """
-        if self._model_version is None:
+        version = version or self._model_version
+        if version is None:
             msg = "No model loaded — cannot save normalizer"
             raise RuntimeError(msg)
         if self._pipeline is not None:
             self._storage.save_normalizer(
-                self._model_version,
+                version,
                 self._pipeline.to_json().encode(),
             )
         elif self._normalizers is not None:
@@ -249,10 +255,10 @@ class AssignmentService:
             blob = json.dumps(
                 {"normalizers": {name: n.to_dict() for name, n in self._normalizers.items()}}
             )
-            self._storage.save_normalizer(self._model_version, blob.encode())
+            self._storage.save_normalizer(version, blob.encode())
         else:
             return
-        logger.info("Saved normalizer state for version %s", self._model_version)
+        logger.info("Saved normalizer state for version %s", version)
 
     @property
     def model_version(self) -> str | None:
