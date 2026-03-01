@@ -72,7 +72,7 @@ That call normalized the covariates, chose a treatment, and recorded the assignm
 
     Every assignment is versioned. UTC timestamps partition training data at version boundaries, so you can trace exactly which model produced each decision.
 
-    [:octicons-arrow-right-24: Architecture](design/architecture.md)
+    [:octicons-arrow-right-24: Replay engine](analysis/replay.md)
 
 -   :material-package-variant:{ .lg .middle } __Library or API__
 
