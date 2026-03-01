@@ -6,9 +6,13 @@ covariates:
   age:
     type: numeric
     required: true
+    normalization:
+      method: standard
   score:
     type: numeric
     required: true
+    normalization:
+      method: standard
 
 treatments:
   labels:
