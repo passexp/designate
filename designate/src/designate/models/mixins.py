@@ -11,6 +11,10 @@ non-JSON-serializable objects (sklearn estimators, etc.).
 **EpsGreedyMixin** — turns deterministic treatment scores into an
 epsilon-greedy randomised policy.
 
+**BootstrapTSMixin** — Bootstrap Thompson Sampling via Gamma(1, 1) online
+reweighting (Eckles & Kaptein, 2014).  Maintains *B* bootstrap replicas and
+provides ``compute_treatment_probs``, ``partial_fit``, and ``train``.
+
 Requires the ``joblib`` optional dependency for ``JoblibMixin``::
 
     pip install designate-core[joblib]
@@ -23,6 +27,8 @@ import io
 import logging
 import warnings
 from typing import Any, ClassVar
+
+import numpy as np
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +71,166 @@ class EpsGreedyMixin:
         probs = {t: epsilon / n for t in scores}
         probs[best] += 1.0 - epsilon
         return probs
+
+
+class BootstrapTSMixin:
+    """Bootstrap Thompson Sampling via Gamma(1, 1) online reweighting.
+
+    Implements the online bootstrap procedure from Eckles & Kaptein (2014,
+    arXiv:1410.4009) as a composable mixin.  The mixin maintains *B*
+    bootstrap replicas of the model state.  On each observation every
+    replica receives the same data point reweighted by an independent
+    Gamma(1, 1) draw (equivalent to Exponential(1)).  For arm selection a
+    single replica is drawn uniformly at random and its point estimates
+    determine treatment probabilities.
+
+    Using a single shared replica for all arms (rather than independent
+    per-arm draws) keeps comparisons coherent for models where treatment
+    effects are estimated jointly — S-learners, X-learners, and similar
+    shared-parameter models.  T-learners and classic per-arm bandits also
+    work correctly under this scheme.
+
+    Subclasses must
+    ~~~~~~~~~~~~~~~~
+
+    - Set ``self.n_replicas`` (``int``, the number of bootstrap copies *B*)
+      in ``__init__``.
+    - Set ``self._rng`` (``numpy.random.Generator``) in ``__init__``.
+    - Implement :meth:`score_replica` returning point estimates per treatment
+      for a given replica index.
+    - Implement :meth:`update_replica` to update one replica's state with a
+      weighted observation.
+    - Implement :meth:`init_replicas` to (re-)initialise all replica state
+      (called at the start of :meth:`train`).
+
+    The mixin provides
+    ~~~~~~~~~~~~~~~~~~~
+
+    - :meth:`compute_treatment_probs` — counts wins across all *B* replicas.
+    - :meth:`partial_fit` — draws Gamma(1, 1) weights and distributes the
+      observation to every replica.
+    - :meth:`train` — resets replicas via :meth:`init_replicas`, then
+      replays the batch through :meth:`partial_fit`.
+    """
+
+    # -- Subclass contract ------------------------------------------------
+
+    def score_replica(
+        self, processed_covariates: dict[str, Any], replica_idx: int
+    ) -> dict[str, float]:
+        """Return point estimates for each treatment under replica *replica_idx*.
+
+        Higher values indicate better treatments.  Subclasses **must**
+        override this method.
+        """
+        raise NotImplementedError("Subclass must implement score_replica()")
+
+    def update_replica(
+        self,
+        replica_idx: int,
+        covariates: dict[str, Any],
+        treatment: str,
+        response: Any,
+        weight: float,
+    ) -> None:
+        """Update *replica_idx* with a single Gamma-reweighted observation.
+
+        Subclasses **must** override this method.
+        """
+        raise NotImplementedError("Subclass must implement update_replica()")
+
+    def init_replicas(self) -> None:
+        """(Re-)initialise all replica state.
+
+        Called at the start of :meth:`train` to reset replicas before
+        replaying the batch.  Subclasses **must** override this method.
+        """
+        raise NotImplementedError("Subclass must implement init_replicas()")
+
+    # -- Mixin-provided methods -------------------------------------------
+
+    def compute_treatment_probs(self, processed_covariates: dict[str, Any]) -> dict[str, float]:
+        """Count the fraction of replicas for which each arm is best.
+
+        For each of the *B* replicas, the arm with the highest
+        :meth:`score_replica` value is declared the winner.  The returned
+        probabilities are the fraction of replicas won by each arm,
+        ensuring all arms appear in the output (possibly with probability
+        zero).
+        """
+        n_replicas: int = self.n_replicas  # type: ignore[attr-defined]
+        rng: np.random.Generator = self._rng  # type: ignore[attr-defined]
+
+        # Draw a single random permutation of replicas so that ties are
+        # broken by replica ordering (arbitrary but deterministic per call).
+        replica_order = rng.permutation(n_replicas)
+
+        # Collect scores from every replica.
+        all_arms: list[str] | None = None
+        counts: dict[str, int] = {}
+        for b in replica_order:
+            scores = self.score_replica(processed_covariates, int(b))
+            if all_arms is None:
+                all_arms = list(scores.keys())
+                counts = {arm: 0 for arm in all_arms}
+            best = max(scores, key=scores.__getitem__)
+            counts[best] += 1
+
+        if all_arms is None:
+            raise ValueError("score_replica() returned an empty dict")
+
+        return {arm: counts[arm] / n_replicas for arm in all_arms}
+
+    def partial_fit(
+        self,
+        covariates: dict[str, Any],
+        treatment: str,
+        response: Any = None,
+    ) -> None:
+        """Update every replica with a Gamma(1, 1)-reweighted observation.
+
+        Each replica draws an independent weight from Gamma(1, 1) =
+        Exponential(1) and receives the observation scaled by that weight.
+        """
+        n_replicas: int = self.n_replicas  # type: ignore[attr-defined]
+        rng: np.random.Generator = self._rng  # type: ignore[attr-defined]
+
+        weights = rng.standard_exponential(size=n_replicas)
+        for b in range(n_replicas):
+            self.update_replica(b, covariates, treatment, response, float(weights[b]))
+
+        self.metadata.n_training_samples += 1  # type: ignore[attr-defined]
+        self._is_trained = True
+
+    def train(
+        self,
+        covariates: dict[str, list[Any]],
+        treatments: list[str],
+        responses: list[Any] | None = None,
+        **kwargs: Any,
+    ) -> None:
+        """Batch training via sequential online bootstrap updates.
+
+        Calls :meth:`init_replicas` to reset state, then replays each
+        observation through :meth:`partial_fit` with Gamma reweighting.
+        """
+        if responses is None:
+            raise ValueError("BootstrapTSMixin requires response data for training")
+        if len(treatments) != len(responses):
+            msg = f"treatments ({len(treatments)}) and responses ({len(responses)}) length mismatch"
+            raise ValueError(msg)
+
+        self.init_replicas()
+
+        # Build per-observation covariate dicts from the batch format.
+        n = len(treatments)
+        cov_keys = list(covariates.keys())
+        for i in range(n):
+            obs_covariates = {k: covariates[k][i] for k in cov_keys}
+            self.partial_fit(obs_covariates, treatments[i], responses[i])
+
+        self.metadata.n_training_samples = n  # type: ignore[attr-defined]
+        self._is_trained = True
 
 
 class JoblibMixin:
