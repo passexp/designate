@@ -59,7 +59,7 @@ class EpsGreedyMixin:
         if not scores:
             raise ValueError("score_treatments() returned an empty dict")
 
-        best = max(scores, key=scores.get)
+        best = max(scores, key=scores.__getitem__)
         n = len(scores)
         epsilon: float = self.epsilon  # type: ignore[attr-defined]
         probs = {t: epsilon / n for t in scores}
