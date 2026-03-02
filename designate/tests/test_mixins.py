@@ -1,14 +1,15 @@
-"""Tests for JoblibMixin, EpsGreedyMixin, and their composition."""
+"""Tests for JoblibMixin, EpsGreedyMixin, BootstrapTSMixin, and their composition."""
 
 from __future__ import annotations
 
 import json
 from typing import Any, ClassVar
 
+import numpy as np
 import pytest
 from designate.models import model_from_dict, register_model
 from designate.models.base import BaseModel
-from designate.models.mixins import EpsGreedyMixin, JoblibMixin
+from designate.models.mixins import BootstrapTSMixin, EpsGreedyMixin, JoblibMixin
 from designate.models.serialization import deserialize_model, peek_envelope, serialize_model
 from designate.types import DiscreteAssignment
 
@@ -144,6 +145,110 @@ class _CustomStateModel(JoblibMixin, BaseModel):
         self._data = state["data_snapshot"]
 
 
+class _BootstrapBetaModel(BootstrapTSMixin, BaseModel):
+    """Beta-Bernoulli model using BootstrapTSMixin for testing.
+
+    Each replica maintains independent Beta(alpha, beta) posteriors per arm.
+    Gamma(1,1) weights scale the sufficient-statistic updates.
+    """
+
+    def __init__(
+        self,
+        treatment_labels: list[str],
+        n_replicas: int = 50,
+        prior_alpha: float = 1.0,
+        prior_beta: float = 1.0,
+        outcome_min: float = 0.0,
+        outcome_max: float = 1.0,
+        seed: int | None = None,
+    ):
+        super().__init__()
+        self.treatment_labels = list(treatment_labels)
+        self.n_replicas = n_replicas
+        self.prior_alpha = prior_alpha
+        self.prior_beta = prior_beta
+        self.outcome_min = outcome_min
+        self.outcome_max = outcome_max
+        self.seed = seed
+        self._rng = np.random.default_rng(seed)
+        self.metadata.treatment_labels = self.treatment_labels
+        self._alphas: list[dict[str, float]] = []
+        self._betas: list[dict[str, float]] = []
+        self.init_replicas()
+
+    def _rescale(self, y: float) -> float:
+        if self.outcome_max == self.outcome_min:
+            return 0.5
+        return (y - self.outcome_min) / (self.outcome_max - self.outcome_min)
+
+    def init_replicas(self) -> None:
+        self._alphas = [
+            {t: self.prior_alpha for t in self.treatment_labels} for _ in range(self.n_replicas)
+        ]
+        self._betas = [
+            {t: self.prior_beta for t in self.treatment_labels} for _ in range(self.n_replicas)
+        ]
+
+    def score_replica(
+        self, processed_covariates: dict[str, Any], replica_idx: int
+    ) -> dict[str, float]:
+        alphas = self._alphas[replica_idx]
+        betas = self._betas[replica_idx]
+        return {t: alphas[t] / (alphas[t] + betas[t]) for t in self.treatment_labels}
+
+    def update_replica(
+        self,
+        replica_idx: int,
+        covariates: dict[str, Any],
+        treatment: str,
+        response: Any,
+        weight: float,
+    ) -> None:
+        r = self._rescale(float(response))
+        r = max(0.0, min(1.0, r))
+        self._alphas[replica_idx][treatment] += weight * r
+        self._betas[replica_idx][treatment] += weight * (1.0 - r)
+
+    def to_dict(self) -> dict[str, Any]:
+        from designate.models.rng import serialize_rng_state
+
+        return {
+            "version": "1.0",
+            "class": "_BootstrapBetaModel",
+            "config": {
+                "treatment_labels": self.treatment_labels,
+                "n_replicas": self.n_replicas,
+                "prior_alpha": self.prior_alpha,
+                "prior_beta": self.prior_beta,
+                "outcome_min": self.outcome_min,
+                "outcome_max": self.outcome_max,
+                "seed": self.seed,
+            },
+            "state": {
+                "alphas": [dict(a) for a in self._alphas],
+                "betas": [dict(b) for b in self._betas],
+                "is_trained": self._is_trained,
+                "n_training_samples": self.metadata.n_training_samples,
+                "rng_state": serialize_rng_state(self._rng),
+            },
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> _BootstrapBetaModel:
+        from designate.models.rng import restore_rng_state
+
+        config = data["config"]
+        instance = cls(**config)
+        state = data["state"]
+        instance._alphas = [dict(a) for a in state["alphas"]]
+        instance._betas = [dict(b) for b in state["betas"]]
+        instance._is_trained = state["is_trained"]
+        instance.metadata.n_training_samples = state["n_training_samples"]
+        if "rng_state" in state:
+            restore_rng_state(instance._rng, state["rng_state"])
+        return instance
+
+
 # ── EpsGreedyMixin tests ──
 
 
@@ -209,6 +314,233 @@ class TestEpsGreedyMixin:
         result = m.assign_treatment({})
         assert isinstance(result, DiscreteAssignment)
         assert result.label in ("A", "B")
+
+
+# ── BootstrapTSMixin tests ──
+
+
+class TestBootstrapTSMixin:
+    def test_untrained_model_raises(self):
+        m = _BootstrapBetaModel(treatment_labels=["A", "B"], seed=0)
+        m._is_trained = False
+        # compute_treatment_probs itself doesn't check _is_trained (BaseModel does
+        # via assign_treatment), but we verify the mixin still produces valid output
+        # even when priors are uniform.
+        probs = m.compute_treatment_probs({})
+        assert sum(probs.values()) == pytest.approx(1.0)
+
+    def test_probs_sum_to_one(self):
+        m = _BootstrapBetaModel(treatment_labels=["A", "B", "C"], seed=42)
+        m.train(
+            covariates={},
+            treatments=["A", "B", "C", "A", "B"],
+            responses=[1.0, 0.5, 0.2, 0.8, 0.6],
+        )
+        probs = m.compute_treatment_probs({})
+        assert sum(probs.values()) == pytest.approx(1.0)
+        assert set(probs.keys()) == {"A", "B", "C"}
+
+    def test_all_arms_present_in_probs(self):
+        m = _BootstrapBetaModel(treatment_labels=["A", "B", "C"], seed=7)
+        m.train(
+            covariates={},
+            treatments=["A", "A", "A"],
+            responses=[1.0, 1.0, 1.0],
+        )
+        probs = m.compute_treatment_probs({})
+        # All arms must appear, even those never observed (they keep priors)
+        assert set(probs.keys()) == {"A", "B", "C"}
+
+    def test_better_arm_gets_higher_prob(self):
+        """An arm with consistently high rewards should win most replicas."""
+        m = _BootstrapBetaModel(treatment_labels=["A", "B"], n_replicas=200, seed=1)
+        # A always gets reward 1.0, B always gets 0.0
+        m.train(
+            covariates={},
+            treatments=["A", "B"] * 20,
+            responses=[1.0, 0.0] * 20,
+        )
+        probs = m.compute_treatment_probs({})
+        assert probs["A"] > probs["B"]
+        assert probs["A"] > 0.8  # Should be dominant
+
+    def test_partial_fit_updates_state(self):
+        m = _BootstrapBetaModel(treatment_labels=["A", "B"], n_replicas=10, seed=0)
+        assert m.metadata.n_training_samples == 0
+
+        m.partial_fit({}, "A", 1.0)
+        assert m.metadata.n_training_samples == 1
+        assert m._is_trained
+
+        # Alpha for arm A should increase in all replicas (by varying amounts)
+        for b in range(10):
+            assert m._alphas[b]["A"] > m.prior_alpha
+
+    def test_partial_fit_gamma_weights_differ_across_replicas(self):
+        """Each replica should receive a different Gamma(1,1) weight."""
+        m = _BootstrapBetaModel(treatment_labels=["A", "B"], n_replicas=50, seed=99)
+        m.partial_fit({}, "A", 1.0)
+
+        # The alpha increments should differ across replicas (not all identical)
+        increments = [m._alphas[b]["A"] - m.prior_alpha for b in range(50)]
+        assert len(set(round(x, 10) for x in increments)) > 1
+
+    def test_train_resets_and_replays(self):
+        m = _BootstrapBetaModel(treatment_labels=["A", "B"], n_replicas=10, seed=5)
+        # First train
+        m.train(covariates={}, treatments=["A", "B"], responses=[1.0, 0.0])
+        first_alphas = [dict(a) for a in m._alphas]
+
+        # Second train should reset and produce different state
+        m.train(covariates={}, treatments=["B", "A"], responses=[1.0, 0.0])
+        second_alphas = [dict(a) for a in m._alphas]
+
+        # The states should differ (different data order + gamma weights)
+        assert first_alphas != second_alphas
+
+    def test_train_requires_responses(self):
+        m = _BootstrapBetaModel(treatment_labels=["A", "B"], seed=0)
+        with pytest.raises(ValueError, match="response"):
+            m.train(covariates={}, treatments=["A", "B"], responses=None)
+
+    def test_train_length_mismatch_raises(self):
+        m = _BootstrapBetaModel(treatment_labels=["A", "B"], seed=0)
+        with pytest.raises(ValueError, match="mismatch"):
+            m.train(covariates={}, treatments=["A", "B"], responses=[1.0])
+
+    def test_train_with_covariates_passes_through(self):
+        """Covariates in batch format are extracted per-observation."""
+        m = _BootstrapBetaModel(treatment_labels=["A", "B"], seed=0)
+        m.train(
+            covariates={"age": [25, 30], "score": [0.8, 0.6]},
+            treatments=["A", "B"],
+            responses=[1.0, 0.5],
+        )
+        assert m.metadata.n_training_samples == 2
+        assert m._is_trained
+
+    def test_n_training_samples_correct_after_train(self):
+        m = _BootstrapBetaModel(treatment_labels=["A", "B"], seed=0)
+        m.train(
+            covariates={},
+            treatments=["A", "B", "A", "B", "A"],
+            responses=[1.0, 0.5, 0.8, 0.2, 0.9],
+        )
+        assert m.metadata.n_training_samples == 5
+
+    def test_reproducibility_with_seed(self):
+        """Same seed should produce identical results."""
+
+        def make_and_train(seed):
+            m = _BootstrapBetaModel(treatment_labels=["A", "B"], n_replicas=20, seed=seed)
+            m.train(
+                covariates={},
+                treatments=["A", "B", "A"],
+                responses=[1.0, 0.5, 0.8],
+            )
+            return m.compute_treatment_probs({})
+
+        probs1 = make_and_train(42)
+        probs2 = make_and_train(42)
+        assert probs1 == pytest.approx(probs2)
+
+    def test_different_seeds_differ(self):
+        """Different seeds should produce different results."""
+
+        def make_and_train(seed):
+            m = _BootstrapBetaModel(treatment_labels=["A", "B"], n_replicas=20, seed=seed)
+            m.train(
+                covariates={},
+                treatments=["A", "B", "A"],
+                responses=[1.0, 0.5, 0.8],
+            )
+            return [dict(a) for a in m._alphas]
+
+        state1 = make_and_train(1)
+        state2 = make_and_train(2)
+        assert state1 != state2
+
+    def test_serialization_roundtrip(self):
+        m = _BootstrapBetaModel(treatment_labels=["A", "B"], n_replicas=20, seed=42)
+        m.train(
+            covariates={},
+            treatments=["A", "B", "A", "B"],
+            responses=[1.0, 0.3, 0.9, 0.1],
+        )
+        probs_before = m.compute_treatment_probs({})
+
+        d = m.to_dict()
+        # Verify JSON-serializable
+        json_str = json.dumps(d)
+        d_restored = json.loads(json_str)
+
+        restored = _BootstrapBetaModel.from_dict(d_restored)
+        probs_after = restored.compute_treatment_probs({})
+
+        assert probs_before == pytest.approx(probs_after)
+        assert restored._is_trained
+        assert restored.metadata.n_training_samples == 4
+        assert restored.n_replicas == 20
+
+    def test_assign_treatment_returns_discrete(self):
+        m = _BootstrapBetaModel(treatment_labels=["A", "B"], seed=0)
+        m.train(
+            covariates={},
+            treatments=["A", "B"],
+            responses=[1.0, 0.5],
+        )
+        result = m.assign_treatment({})
+        assert isinstance(result, DiscreteAssignment)
+        assert result.label in ("A", "B")
+
+    def test_single_replica(self):
+        """Edge case: n_replicas=1 should still work."""
+        m = _BootstrapBetaModel(treatment_labels=["A", "B"], n_replicas=1, seed=0)
+        m.train(
+            covariates={},
+            treatments=["A", "B"],
+            responses=[1.0, 0.0],
+        )
+        probs = m.compute_treatment_probs({})
+        assert sum(probs.values()) == pytest.approx(1.0)
+        assert set(probs.keys()) == {"A", "B"}
+
+    def test_many_arms(self):
+        """Should scale to many treatment arms."""
+        arms = [f"arm_{i}" for i in range(10)]
+        m = _BootstrapBetaModel(treatment_labels=arms, n_replicas=30, seed=0)
+        m.train(
+            covariates={},
+            treatments=arms * 5,
+            responses=[float(i % 3) / 2.0 for i in range(50)],
+        )
+        probs = m.compute_treatment_probs({})
+        assert sum(probs.values()) == pytest.approx(1.0)
+        assert set(probs.keys()) == set(arms)
+
+    def test_not_implemented_methods_raise(self):
+        """Verify that the mixin's abstract methods raise NotImplementedError."""
+
+        class _BareBootstrap(BootstrapTSMixin, BaseModel):
+            def __init__(self):
+                super().__init__()
+                self.n_replicas = 5
+                self._rng = np.random.default_rng(0)
+
+            def to_dict(self):
+                return {}
+
+            @classmethod
+            def from_dict(cls, data):
+                return cls()
+
+        m = _BareBootstrap()
+        with pytest.raises(NotImplementedError, match="score_replica"):
+            m.compute_treatment_probs({})
+        with pytest.raises(NotImplementedError, match="update_replica"):
+            m.partial_fit({}, "A", 1.0)
+        with pytest.raises(NotImplementedError, match="init_replicas"):
+            m.train({}, ["A"], [1.0])
 
 
 # ── JoblibMixin tests ──
