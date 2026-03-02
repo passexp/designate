@@ -7,7 +7,7 @@ from designate.models.base import BaseModel, ModelMetadata
 from designate.models.bwd_model import BWDModel
 from designate.models.dts import DoubleThompsonSamplingModel
 from designate.models.fixed import FixedProbabilityModel
-from designate.models.mixins import EpsGreedyMixin, JoblibMixin
+from designate.models.mixins import BootstrapTSMixin, EpsGreedyMixin, JoblibMixin
 from designate.models.serialization import deserialize_model, peek_envelope, serialize_model
 from designate.models.thompson_sampling import ThompsonSamplingModel
 from designate.models.tsallis_inf import TsallisInfModel
@@ -97,6 +97,7 @@ def model_from_dict(data: dict[str, Any]) -> BaseModel:
 __all__ = [
     "BWDModel",
     "BaseModel",
+    "BootstrapTSMixin",
     "DoubleThompsonSamplingModel",
     "EpsGreedyMixin",
     "FixedProbabilityModel",

@@ -7,9 +7,10 @@ Designate's mixin system lets you build custom assignment models from composable
 | Mixin | What it provides | What you implement |
 |-------|------------------|--------------------|
 | `EpsGreedyMixin` | `compute_treatment_probs` (epsilon-greedy exploration) | `score_treatments(covariates) → dict[str, float]`, `self.epsilon` |
+| `BootstrapTSMixin` | `compute_treatment_probs`, `partial_fit`, `train` (Bootstrap Thompson Sampling) | `score_replica(covariates, idx)`, `update_replica(idx, covariates, treatment, response, weight)`, `init_replicas()` |
 | `JoblibMixin` | `to_dict` / `from_dict` (joblib serialization) | `get_config() → dict`, `_joblib_state_attributes` class var |
 
-You can use one or both. Combine them via multiple inheritance with `BaseModel` always last:
+You can use one or combine them. Combine via multiple inheritance with `BaseModel` always last:
 
 ```python
 class MyModel(JoblibMixin, EpsGreedyMixin, BaseModel):
@@ -124,6 +125,130 @@ register_model("rf_eps_greedy", RFEpsGreedy)  # type: ignore[arg-type]
 | `score_treatments` | Return `dict[str, float]` of predicted outcomes per treatment (higher = better) |
 | `get_config` | Return JSON dict of constructor kwargs for skeleton reconstruction |
 
+## Example: Beta-Bernoulli with Bootstrap Thompson Sampling
+
+This model maintains *B* bootstrap replicas of Beta posteriors per arm. Each replica receives Gamma-reweighted updates, creating diversity without storing historical data. The mixin handles exploration, online updates, and batch training.
+
+```python
+from typing import Any
+
+import numpy as np
+
+from designate.models import register_model
+from designate.models.base import BaseModel
+from designate.models.mixins import BootstrapTSMixin
+from designate.models.rng import restore_rng_state, serialize_rng_state
+
+
+class BootstrapBeta(BootstrapTSMixin, BaseModel):
+    """Beta-Bernoulli model with Bootstrap Thompson Sampling."""
+
+    def __init__(
+        self,
+        treatment_labels: list[str] | None = None,
+        n_replicas: int = 100,
+        prior_alpha: float = 1.0,
+        prior_beta: float = 1.0,
+        outcome_min: float = 0.0,
+        outcome_max: float = 1.0,
+        seed: int | None = None,
+    ):
+        super().__init__()
+        self.treatment_labels = list(treatment_labels or [])
+        self.n_replicas = n_replicas
+        self.prior_alpha = prior_alpha
+        self.prior_beta = prior_beta
+        self.outcome_min = outcome_min
+        self.outcome_max = outcome_max
+        self.seed = seed
+        self._rng = np.random.default_rng(seed)
+        self.metadata.treatment_labels = self.treatment_labels
+        self._alphas: list[dict[str, float]] = []
+        self._betas: list[dict[str, float]] = []
+        self.init_replicas()
+
+    def init_replicas(self) -> None:
+        self._alphas = [
+            {t: self.prior_alpha for t in self.treatment_labels}
+            for _ in range(self.n_replicas)
+        ]
+        self._betas = [
+            {t: self.prior_beta for t in self.treatment_labels}
+            for _ in range(self.n_replicas)
+        ]
+
+    def score_replica(
+        self, processed_covariates: dict[str, Any], replica_idx: int
+    ) -> dict[str, float]:
+        a = self._alphas[replica_idx]
+        b = self._betas[replica_idx]
+        return {t: a[t] / (a[t] + b[t]) for t in self.treatment_labels}
+
+    def update_replica(
+        self, replica_idx: int, covariates: dict[str, Any],
+        treatment: str, response: Any, weight: float,
+    ) -> None:
+        r = (float(response) - self.outcome_min) / (self.outcome_max - self.outcome_min)
+        r = max(0.0, min(1.0, r))
+        self._alphas[replica_idx][treatment] += weight * r
+        self._betas[replica_idx][treatment] += weight * (1.0 - r)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "version": "1.0",
+            "class": "BootstrapBeta",
+            "config": {
+                "treatment_labels": self.treatment_labels,
+                "n_replicas": self.n_replicas,
+                "prior_alpha": self.prior_alpha,
+                "prior_beta": self.prior_beta,
+                "outcome_min": self.outcome_min,
+                "outcome_max": self.outcome_max,
+                "seed": self.seed,
+            },
+            "state": {
+                "alphas": self._alphas,
+                "betas": self._betas,
+                "is_trained": self._is_trained,
+                "n_training_samples": self.metadata.n_training_samples,
+                "rng_state": serialize_rng_state(self._rng),
+            },
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "BootstrapBeta":
+        instance = cls(**data["config"])
+        state = data["state"]
+        instance._alphas = state["alphas"]
+        instance._betas = state["betas"]
+        instance._is_trained = state["is_trained"]
+        instance.metadata.n_training_samples = state["n_training_samples"]
+        if "rng_state" in state:
+            restore_rng_state(instance._rng, state["rng_state"])
+        return instance
+
+
+register_model("bootstrap_beta", BootstrapBeta)  # type: ignore[arg-type]
+```
+
+### What you get for free
+
+- **Exploration**: `BootstrapTSMixin` generates Gamma-reweighted replicas and computes assignment probabilities from replica wins — no manual bookkeeping.
+- **Online updates**: `partial_fit` works immediately — no need to store history or retrain.
+- **Batch training**: `train` resets replicas and replays observations through `partial_fit`.
+- **Assignment**: `BaseModel.assign_treatment` samples from the probability distribution.
+- **Constant memory**: Each replica holds only sufficient statistics (alpha, beta per arm), not historical data.
+
+### What you implement
+
+| Method / attribute | Purpose |
+|--------------------|---------|
+| `__init__` | Set `self.n_replicas`, `self._rng`, call `super().__init__()`, store hyperparameters |
+| `init_replicas` | Allocate or reset all replica state to priors |
+| `score_replica` | Return `dict[str, float]` of point estimates from a single replica (higher = better) |
+| `update_replica` | Update one replica's sufficient statistics with a weighted observation |
+| `to_dict` / `from_dict` | Serialize and restore replica state (JSON-serializable by design) |
+
 ## How the Mixins Work
 
 ### EpsGreedyMixin
@@ -134,6 +259,18 @@ Given your `score_treatments` output, `compute_treatment_probs` returns:
 - **All other treatments**: probability `epsilon / K`
 
 where K is the number of treatments. When `epsilon=0` the policy is purely greedy; when `epsilon=1` it is uniform random.
+
+### BootstrapTSMixin
+
+Implements the online bootstrap procedure from [Eckles & Kaptein (2014)](https://arxiv.org/abs/1410.4009). Maintains *B* bootstrap replicas of the model state. On each observation, every replica receives the data point reweighted by an independent $\text{Gamma}(1, 1) = \text{Exponential}(1)$ draw.
+
+**`compute_treatment_probs(covariates)`** calls `score_replica` on every replica, finds each replica's best arm, and returns the fraction of replicas won by each arm as probabilities.
+
+**`partial_fit(covariates, treatment, response)`** draws *B* independent $\text{Gamma}(1, 1)$ weights and calls `update_replica(b, covariates, treatment, response, weight)` for each replica *b*.
+
+**`train(covariates, treatments, responses)`** resets all replicas via `init_replicas()`, then replays every observation through `partial_fit`.
+
+Uses a single shared replica for all arms per assignment (rather than independent per-arm draws), keeping comparisons coherent for S-learners, X-learners, and other shared-parameter models. T-learners and classic per-arm bandits also work correctly under this scheme.
 
 ### JoblibMixin
 

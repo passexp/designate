@@ -133,8 +133,9 @@ Mixins let you compose serialization and exploration policy:
 
 ```python
 from designate.models.base import BaseModel
-from designate.models.mixins import EpsGreedyMixin, JoblibMixin
+from designate.models.mixins import BootstrapTSMixin, EpsGreedyMixin, JoblibMixin
 
+# Epsilon-greedy with joblib serialization
 class RFEpsGreedy(JoblibMixin, EpsGreedyMixin, BaseModel):
     _joblib_state_attributes = ("_model",)
 
@@ -151,6 +152,23 @@ class RFEpsGreedy(JoblibMixin, EpsGreedyMixin, BaseModel):
 
     def get_config(self):
         return {"treatment_labels": ..., "epsilon": ...}
+
+# Bootstrap Thompson Sampling (Eckles & Kaptein, 2014)
+class BootstrapBeta(BootstrapTSMixin, BaseModel):
+    def __init__(self, treatment_labels, n_replicas=100, seed=None, ...):
+        super().__init__()
+        self.n_replicas = n_replicas
+        self._rng = np.random.default_rng(seed)
+        ...
+
+    def score_replica(self, covariates, replica_idx):
+        ...  # point estimates from one replica
+
+    def update_replica(self, replica_idx, covariates, treatment, response, weight):
+        ...  # weighted update to one replica
+
+    def init_replicas(self):
+        ...  # reset all replicas to priors
 ```
 
 ### From scratch (JSON-serializable state)
