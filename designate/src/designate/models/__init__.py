@@ -7,7 +7,7 @@ from designate.models.base import BaseModel, ModelMetadata
 from designate.models.bwd_model import BWDModel
 from designate.models.dts import DoubleThompsonSamplingModel
 from designate.models.fixed import FixedProbabilityModel
-from designate.models.joblib_model import JoblibModel
+from designate.models.mixins import EpsGreedyMixin, JoblibMixin
 from designate.models.serialization import deserialize_model, peek_envelope, serialize_model
 from designate.models.thompson_sampling import ThompsonSamplingModel
 from designate.models.tsallis_inf import TsallisInfModel
@@ -20,7 +20,6 @@ class ModelType(StrEnum):
     DOUBLE_THOMPSON_SAMPLING = "double_thompson_sampling"
     THOMPSON_SAMPLING = "thompson_sampling"
     BWD = "bwd"
-    JOBLIB = "joblib"
     TSALLIS_INF = "tsallis_inf"
 
 
@@ -29,7 +28,6 @@ _MODEL_REGISTRY: dict[ModelType, type[BaseModel]] = {
     ModelType.DOUBLE_THOMPSON_SAMPLING: DoubleThompsonSamplingModel,
     ModelType.THOMPSON_SAMPLING: ThompsonSamplingModel,
     ModelType.BWD: BWDModel,
-    ModelType.JOBLIB: JoblibModel,
     ModelType.TSALLIS_INF: TsallisInfModel,
 }
 
@@ -39,7 +37,6 @@ _CLASS_REGISTRY: dict[str, type[BaseModel]] = {
     "DoubleThompsonSamplingModel": DoubleThompsonSamplingModel,
     "ThompsonSamplingModel": ThompsonSamplingModel,
     "BWDModel": BWDModel,
-    "JoblibModel": JoblibModel,
     "TsallisInfModel": TsallisInfModel,
 }
 
@@ -101,8 +98,9 @@ __all__ = [
     "BWDModel",
     "BaseModel",
     "DoubleThompsonSamplingModel",
+    "EpsGreedyMixin",
     "FixedProbabilityModel",
-    "JoblibModel",
+    "JoblibMixin",
     "ModelMetadata",
     "ModelType",
     "ThompsonSamplingModel",
