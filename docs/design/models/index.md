@@ -39,3 +39,5 @@ class BaseModel(ABC):
 ```
 
 Custom models can be registered via `register_model(ModelType("name"), MyModelClass)`.
+
+**Need a model not listed here?** Designate's [mixin system](../../develop/custom-models.md) lets you build custom models by composing serialization and exploration policy. For example, you can wrap an sklearn random forest with epsilon-greedy exploration in under 50 lines of code.

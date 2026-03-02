@@ -51,6 +51,8 @@ def serialize_model(model: BaseModel) -> bytes:
     }
     if fmt != SerializationFormat.JSON:
         envelope["config"] = model_dict.get("config", {})
+        if "state" in model_dict:
+            envelope["state"] = model_dict["state"]
     return json.dumps(envelope).encode()
 
 
@@ -85,12 +87,14 @@ def _decode_envelope(envelope: dict[str, Any]) -> BaseModel:
         return model_from_dict(envelope["payload"])
 
     if fmt == SerializationFormat.JOBLIB:
-        # Reconstruct the dict that JoblibModel.from_dict expects
-        data = {
+        # Reconstruct the dict that JoblibMixin.from_dict expects
+        data: dict[str, Any] = {
             "class": envelope["class"],
             "config": envelope.get("config", {}),
             "payload": envelope["payload"],
         }
+        if "state" in envelope:
+            data["state"] = envelope["state"]
         return model_from_dict(data)
 
     msg = f"Unsupported envelope format: {fmt!r}. Supported: {list(SerializationFormat)}."
