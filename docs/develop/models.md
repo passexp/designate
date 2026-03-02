@@ -84,7 +84,6 @@ class ModelType(StrEnum):
     DOUBLE_THOMPSON_SAMPLING = "double_thompson_sampling"
     BWD = "bwd"
     TSALLIS_INF = "tsallis_inf"
-    JOBLIB = "joblib"
 ```
 
 ### Registering a Custom Model
@@ -121,11 +120,44 @@ The `peek_envelope(data)` function reads envelope metadata (`format_version`, `f
 | `DoubleThompsonSamplingModel` | Yes (`partial_fit`) | Probability sampling | Pairwise Beta posteriors for dueling bandits |
 | `BWDModel` | Yes (`partial_fit`) | Custom `assign_treatment` | Covariate-adaptive balance via random walk |
 | `TsallisInfModel` | Yes (`partial_fit`) | Probability sampling | Tsallis-INF for adversarial bandits |
-| `JoblibModel` | No | Probability sampling | Wraps sklearn/XGBoost models via joblib |
 
 ## Adding a New Model
 
-### 1. Create the module
+There are two approaches depending on whether your model state is JSON-serializable.
+
+### Using mixins (recommended for third-party models)
+
+If your model wraps a non-JSON-serializable object (e.g., an sklearn estimator), use the **mixin system**. See the full guide: [Custom Models](custom-models.md).
+
+Mixins let you compose serialization and exploration policy:
+
+```python
+from designate.models.base import BaseModel
+from designate.models.mixins import EpsGreedyMixin, JoblibMixin
+
+class RFEpsGreedy(JoblibMixin, EpsGreedyMixin, BaseModel):
+    _joblib_state_attributes = ("_model",)
+
+    def __init__(self, treatment_labels, epsilon=0.1, ...):
+        super().__init__()
+        self.epsilon = epsilon
+        ...
+
+    def score_treatments(self, processed_covariates):
+        ...  # deterministic prediction
+
+    def train(self, covariates, treatments, responses=None, **kwargs):
+        ...  # fit the model
+
+    def get_config(self):
+        return {"treatment_labels": ..., "epsilon": ...}
+```
+
+### From scratch (JSON-serializable state)
+
+For models whose state can be fully represented in JSON:
+
+#### 1. Create the module
 
 Add a new file in `designate/src/designate/models/` (e.g., `my_model.py`):
 
@@ -139,39 +171,32 @@ class MyModel(BaseModel):
     def __init__(self, *, alpha: float = 1.0, seed: int | None = None) -> None:
         super().__init__()
         self._alpha = alpha
-        # Store hyperparameters in metadata
         self.metadata.hyperparameters = {"alpha": alpha}
 
     def train(self, covariates, treatments, responses=None, **kwargs) -> None:
-        # Batch training logic
         self._is_trained = True
         self.metadata.n_training_samples = len(treatments)
 
     def compute_treatment_probs(self, processed_covariates) -> dict[str, float]:
-        # Return treatment probabilities
         return {"Control": 0.5, "Treatment": 0.5}
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "version": "1",
+            "version": "1.0",
             "class": "MyModel",
             "config": {"alpha": self._alpha},
-            "state": {
-                # Learned parameters go here — must be JSON-serializable
-            },
+            "state": {},
         }
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "MyModel":
         config = data.get("config", {})
         model = cls(alpha=config.get("alpha", 1.0))
-        state = data.get("state", {})
-        # Restore learned state from dict
         model._is_trained = True
         return model
 ```
 
-### 2. Register in `__init__.py`
+#### 2. Register in `__init__.py`
 
 Add the import and register in both registries:
 
@@ -188,7 +213,7 @@ _CLASS_REGISTRY["MyModel"] = MyModel
 
 Add `MyModel` to the `__all__` list.
 
-### 3. Add tests
+#### 3. Add tests
 
 Create `designate/tests/test_my_model.py` covering:
 
@@ -200,7 +225,7 @@ Create `designate/tests/test_my_model.py` covering:
 
 ### Design Constraints
 
-- **JSON-serializable state**: `to_dict()` must return a dict that survives `json.dumps` / `json.loads`. Use base64 encoding for numpy arrays if needed.
+- **JSON-serializable state**: `to_dict()` must return a dict that survives `json.dumps` / `json.loads`. Use `JoblibMixin` for non-serializable state (sklearn, XGBoost, etc.).
 - **Constant memory**: Models should not store raw participant data. Store only sufficient statistics.
 - **Deterministic from seed**: If the model uses randomness, accept a `seed` parameter and use `numpy.random.Generator` for reproducibility.
 - **`class` key must match**: The `"class"` value in `to_dict()` must exactly match the class name in `_CLASS_REGISTRY`.

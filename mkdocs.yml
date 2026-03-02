@@ -38,6 +38,7 @@ nav:
           - Database Schemas: develop/database.md
           - Storage Backends: develop/storage.md
           - Model System: develop/models.md
+          - Custom Models: develop/custom-models.md
           - Service Layer: develop/services.md
       - Code of Conduct: develop/code-of-conduct.md
 
