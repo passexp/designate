@@ -25,6 +25,7 @@ Core library for adaptive experimental design. Provides models, services, storag
 Key imports:
 ```python
 from designate.models import BaseModel, FixedProbabilityModel, DoubleThompsonSamplingModel
+from designate.models import EpsGreedyMixin, BootstrapTSMixin, JoblibMixin
 from designate.services import AssignmentService, MonitorService, ModelUpdateService
 from designate.storage import StorageBackend, FilesystemStorage, MemoryStorage
 from designate.db import DatabaseBackend, SQLiteBackend, PostgresBackend
@@ -32,7 +33,7 @@ from designate.config import load_config, ExperimentConfig
 ```
 
 Key paths:
-- `designate/src/designate/models/` — pluggable model system (fixed probability, Thompson sampling, dueling bandits, Balancing Walk Design, Tsallis-INF, joblib wrapper)
+- `designate/src/designate/models/` — pluggable model system (fixed probability, Thompson sampling, dueling bandits, Balancing Walk Design, Tsallis-INF) with composable mixins (EpsGreedyMixin, BootstrapTSMixin, JoblibMixin)
 - `designate/src/designate/services/` — assignment, monitoring, model update orchestration
 - `designate/src/designate/storage/` — filesystem and in-memory model artifact backends
 - `designate/src/designate/db/` — SQLite and PostgreSQL participant/checkpoint storage
