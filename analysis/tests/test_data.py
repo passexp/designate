@@ -1,0 +1,118 @@
+"""Tests for analysis.data — ParticipantData and load_participants."""
+
+from __future__ import annotations
+
+from collections.abc import Generator
+
+import pytest
+from analysis.data import ParticipantData, load_participants, load_participants_dataframe
+from designate.db.sqlite import SQLiteBackend
+
+
+@pytest.fixture()
+def db() -> Generator[SQLiteBackend]:
+    backend = SQLiteBackend(":memory:")
+    yield backend
+    backend.close()
+
+
+def _insert_participants(db: SQLiteBackend) -> None:
+    """Insert sample participants with different created_at and response_time."""
+    db.upsert_participant(
+        "p0",
+        {
+            "raw_data": {"age": 30},
+            "processed_data": {"age": 30.0},
+            "treatment": "A",
+            "response": "good",
+            "response_time": "2026-01-02T00:00:00.000Z",
+        },
+    )
+    db.upsert_participant(
+        "p1",
+        {
+            "raw_data": {"age": 40},
+            "processed_data": {"age": 40.0},
+            "treatment": "B",
+            "response": "bad",
+            "response_time": "2026-01-01T00:00:00.000Z",
+        },
+    )
+    db.upsert_participant(
+        "p2",
+        {
+            "raw_data": {"age": 50},
+            "processed_data": {"age": 50.0},
+            "treatment": "A",
+        },
+    )
+
+
+class TestParticipantData:
+    def test_from_covariates_without_responses(self):
+        pd = ParticipantData.from_covariates([{"x": 1}, {"x": 2}])
+        assert len(pd) == 2
+        assert pd.covariates == [{"x": 1}, {"x": 2}]
+        assert pd.responses == [None, None]
+        assert pd.treatments == [None, None]
+
+    def test_from_covariates_with_responses(self):
+        pd = ParticipantData.from_covariates([{"x": 1}, {"x": 2}], responses=[1.0, 0.0])
+        assert pd.responses == [1.0, 0.0]
+
+    def test_to_dataframe_roundtrip(self):
+        pd = ParticipantData.from_covariates([{"x": 1}, {"x": 2}], responses=[1.0, 0.0])
+        df = pd.to_dataframe()
+        assert list(df.columns) == [
+            "participant_id",
+            "raw_data",
+            "treatment",
+            "response",
+            "created_at",
+            "response_time",
+        ]
+        assert len(df) == 2
+        assert df["response"].tolist() == [1.0, 0.0]
+
+    def test_len(self):
+        pd = ParticipantData.from_covariates([{"x": 1}])
+        assert len(pd) == 1
+
+
+class TestLoadParticipants:
+    def test_returns_participant_data(self, db):
+        _insert_participants(db)
+        result = load_participants(db)
+        assert isinstance(result, ParticipantData)
+        assert len(result) == 3
+
+    def test_sorted_by_created_at(self, db):
+        _insert_participants(db)
+        result = load_participants(db)
+        # p0 was inserted first so created_at is earliest
+        assert result.participant_id[0] == "p0"
+
+    def test_covariates_populated(self, db):
+        _insert_participants(db)
+        result = load_participants(db)
+        assert result.covariates[0] == {"age": 30}
+
+    def test_responses_include_none_for_unresponded(self, db):
+        _insert_participants(db)
+        result = load_participants(db)
+        # p2 has no response
+        p2_idx = result.participant_id.index("p2")
+        assert result.responses[p2_idx] is None
+
+
+class TestLoadParticipantsDataframe:
+    def test_returns_dataframe(self, db):
+        _insert_participants(db)
+        df = load_participants_dataframe(db)
+        assert len(df) == 3
+        assert "participant_id" in df.columns
+
+    def test_custom_columns(self, db):
+        _insert_participants(db)
+        df = load_participants_dataframe(db, columns=["participant_id", "treatment"])
+        assert list(df.columns) == ["participant_id", "treatment"]

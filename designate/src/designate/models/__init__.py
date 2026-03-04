@@ -3,7 +3,7 @@
 from enum import StrEnum
 from typing import Any
 
-from designate.models.base import BaseModel, ModelMetadata
+from designate.models.base import BaseModel, ModelMetadata, UpdateSemantics
 from designate.models.bwd_model import BWDModel
 from designate.models.dts import DoubleThompsonSamplingModel
 from designate.models.fixed import FixedProbabilityModel
@@ -106,6 +106,7 @@ __all__ = [
     "ModelType",
     "ThompsonSamplingModel",
     "TsallisInfModel",
+    "UpdateSemantics",
     "deserialize_model",
     "get_model_class",
     "model_from_dict",

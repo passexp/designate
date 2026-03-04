@@ -12,6 +12,7 @@ import os
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from enum import StrEnum
 from typing import Any, ClassVar
 
 import numpy as np
@@ -19,6 +20,28 @@ import numpy as np
 from designate.types import AssignmentResult, DiscreteAssignment
 
 logger = logging.getLogger(__name__)
+
+
+class UpdateSemantics(StrEnum):
+    """When a model's internal state is updated with new information.
+
+    ``STATIC`` — never updates.  Assignment probabilities are fixed at
+    construction (e.g. ``FixedProbabilityModel``).
+
+    ``ASSIGNMENT_TIME`` — state updates inside ``assign_treatment()``.
+    The model learns from each participant's covariates at the moment of
+    assignment, before any outcome is observed.  Training replay must use
+    ``created_at`` ordering and include all assigned units (even those
+    without responses).
+
+    ``OUTCOME_TIME`` — state updates via ``partial_fit()`` when an outcome
+    arrives.  Training replay must use ``response_time`` ordering and include
+    only units with observed responses.
+    """
+
+    STATIC = "static"
+    ASSIGNMENT_TIME = "assignment_time"
+    OUTCOME_TIME = "outcome_time"
 
 
 @dataclass
@@ -50,6 +73,7 @@ class BaseModel(ABC):
     """
 
     supported_structures: ClassVar[frozenset[str]] = frozenset({"discrete"})
+    update_semantics: ClassVar[UpdateSemantics] = UpdateSemantics.OUTCOME_TIME
 
     def __init__(self):
         """Initialize the model with default metadata."""

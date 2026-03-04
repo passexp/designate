@@ -149,10 +149,24 @@ class TestFullCycle:
         # 6. Verify checkpoint resets monitor
         assert monitor.check_thresholds() == MonitorAction.NONE
 
-    def test_batch_update_after_incremental_responses(self, simple_config, db, storage):
+    def test_batch_update_after_incremental_responses(self, db, storage):
         """After a full train, adding more responses triggers batch_update."""
+        # Use a Thompson Sampling config (outcome-time) to test incremental updates
+        ts_config = ExperimentConfig(
+            experiment=ExperimentMetadata(name="integration-ts-test"),
+            covariates={"age": CovariateConfig(type=CovariateType.NUMERIC)},
+            treatments=TreatmentConfig(labels=["A", "B"]),
+            model=ModelConfig(
+                type=ModelType.THOMPSON_SAMPLING,
+                hyperparameters={
+                    "treatment_labels": ["A", "B"],
+                    "prior_alpha": 1.0,
+                    "prior_beta": 1.0,
+                },
+            ),
+        )
         _seed_model(storage)
-        assign_svc = AssignmentService(simple_config, db, storage)
+        assign_svc = AssignmentService(ts_config, db, storage)
         assign_svc.load_model()
 
         # Phase 1: initial assignments and train
@@ -161,12 +175,12 @@ class TestFullCycle:
             db.upsert_participant(
                 f"p{i}",
                 {
-                    "response": "yes",
+                    "response": str(0.5 + 0.05 * i),
                     "response_time": datetime(2026, 1, 1, tzinfo=UTC).isoformat(),
                 },
             )
 
-        updater = ModelUpdateService(simple_config, db, storage)
+        updater = ModelUpdateService(ts_config, db, storage)
         v1 = updater.train()
         assign_svc.load_model(v1)
 
@@ -178,12 +192,12 @@ class TestFullCycle:
             db.upsert_participant(
                 f"p{i}",
                 {
-                    "response": "no",
+                    "response": str(0.5 + 0.05 * i),
                     "response_time": now.isoformat(),
                 },
             )
 
-        monitor = MonitorService(simple_config, db, batch_size=5, retrain_threshold=100)
+        monitor = MonitorService(ts_config, db, batch_size=5, retrain_threshold=100)
         assert monitor.check_thresholds() == MonitorAction.BATCH_UPDATE
 
         import time
