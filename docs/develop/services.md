@@ -81,8 +81,16 @@ ModelUpdateService(config: ExperimentConfig, db: DatabaseBackend, storage: Stora
 
 `train() → str` (returns the new version string):
 
+The query and ordering depend on the model's `update_semantics`:
+
+- **STATIC**: No training data needed. Instantiates a fresh model and saves immediately.
+- **ASSIGNMENT_TIME**: Queries all assigned participants ordered by `created_at`. Includes units without responses. The model reconstructs its state from the full assignment history.
+- **OUTCOME_TIME**: Queries participants with responses ordered by `response_time` where `response_time < version_time`.
+
+Common steps:
+
 1. Generates a new version from the current UTC time.
-2. Queries **all** participants with responses where `response_time < version_time`.
+2. Queries training data (see above for semantics-dependent behavior).
 3. Prepares training data: pivots rows into the `covariates: dict[str, list]`, `treatments: list[str]`, `responses: list` format expected by `model.train()`.
 4. Instantiates a fresh model from the config (`get_model_class` + hyperparameters).
 5. Calls `model.train(covariates, treatments, responses)`.
@@ -92,6 +100,14 @@ ModelUpdateService(config: ExperimentConfig, db: DatabaseBackend, storage: Stora
 ### Incremental Update
 
 `batch_update() → str` (returns the new version string):
+
+Behavior depends on the model's `update_semantics`:
+
+- **STATIC**: Returns the existing latest version (or trains if none exists).
+- **ASSIGNMENT_TIME**: Falls through to full retrain — state can only be reconstructed by replaying all assignments.
+- **OUTCOME_TIME**: Queries new responses since the last checkpoint and calls `partial_fit()`.
+
+For OUTCOME_TIME models:
 
 1. Checks for a prior checkpoint. If none exists, falls back to `train()`.
 2. Loads the latest model from storage.
@@ -105,7 +121,7 @@ The automatic fallback from `partial_fit` to full retrain means models don't nee
 
 ### Training Data Partitioning
 
-The `response_time < version_time` predicate ensures a consistent snapshot: only responses recorded before the training timestamp are included. This prevents a race condition where new responses arrive during training.
+For outcome-time models, the `response_time < version_time` predicate ensures a consistent snapshot: only responses recorded before the training timestamp are included. For assignment-time models, `created_at < version_time` serves the same purpose. This prevents a race condition where new data arrives during training.
 
 ## MonitorService
 

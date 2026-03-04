@@ -183,6 +183,26 @@ class TestMonitorService:
         assert svc.check_thresholds() == MonitorAction.NONE
 
 
+@pytest.fixture()
+def ts_config() -> ExperimentConfig:
+    """Thompson Sampling config for outcome-time ModelUpdateService tests."""
+    return ExperimentConfig(
+        experiment=ExperimentMetadata(name="ts-test"),
+        covariates={
+            "age": CovariateConfig(type=CovariateType.NUMERIC),
+        },
+        treatments=TreatmentConfig(labels=["A", "B"]),
+        model=ModelConfig(
+            type=ModelType.THOMPSON_SAMPLING,
+            hyperparameters={
+                "treatment_labels": ["A", "B"],
+                "prior_alpha": 1.0,
+                "prior_beta": 1.0,
+            },
+        ),
+    )
+
+
 # ── ModelUpdateService ──
 
 
@@ -198,7 +218,7 @@ class TestModelUpdateService:
                 {
                     "processed_data": {"age": 25.0 + i},
                     "treatment": "A" if i % 2 == 0 else "B",
-                    "response": "good",
+                    "response": str(0.5 + 0.1 * i),
                     "response_time": response_time.isoformat(),
                 },
             )
@@ -219,8 +239,8 @@ class TestModelUpdateService:
         model = deserialize_model(data)
         assert isinstance(model, FixedProbabilityModel)
 
-    def test_train_no_data_raises(self, config, db, storage):
-        svc = ModelUpdateService(config, db, storage)
+    def test_train_no_data_raises(self, ts_config, db, storage):
+        svc = ModelUpdateService(ts_config, db, storage)
         with pytest.raises(RuntimeError, match="No training data"):
             svc.train()
 
@@ -236,12 +256,12 @@ class TestModelUpdateService:
         version = svc.batch_update()
         assert storage.get_latest_version() == version
 
-    def test_batch_update_uses_new_data_after_checkpoint(self, config, db, storage):
+    def test_batch_update_uses_new_data_after_checkpoint(self, ts_config, db, storage):
         import time
 
         # Insert old data and train — creates checkpoint at now()
         self._insert_labelled_data(db, n=5, response_time=datetime(2025, 1, 1, tzinfo=UTC))
-        svc = ModelUpdateService(config, db, storage)
+        svc = ModelUpdateService(ts_config, db, storage)
         v1 = svc.train()
 
         # Wait so the next version string differs (second-precision)
@@ -255,13 +275,129 @@ class TestModelUpdateService:
         assert storage.get_latest_version() == v2
         assert len(storage.list_versions()) == 2
 
-    def test_batch_update_no_new_data_raises(self, config, db, storage):
+    def test_batch_update_no_new_data_raises(self, ts_config, db, storage):
         self._insert_labelled_data(db)
-        svc = ModelUpdateService(config, db, storage)
+        svc = ModelUpdateService(ts_config, db, storage)
         svc.train()
 
         with pytest.raises(RuntimeError, match="No new data"):
             svc.batch_update()
+
+
+# ── ModelUpdateService with update_semantics branching ──
+
+
+@pytest.fixture()
+def bwd_config() -> ExperimentConfig:
+    return ExperimentConfig(
+        experiment=ExperimentMetadata(name="bwd-test"),
+        covariates={
+            "x": CovariateConfig(type=CovariateType.NUMERIC),
+        },
+        treatments=TreatmentConfig(labels=["A", "B"]),
+        model=ModelConfig(
+            type=ModelType.BWD,
+            hyperparameters={
+                "treatment_labels": ["A", "B"],
+                "D": 1,
+                "seed": 42,
+            },
+        ),
+    )
+
+
+class TestModelUpdateServiceBWD:
+    """Verify ModelUpdateService handles assignment-time models correctly."""
+
+    def test_train_uses_created_at_ordering(self, bwd_config, db, storage):
+        """BWD train() should query by created_at, not response_time."""
+        # p0 created first but responded last; p1 created second but responded first
+        db.upsert_participant(
+            "p0",
+            {
+                "processed_data": {"x": 1.0},
+                "treatment": "A",
+                "response": "y",
+                "created_at": "2025-01-01T00:00:00.000Z",
+                "response_time": "2026-01-02T00:00:00.000Z",
+            },
+        )
+        db.upsert_participant(
+            "p1",
+            {
+                "processed_data": {"x": 2.0},
+                "treatment": "B",
+                "response": "n",
+                "created_at": "2025-01-02T00:00:00.000Z",
+                "response_time": "2026-01-01T00:00:00.000Z",
+            },
+        )
+
+        svc = ModelUpdateService(bwd_config, db, storage)
+        version = svc.train()
+        assert version.startswith("v")
+
+        # Model should be loadable
+        data = storage.load_model(version)
+        model = deserialize_model(data)
+        assert model.__class__.__name__ == "BWDModel"
+
+    def test_train_includes_units_without_responses(self, bwd_config, db, storage):
+        """BWD train() should include units that haven't responded yet."""
+        db.upsert_participant(
+            "p0",
+            {
+                "processed_data": {"x": 1.0},
+                "treatment": "A",
+                "created_at": "2025-01-01T00:00:00.000Z",
+            },
+        )
+        db.upsert_participant(
+            "p1",
+            {
+                "processed_data": {"x": 2.0},
+                "treatment": "B",
+                "created_at": "2025-01-02T00:00:00.000Z",
+            },
+        )
+
+        svc = ModelUpdateService(bwd_config, db, storage)
+        version = svc.train()
+        assert version.startswith("v")
+        assert storage.get_latest_version() == version
+
+    def test_batch_update_falls_through_to_train(self, bwd_config, db, storage):
+        """batch_update() for BWD should do a full retrain."""
+        db.upsert_participant(
+            "p0",
+            {
+                "processed_data": {"x": 1.0},
+                "treatment": "A",
+                "created_at": "2025-01-01T00:00:00.000Z",
+            },
+        )
+        svc = ModelUpdateService(bwd_config, db, storage)
+        version = svc.batch_update()
+        assert version.startswith("v")
+        assert storage.get_latest_version() == version
+
+
+class TestModelUpdateServiceStatic:
+    """Verify ModelUpdateService handles static models correctly."""
+
+    def test_train_static_no_data_needed(self, config, db, storage):
+        """Static model train() should succeed without any participants."""
+        svc = ModelUpdateService(config, db, storage)
+        version = svc.train()
+        assert version.startswith("v")
+        assert storage.get_latest_version() == version
+
+    def test_batch_update_returns_existing_version(self, config, db, storage):
+        """batch_update() for static models returns existing version."""
+        svc = ModelUpdateService(config, db, storage)
+        v1 = svc.train()
+        v2 = svc.batch_update()
+        assert v2 == v1
 
 
 # ── End-to-end flow ──

@@ -9,6 +9,7 @@ from typing import Any
 from designate.config.schema import ExperimentConfig
 from designate.db.base import DatabaseBackend, Predicate
 from designate.models import get_model_class
+from designate.models.base import UpdateSemantics
 from designate.models.serialization import deserialize_model, serialize_model
 from designate.storage.base import StorageBackend
 
@@ -39,7 +40,15 @@ class ModelUpdateService:
         self._storage = storage
 
     def train(self) -> str:
-        """Full retrain: query all labelled data, train model, save to storage.
+        """Full retrain: query training data, train model, save to storage.
+
+        The query ordering and filtering depend on the model's
+        ``update_semantics``:
+
+        - **STATIC**: no training data needed; instantiate and save.
+        - **ASSIGNMENT_TIME**: all assigned units in ``created_at`` order
+          (includes units without responses).
+        - **OUTCOME_TIME**: responded units in ``response_time`` order.
 
         Returns:
             The new version string.
@@ -47,15 +56,32 @@ class ModelUpdateService:
         version_time = datetime.now(UTC)
         version = f"v{version_time.strftime('%Y%m%dT%H%M%S%f')}"
 
-        # Query training data — all participants with responses
-        rows = self._db.query_participants(
-            fields=["participant_id", "processed_data", "treatment", "response"],
-            where={
-                Predicate.RESPONSE_IS_NOT_NULL: True,
-                Predicate.RESPONSE_TIME_BEFORE: version_time,
-            },
-            order_by="response_time",
-        )
+        model_cls = get_model_class(self._config.model.type)
+        semantics = model_cls.update_semantics
+
+        if semantics == UpdateSemantics.STATIC:
+            model = model_cls(**self._config.model.hyperparameters)
+            self._storage.save_model(version, serialize_model(model))
+            self._db.insert_checkpoint(version_time)
+            logger.info("Saved static %s model version %s", self._config.model.type, version)
+            return version
+
+        if semantics == UpdateSemantics.ASSIGNMENT_TIME:
+            rows = self._db.query_participants(
+                fields=["participant_id", "processed_data", "treatment"],
+                where={Predicate.CREATED_BEFORE: version_time},
+                order_by="created_at",
+            )
+        else:
+            # OUTCOME_TIME — only responded units, ordered by response_time
+            rows = self._db.query_participants(
+                fields=["participant_id", "processed_data", "treatment", "response"],
+                where={
+                    Predicate.RESPONSE_IS_NOT_NULL: True,
+                    Predicate.RESPONSE_TIME_BEFORE: version_time,
+                },
+                order_by="response_time",
+            )
 
         if not rows:
             msg = "No training data available"
@@ -63,8 +89,6 @@ class ModelUpdateService:
 
         covariates, treatments, responses = _prepare_training_data(rows)
 
-        # Instantiate and train model
-        model_cls = get_model_class(self._config.model.type)
         model = model_cls(**self._config.model.hyperparameters)
         model.train(covariates=covariates, treatments=treatments, responses=responses)
 
@@ -83,9 +107,14 @@ class ModelUpdateService:
     def batch_update(self) -> str:
         """Incremental update using partial_fit on the existing model.
 
-        Loads the latest model from storage, calls ``partial_fit()`` for
-        each new observation since the last checkpoint, and saves the
-        updated model as a new version.
+        Behaviour depends on the model's ``update_semantics``:
+
+        - **STATIC**: returns the existing latest version (or trains if
+          none exists).
+        - **ASSIGNMENT_TIME**: falls through to full retrain — walk state
+          can only be reconstructed by replaying all assignments.
+        - **OUTCOME_TIME**: loads the latest model, calls ``partial_fit``
+          for each new response since the last checkpoint, and saves.
 
         Falls back to full retrain if no prior checkpoint or model exists,
         or if the model does not support ``partial_fit``.
@@ -93,6 +122,19 @@ class ModelUpdateService:
         Returns:
             The new version string.
         """
+        model_cls = get_model_class(self._config.model.type)
+        semantics = model_cls.update_semantics
+
+        if semantics == UpdateSemantics.STATIC:
+            latest = self._storage.get_latest_version()
+            if latest is None:
+                return self.train()
+            return latest
+
+        if semantics == UpdateSemantics.ASSIGNMENT_TIME:
+            return self.train()
+
+        # ── OUTCOME_TIME path ────────────────────────────────────────
         last_checkpoint = self._db.get_latest_checkpoint()
         if last_checkpoint is None:
             return self.train()
@@ -161,11 +203,16 @@ class ModelUpdateService:
 
 def _prepare_training_data(
     rows: list[dict[str, Any]],
-) -> tuple[dict[str, list[Any]], list[str], list[Any]]:
-    """Convert query rows into the format expected by model.train()."""
+) -> tuple[dict[str, list[Any]], list[str], list[Any] | None]:
+    """Convert query rows into the format expected by model.train().
+
+    Returns ``responses=None`` when the rows do not contain a ``response``
+    field (e.g. assignment-time models that train without outcome data).
+    """
     covariates: dict[str, list[Any]] = {}
     treatments: list[str] = []
     responses: list[Any] = []
+    has_responses = bool(rows) and "response" in rows[0]
 
     for row in rows:
         processed = row["processed_data"]
@@ -174,6 +221,7 @@ def _prepare_training_data(
             covariates.setdefault(key, []).append(value)
 
         treatments.append(row["treatment"])
-        responses.append(row["response"])
+        if has_responses:
+            responses.append(row["response"])
 
-    return covariates, treatments, responses
+    return covariates, treatments, responses if has_responses else None

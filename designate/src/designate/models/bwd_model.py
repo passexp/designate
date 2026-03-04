@@ -25,7 +25,7 @@ import numpy as np
 
 from designate.types import AssignmentResult, DiscreteAssignment
 
-from .base import BaseModel
+from .base import BaseModel, UpdateSemantics
 from .rng import restore_rng_state, serialize_rng_state
 
 # ── Internal binary walker ───────────────────────────────────────────
@@ -201,6 +201,8 @@ class BWDModel(BaseModel):
     probabilities without mutating state.  ``assign_treatment`` computes
     probabilities, samples, and then advances the walk.
     """
+
+    update_semantics = UpdateSemantics.ASSIGNMENT_TIME
 
     def __init__(
         self,
