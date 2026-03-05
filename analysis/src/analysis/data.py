@@ -1,9 +1,8 @@
 """Data extraction utilities for designate experiments.
 
 Thin wrappers around designate's database and storage backends.
-``load_participants`` returns a structured ``ParticipantData`` instance;
-use ``load_participants_dataframe`` when you need a pandas DataFrame with
-custom columns.
+``load_participants`` returns a structured ``ParticipantData`` instance
+sorted by assignment time.
 """
 
 from __future__ import annotations
@@ -51,6 +50,10 @@ class ParticipantData:
     engine.  Carries covariates, outcomes, and timestamps so downstream
     consumers (replay, analysis) can handle ordering concerns based on
     model update semantics without the caller needing to reason about it.
+
+    Additional database columns (e.g. ``processed_data``,
+    ``assignment_probs``) can be included via the ``extra`` dict when
+    loading with ``load_participants(db, extra_columns=[...])``.
     """
 
     participant_id: list[str]
@@ -59,13 +62,15 @@ class ParticipantData:
     responses: list[Any]
     created_at: list[str | None]
     response_time: list[str | None]
+    extra: dict[str, list[Any]]
+    """Additional columns keyed by column name.  Empty by default."""
 
     def __len__(self) -> int:
         return len(self.covariates)
 
     def to_dataframe(self) -> pd.DataFrame:
         """Convert to a pandas DataFrame for ad-hoc analysis and plotting."""
-        return pd.DataFrame(
+        df = pd.DataFrame(
             {
                 "participant_id": self.participant_id,
                 "raw_data": self.covariates,
@@ -75,6 +80,9 @@ class ParticipantData:
                 "response_time": self.response_time,
             }
         )
+        for col, values in self.extra.items():
+            df[col] = values
+        return df
 
     @classmethod
     def from_covariates(
@@ -94,6 +102,7 @@ class ParticipantData:
             responses=list(responses) if responses is not None else [None] * n,
             created_at=[None] * n,
             response_time=[None] * n,
+            extra={},
         )
 
 
@@ -133,14 +142,23 @@ def connect_storage(path: str) -> FilesystemStorage:
     return FilesystemStorage(path)
 
 
-def load_participants(db: DatabaseBackend) -> ParticipantData:
+def load_participants(
+    db: DatabaseBackend,
+    extra_columns: list[str] | None = None,
+) -> ParticipantData:
     """Load participant data from the experiment database.
 
     Returns a ``ParticipantData`` instance with rows sorted by
     ``created_at`` (assignment order).  Use ``.to_dataframe()`` for
     ad-hoc pandas analysis.
+
+    Args:
+        db: Connected database backend.
+        extra_columns: Additional database columns to include (e.g.
+            ``["processed_data", "assignment_probs", "model_version"]``).
+            These are stored in ``ParticipantData.extra``.
     """
-    columns = [
+    base_columns = [
         "participant_id",
         "raw_data",
         "treatment",
@@ -148,7 +166,11 @@ def load_participants(db: DatabaseBackend) -> ParticipantData:
         "created_at",
         "response_time",
     ]
+    columns = base_columns + list(extra_columns or [])
     rows = db.query_participants(fields=columns, order_by="created_at")
+    extra: dict[str, list[Any]] = {}
+    for col in extra_columns or []:
+        extra[col] = [r[col] for r in rows]
     return ParticipantData(
         participant_id=[r["participant_id"] for r in rows],
         covariates=[r["raw_data"] for r in rows],
@@ -156,39 +178,8 @@ def load_participants(db: DatabaseBackend) -> ParticipantData:
         responses=[r["response"] for r in rows],
         created_at=[r["created_at"] for r in rows],
         response_time=[r["response_time"] for r in rows],
+        extra=extra,
     )
-
-
-def load_participants_dataframe(
-    db: DatabaseBackend,
-    columns: list[str] | None = None,
-) -> pd.DataFrame:
-    """Load participant data as a pandas DataFrame with custom columns.
-
-    Use this when you need columns not included in ``ParticipantData``
-    (e.g., ``processed_data``, ``assignment_probs``, ``model_version``).
-
-    Args:
-        db: Connected database backend.
-        columns: Columns to include. Defaults to all columns.
-
-    Returns:
-        DataFrame with one row per participant.
-    """
-    if columns is None:
-        columns = [
-            "participant_id",
-            "raw_data",
-            "processed_data",
-            "treatment",
-            "assignment_probs",
-            "model_version",
-            "response",
-            "created_at",
-            "response_time",
-        ]
-    rows = db.query_participants(fields=columns, order_by="created_at")
-    return pd.DataFrame(rows, columns=columns)
 
 
 def load_model(storage: StorageBackend, version: str | None = None) -> BaseModel:

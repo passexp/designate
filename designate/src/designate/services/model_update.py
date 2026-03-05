@@ -59,29 +59,34 @@ class ModelUpdateService:
         model_cls = get_model_class(self._config.model.type)
         semantics = model_cls.update_semantics
 
-        if semantics == UpdateSemantics.STATIC:
-            model = model_cls(**self._config.model.hyperparameters)
-            self._storage.save_model(version, serialize_model(model))
-            self._db.insert_checkpoint(version_time)
-            logger.info("Saved static %s model version %s", self._config.model.type, version)
-            return version
+        match semantics:
+            case UpdateSemantics.STATIC:
+                model = model_cls(**self._config.model.hyperparameters)
+                self._storage.save_model(version, serialize_model(model))
+                self._db.insert_checkpoint(version_time)
+                logger.info("Saved static %s model version %s", self._config.model.type, version)
+                return version
 
-        if semantics == UpdateSemantics.ASSIGNMENT_TIME:
-            rows = self._db.query_participants(
-                fields=["participant_id", "processed_data", "treatment"],
-                where={Predicate.CREATED_BEFORE: version_time},
-                order_by="created_at",
-            )
-        else:
-            # OUTCOME_TIME — only responded units, ordered by response_time
-            rows = self._db.query_participants(
-                fields=["participant_id", "processed_data", "treatment", "response"],
-                where={
-                    Predicate.RESPONSE_IS_NOT_NULL: True,
-                    Predicate.RESPONSE_TIME_BEFORE: version_time,
-                },
-                order_by="response_time",
-            )
+            case UpdateSemantics.ASSIGNMENT_TIME:
+                rows = self._db.query_participants(
+                    fields=["participant_id", "processed_data", "treatment"],
+                    where={Predicate.CREATED_BEFORE: version_time},
+                    order_by="created_at",
+                )
+
+            case UpdateSemantics.OUTCOME_TIME:
+                rows = self._db.query_participants(
+                    fields=["participant_id", "processed_data", "treatment", "response"],
+                    where={
+                        Predicate.RESPONSE_IS_NOT_NULL: True,
+                        Predicate.RESPONSE_TIME_BEFORE: version_time,
+                    },
+                    order_by="response_time",
+                )
+
+            case _ as unreachable:
+                msg = f"Unhandled update semantics: {unreachable}"
+                raise ValueError(msg)
 
         if not rows:
             msg = "No training data available"
@@ -125,16 +130,25 @@ class ModelUpdateService:
         model_cls = get_model_class(self._config.model.type)
         semantics = model_cls.update_semantics
 
-        if semantics == UpdateSemantics.STATIC:
-            latest = self._storage.get_latest_version()
-            if latest is None:
+        match semantics:
+            case UpdateSemantics.STATIC:
+                latest = self._storage.get_latest_version()
+                if latest is None:
+                    return self.train()
+                return latest
+
+            case UpdateSemantics.ASSIGNMENT_TIME:
                 return self.train()
-            return latest
 
-        if semantics == UpdateSemantics.ASSIGNMENT_TIME:
-            return self.train()
+            case UpdateSemantics.OUTCOME_TIME:
+                return self._incremental_outcome_update()
 
-        # ── OUTCOME_TIME path ────────────────────────────────────────
+            case _ as unreachable:
+                msg = f"Unhandled update semantics: {unreachable}"
+                raise ValueError(msg)
+
+    def _incremental_outcome_update(self) -> str:
+        """Incremental update path for outcome-time models."""
         last_checkpoint = self._db.get_latest_checkpoint()
         if last_checkpoint is None:
             return self.train()

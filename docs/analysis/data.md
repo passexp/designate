@@ -79,15 +79,20 @@ participants = ParticipantData.from_covariates(
 )
 ```
 
-### Custom Column Queries
+### Extra Columns
 
-For queries needing additional columns (`processed_data`, `assignment_probs`,
-`model_version`), use `load_participants_dataframe`:
+For analysis needing additional database columns (`processed_data`,
+`assignment_probs`, `model_version`), pass `extra_columns`:
 
 ```python
-from analysis.data import load_participants_dataframe
+participants = load_participants(db, extra_columns=["processed_data", "assignment_probs"])
 
-df = load_participants_dataframe(db, columns=["participant_id", "assignment_probs"])
+# Access via the extra dict
+participants.extra["processed_data"]  # list of processed covariate dicts
+
+# Or convert to DataFrame (extra columns are included automatically)
+df = participants.to_dataframe()
+df["assignment_probs"]
 ```
 
 ## Loading Model State

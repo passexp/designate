@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Generator
 
 import pytest
-from analysis.data import ParticipantData, load_participants, load_participants_dataframe
+from analysis.data import ParticipantData, load_participants
 from designate.db.sqlite import SQLiteBackend
 
 
@@ -105,14 +105,16 @@ class TestLoadParticipants:
         assert result.responses[p2_idx] is None
 
 
-class TestLoadParticipantsDataframe:
-    def test_returns_dataframe(self, db):
+class TestLoadParticipantsExtraColumns:
+    def test_extra_columns_populated(self, db):
         _insert_participants(db)
-        df = load_participants_dataframe(db)
-        assert len(df) == 3
-        assert "participant_id" in df.columns
+        result = load_participants(db, extra_columns=["processed_data"])
+        assert "processed_data" in result.extra
+        assert len(result.extra["processed_data"]) == 3
+        assert result.extra["processed_data"][0] == {"age": 30.0}
 
-    def test_custom_columns(self, db):
+    def test_extra_columns_in_dataframe(self, db):
         _insert_participants(db)
-        df = load_participants_dataframe(db, columns=["participant_id", "treatment"])
-        assert list(df.columns) == ["participant_id", "treatment"]
+        result = load_participants(db, extra_columns=["processed_data"])
+        df = result.to_dataframe()
+        assert "processed_data" in df.columns
