@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import subprocess
 import time
+from collections.abc import Generator
 from pathlib import Path
 from uuid import uuid4
 
@@ -121,14 +122,14 @@ def docker_services():
 
 
 @pytest.fixture()
-def client(docker_services: str) -> httpx.Client:
+def client(docker_services: str) -> Generator[httpx.Client]:
     """Return an httpx client pointed at the running service."""
     with httpx.Client(base_url=docker_services, timeout=35) as c:
         yield c
 
 
 @pytest.fixture()
-def jupyter_client(docker_services: str) -> httpx.Client:
+def jupyter_client(docker_services: str) -> Generator[httpx.Client]:
     """Return an httpx client pointed at the JupyterLab service."""
     headers = {"Authorization": f"token {JUPYTER_TOKEN}"}
     with httpx.Client(base_url=JUPYTER_BASE_URL, timeout=35, headers=headers) as c:

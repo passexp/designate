@@ -7,7 +7,19 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
-from typing import Any
+from typing import Any, Protocol
+
+
+class DBConnection(Protocol):
+    """Minimal interface for database connections used by DatabaseBackend.
+
+    Intentionally loose to accommodate sqlite3.Connection and
+    psycopg.Connection, which have different ``execute`` signatures.
+    """
+
+    def execute(self, *args: Any, **kwargs: Any) -> Any: ...
+    def commit(self) -> None: ...
+    def close(self) -> None: ...
 
 
 class Predicate(StrEnum):
@@ -94,7 +106,7 @@ class DatabaseBackend(ABC):
     """
 
     _dialect: Dialect
-    _conn: Any
+    _conn: DBConnection
 
     # ── Participant CRUD ──
 

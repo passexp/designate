@@ -23,7 +23,7 @@ from designate.storage.base import StorageBackend
 from designate.types import AssignmentResult, DiscreteAssignment
 from onorm import MinMaxScaler, Pipeline, QuantileTransformer, StandardScaler, Winsorizer
 
-_NORMALIZER_CLASS_MAP: dict[str, Any] = {
+_NORMALIZER_CLASS_MAP: dict[str, type[Normalizer]] = {
     "StandardScaler": StandardScaler,
     "MinMaxScaler": MinMaxScaler,
     "Winsorizer": Winsorizer,

@@ -30,15 +30,18 @@ from typing import Any
 import numpy as np
 from designate.config.schema import ExperimentConfig
 from designate.models import get_model_class
-from designate.models.base import UpdateSemantics
+from designate.models.base import BaseModel, UpdateSemantics
 from designate.preprocessing import (
     build_normalizers,
     build_pipeline,
     get_normalizable_names,
     preprocess_covariates,
 )
+from designate.types import DiscreteAssignment
+from onorm.normalization_base import Normalizer
 
 from analysis.data import ParticipantData
+from onorm import Pipeline
 
 # Re-export so ``from analysis.replay import ParticipantData`` keeps working.
 __all__ = [
@@ -91,7 +94,7 @@ class ReplayResult:
     n_replications: int
 
 
-def _build_model(config: ExperimentConfig, seed: int) -> Any:
+def _build_model(config: ExperimentConfig, seed: int) -> BaseModel:
     """Instantiate a fresh model from config with a specific seed.
 
     For outcome-time models, also calls ``train()`` with empty data so
@@ -131,7 +134,7 @@ def _build_model(config: ExperimentConfig, seed: int) -> Any:
 
 def _build_normalizer_state(
     config: ExperimentConfig,
-) -> tuple[Any | None, dict[str, Any] | None, list[str]]:
+) -> tuple[Pipeline | None, dict[str, Normalizer] | None, list[str]]:
     """Build fresh normalizer(s) from config.
 
     Returns:
@@ -150,8 +153,8 @@ def _build_normalizer_state(
 
 def _normalize_in_place(
     processed: dict[str, float],
-    pipeline: Any | None,
-    normalizers: dict[str, Any] | None,
+    pipeline: Pipeline | None,
+    normalizers: dict[str, Normalizer] | None,
     normalizable_names: list[str],
 ) -> None:
     """Apply normalizer(s) to processed covariates, mutating in place."""
@@ -217,6 +220,7 @@ def run_replication(
 
         # Assign and advance model state
         result = model.assign_treatment(processed)
+        assert isinstance(result, DiscreteAssignment)
         assignments[idx] = result.label
 
         # For outcome-time models, feed the response to update model state
