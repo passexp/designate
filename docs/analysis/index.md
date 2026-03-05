@@ -43,7 +43,7 @@ config = load_config("experiment.yaml")
 # Estimate marginal treatment probabilities via Monte Carlo replay
 result = replay(
     config=config,
-    participants=participants["raw_data"].tolist(),
+    participants=participants,
     n_replications=1000,
     shuffle=True,
     seed=42,

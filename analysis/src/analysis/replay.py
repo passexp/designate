@@ -117,8 +117,14 @@ def _build_model(config: ExperimentConfig, seed: int) -> Any:
 
     # Outcome-time models need train() called to enter the "trained" state
     # so they can compute probabilities from the prior.
-    if model.update_semantics == UpdateSemantics.OUTCOME_TIME:
-        model.train(covariates={}, treatments=[], responses=[])
+    match model.update_semantics:
+        case UpdateSemantics.OUTCOME_TIME:
+            model.train(covariates={}, treatments=[], responses=[])
+        case UpdateSemantics.STATIC | UpdateSemantics.ASSIGNMENT_TIME:
+            pass
+        case _ as unreachable:
+            msg = f"Unhandled update semantics: {unreachable}"
+            raise ValueError(msg)
 
     return model
 
