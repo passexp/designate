@@ -9,6 +9,15 @@ Provides two levels of API:
 
 - ``replay``: runs many replications with optional shuffling, accumulating
   only marginal probabilities in O(n_participants × n_treatments) memory.
+
+The engine handles model update semantics transparently:
+
+- **Assignment-time models** (BWD): state updates inside
+  ``assign_treatment()`` — no extra action needed.
+- **Outcome-time models** (Thompson Sampling, DTS, Tsallis-INF): the engine
+  calls ``partial_fit()`` with each participant's outcome after assignment,
+  using the "immediate outcome" model.
+- **Static models** (Fixed Probability): no state updates.
 """
 
 from __future__ import annotations
@@ -21,12 +30,24 @@ from typing import Any
 import numpy as np
 from designate.config.schema import ExperimentConfig
 from designate.models import get_model_class
+from designate.models.base import UpdateSemantics
 from designate.preprocessing import (
     build_normalizers,
     build_pipeline,
     get_normalizable_names,
     preprocess_covariates,
 )
+
+from analysis.data import ParticipantData
+
+# Re-export so ``from analysis.replay import ParticipantData`` keeps working.
+__all__ = [
+    "ParticipantData",
+    "ReplayResult",
+    "ReplicationResult",
+    "replay",
+    "run_replication",
+]
 
 
 @dataclass
@@ -71,11 +92,41 @@ class ReplayResult:
 
 
 def _build_model(config: ExperimentConfig, seed: int) -> Any:
-    """Instantiate a fresh model from config with a specific seed."""
+    """Instantiate a fresh model from config with a specific seed.
+
+    For outcome-time models, also calls ``train()`` with empty data so
+    that the model is in the "trained" state and ready to compute
+    probabilities from its prior (and accept ``partial_fit`` updates).
+    """
     model_cls = get_model_class(config.model.type)
     hyperparams = dict(config.model.hyperparameters)
     hyperparams["seed"] = seed
-    return model_cls(**hyperparams)
+
+    # Ensure treatment labels are available for models that need them
+    labels = list(config.treatments.labels or [])
+    if "treatment_labels" not in hyperparams and labels:
+        hyperparams["treatment_labels"] = labels
+
+    try:
+        model = model_cls(**hyperparams)
+    except TypeError:
+        # Model does not accept seed or treatment_labels (e.g. FixedProbabilityModel)
+        hyperparams.pop("seed", None)
+        hyperparams.pop("treatment_labels", None)
+        model = model_cls(**hyperparams)
+
+    # Outcome-time models need train() called to enter the "trained" state
+    # so they can compute probabilities from the prior.
+    match model.update_semantics:
+        case UpdateSemantics.OUTCOME_TIME:
+            model.train(covariates={}, treatments=[], responses=[])
+        case UpdateSemantics.STATIC | UpdateSemantics.ASSIGNMENT_TIME:
+            pass
+        case _ as unreachable:
+            msg = f"Unhandled update semantics: {unreachable}"
+            raise ValueError(msg)
+
+    return model
 
 
 def _build_normalizer_state(
@@ -119,7 +170,7 @@ def _normalize_in_place(
 
 def run_replication(
     config: ExperimentConfig,
-    participants: list[dict[str, Any]],
+    participants: ParticipantData,
     seed: int = 42,
     order: list[int] | None = None,
 ) -> ReplicationResult:
@@ -127,11 +178,12 @@ def run_replication(
 
     Faithfully reproduces the production pipeline from
     ``AssignmentService.assign``: preprocess → normalize → compute_probs →
-    assign.
+    assign.  For outcome-time models, also calls ``partial_fit`` with the
+    participant's response after each assignment (immediate outcome model).
 
     Args:
         config: Experiment configuration driving model and normalizer setup.
-        participants: List of raw covariate dicts (one per participant).
+        participants: Structured participant data (covariates + responses).
         seed: Random seed passed to the model constructor.
         order: Processing order as a list of participant indices.
             ``None`` uses the original order ``[0, 1, ..., n-1]``.
@@ -152,8 +204,10 @@ def run_replication(
     probs = np.zeros((n, n_treatments))
     assignments: list[str | None] = [None] * n
 
+    _is_outcome_time = model.update_semantics == UpdateSemantics.OUTCOME_TIME
+
     for idx in order:
-        processed = preprocess_covariates(participants[idx], config)
+        processed = preprocess_covariates(participants.covariates[idx], config)
         _normalize_in_place(processed, pipeline, normalizers, normalizable_names)
 
         # Record probabilities BEFORE assignment mutates model state
@@ -165,6 +219,14 @@ def run_replication(
         result = model.assign_treatment(processed)
         assignments[idx] = result.label
 
+        # For outcome-time models, feed the response to update model state
+        if _is_outcome_time and participants.responses[idx] is not None:
+            model.partial_fit(
+                covariates=processed,
+                treatment=result.label,
+                response=participants.responses[idx],
+            )
+
     return ReplicationResult(
         order=order,
         probs=probs,
@@ -175,7 +237,7 @@ def run_replication(
 
 def _run_single_replication_worker(
     config_dict: dict[str, Any],
-    participants: list[dict[str, Any]],
+    participants: ParticipantData,
     seed: int,
     perm_indices: list[int],
 ) -> tuple[np.ndarray, list[str]]:
@@ -194,7 +256,7 @@ def _run_single_replication_worker(
 
 def replay(
     config: ExperimentConfig,
-    participants: list[dict[str, Any]],
+    participants: ParticipantData,
     n_replications: int = 1000,
     seed: int = 42,
     shuffle: bool = True,
@@ -207,9 +269,17 @@ def replay(
     Only marginal probabilities are accumulated, so memory usage is
     O(n_participants × n_treatments) regardless of ``n_replications``.
 
+    The engine handles model update semantics transparently:
+
+    - **Assignment-time models** (BWD): state updates inside
+      ``assign_treatment()``.
+    - **Outcome-time models** (Thompson Sampling, DTS): the engine calls
+      ``partial_fit()`` with each participant's outcome after assignment.
+    - **Static models** (Fixed Probability): no state updates.
+
     Args:
         config: Experiment configuration.
-        participants: List of raw covariate dicts.
+        participants: Structured participant data (covariates + responses).
         n_replications: Number of Monte Carlo replications.
         seed: Master random seed for reproducibility.
         shuffle: If ``True``, permute participant order each replication.

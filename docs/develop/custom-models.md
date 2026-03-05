@@ -125,6 +125,8 @@ register_model("rf_eps_greedy", RFEpsGreedy)  # type: ignore[arg-type]
 | `score_treatments` | Return `dict[str, float]` of predicted outcomes per treatment (higher = better) |
 | `get_config` | Return JSON dict of constructor kwargs for skeleton reconstruction |
 
+If your model updates state inside `assign_treatment()` rather than `partial_fit()`, set `update_semantics = UpdateSemantics.ASSIGNMENT_TIME`. If it never updates, set `STATIC`. The default `OUTCOME_TIME` is correct for models that learn from responses via `partial_fit()`. See [Update Semantics](models.md#update-semantics) for details.
+
 ## Example: Beta-Bernoulli with Bootstrap Thompson Sampling
 
 This model maintains *B* bootstrap replicas of Beta posteriors per arm. Each replica receives Gamma-reweighted updates, creating diversity without storing historical data. The mixin handles exploration, online updates, and batch training.

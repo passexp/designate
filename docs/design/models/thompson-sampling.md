@@ -4,6 +4,8 @@ Bayesian adaptive assignment using Beta-Bernoulli posteriors. Shifts probability
 
 **Registry key:** `thompson_sampling`
 
+**Update semantics:** `OUTCOME_TIME` — model state changes when outcomes arrive via `partial_fit()`. Training uses only responded units in `response_time` order.
+
 ## When to Use
 
 - You want to minimize regret — quickly reducing assignment to inferior treatments

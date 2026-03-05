@@ -2,6 +2,8 @@
 
 Covariate-adaptive online treatment assignment based on [Arbour et al. (ICML 2022)](https://proceedings.mlr.press/v162/arbour22a.html). Implemented natively in designate-core as `BWDModel`.
 
+**Update semantics:** `ASSIGNMENT_TIME` — BWD's model state changes inside `assign_treatment()`, not when outcomes arrive. Training replays all assigned units in `created_at` order, including those without responses.
+
 ## When to Use
 
 - You need balanced covariate distributions across treatment arms

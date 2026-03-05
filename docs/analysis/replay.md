@@ -17,17 +17,58 @@ participant ordering and model seed — and averaging the resulting probabilitie
 The output is an order-independent marginal probability for each participant and
 treatment, suitable for IPW and sensitivity analysis.
 
+## Update Semantics and Replay
+
+The replay engine handles different model types automatically based on their
+[update semantics](../../develop/models.md#update-semantics):
+
+- **Assignment-time models** (BWD) update state during each assignment call.
+  Shuffling arrival order produces different walk states, which is exactly
+  what's needed to integrate out order dependence.
+- **Outcome-time models** (Thompson Sampling, DTS, Tsallis-INF) receive outcome
+  feedback after each assignment within the replication ("immediate outcome"
+  model). Different orderings produce different outcome histories, yielding
+  order-independent marginal probabilities suitable for IPW.
+- **Static models** (Fixed Probability) never update. Probabilities are constant
+  across all orderings.
+
+You don't need to configure this — the engine reads `update_semantics` from
+the model automatically.
+
+## Getting Started
+
+The typical workflow loads data from the experiment database and passes it
+directly to the replay engine:
+
+```python
+from analysis.data import connect_db, load_participants
+from analysis.replay import replay
+from designate.config import load_config
+
+db = connect_db("postgresql://...")
+config = load_config("experiment.yaml")
+participants = load_participants(db)
+
+result = replay(config, participants, n_replications=1000)
+```
+
 ## Single Replication
 
 `run_replication` runs one full assignment sequence through the production
-pipeline: preprocess → normalize → compute probabilities → assign.
+pipeline: preprocess → normalize → compute probabilities → assign. For
+outcome-time models, it also feeds each participant's response to the model
+after assignment.
 
 ```python
+from analysis.data import ParticipantData
 from analysis.replay import run_replication
 from designate.config import load_config
 
 config = load_config("experiment.yaml")
-participants = [{"age": 32, "score": 0.8}, {"age": 45, "score": 0.6}, ...]
+participants = ParticipantData.from_covariates(
+    [{"age": 32, "score": 0.8}, {"age": 45, "score": 0.6}],
+    responses=[1.0, 0.0],
+)
 
 result = run_replication(config, participants, seed=42)
 ```
@@ -37,7 +78,7 @@ result = run_replication(config, participants, seed=42)
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `config` | `ExperimentConfig` | — | Experiment configuration |
-| `participants` | `list[dict]` | — | Raw covariate dicts, one per participant |
+| `participants` | `ParticipantData` | — | Structured participant data (covariates + responses) |
 | `seed` | `int` | `42` | Random seed for the model |
 | `order` | `list[int] \| None` | `None` | Processing order as participant indices. `None` uses original order `[0, 1, ..., n-1]` |
 
@@ -57,8 +98,10 @@ O(n_participants × n_treatments) memory regardless of how many replications
 you run.
 
 ```python
+from analysis.data import load_participants
 from analysis.replay import replay
 
+participants = load_participants(db)
 result = replay(
     config=config,
     participants=participants,
@@ -79,7 +122,7 @@ print(result.marginal_probs.shape)
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `config` | `ExperimentConfig` | — | Experiment configuration |
-| `participants` | `list[dict]` | — | Raw covariate dicts |
+| `participants` | `ParticipantData` | — | Structured participant data |
 | `n_replications` | `int` | `1000` | Number of Monte Carlo replications |
 | `seed` | `int` | `42` | Master random seed for reproducibility |
 | `shuffle` | `bool` | `True` | Permute participant order each replication. `False` keeps original order and varies only the model seed |

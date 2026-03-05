@@ -120,10 +120,24 @@ class TestAsyncOrchestrator:
             await orch.stop()
 
     @pytest.mark.asyncio()
-    async def test_monitor_triggers_training(self, runtime_config, experiment_config, db, storage):
+    async def test_monitor_triggers_training(self, runtime_config, db, storage):
         """Monitor loop should detect threshold and train a new model."""
+        # Use a Thompson Sampling config so batch_update actually creates a new version
+        ts_config = ExperimentConfig(
+            experiment=ExperimentMetadata(name="test-experiment"),
+            covariates={"age": CovariateConfig(type=CovariateType.NUMERIC)},
+            treatments=TreatmentConfig(labels=["A", "B"]),
+            model=ModelConfig(
+                type=ModelType.THOMPSON_SAMPLING,
+                hyperparameters={
+                    "treatment_labels": ["A", "B"],
+                    "prior_alpha": 1.0,
+                    "prior_beta": 1.0,
+                },
+            ),
+        )
         _seed_model(storage)
-        orch = AsyncOrchestrator(runtime_config, experiment_config, db, storage)
+        orch = AsyncOrchestrator(runtime_config, ts_config, db, storage)
         await orch.start()
         try:
             # Assign and record responses to exceed batch_size (5)
@@ -132,7 +146,7 @@ class TestAsyncOrchestrator:
                 db.upsert_participant(
                     f"p{i}",
                     {
-                        "response": "yes",
+                        "response": str(0.5 + 0.05 * i),
                         "response_time": datetime(2026, 1, 1, tzinfo=UTC).isoformat(),
                     },
                 )

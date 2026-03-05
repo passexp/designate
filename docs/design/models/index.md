@@ -4,12 +4,12 @@ Designate includes four assignment models. Use this guide to pick the right one 
 
 ## Comparison
 
-| Model | Adapts to outcomes? | Uses covariates? | Best for |
-|-------|:-------------------:|:----------------:|----------|
-| [Fixed Probability](fixed-probability.md) | No | No | Standard A/B tests, unbiased treatment effect estimation |
-| [Thompson Sampling](thompson-sampling.md) | Yes | No | Minimizing regret, quickly finding the best arm |
-| [Double Thompson Sampling](double-thompson-sampling.md) | Yes | No | Pairwise comparisons, relative preferences |
-| [Balancing Walk Design](bwd.md) | No | Yes | Covariate balance across arms (clinical trials) |
+| Model | Updates at | Adapts to outcomes? | Uses covariates? | Best for |
+|-------|-----------|:-------------------:|:----------------:|----------|
+| [Fixed Probability](fixed-probability.md) | Never | No | No | Standard A/B tests, unbiased treatment effect estimation |
+| [Thompson Sampling](thompson-sampling.md) | Outcome time | Yes | No | Minimizing regret, quickly finding the best arm |
+| [Double Thompson Sampling](double-thompson-sampling.md) | Outcome time | Yes | No | Pairwise comparisons, relative preferences |
+| [Balancing Walk Design](bwd.md) | Assignment time | No | Yes | Covariate balance across arms (clinical trials) |
 
 ## How to Choose
 

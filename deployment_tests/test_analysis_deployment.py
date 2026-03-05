@@ -109,14 +109,14 @@ class TestAnalysisDataConnectivity:
         )
 
     def test_load_participants_empty(self, docker_services: str) -> None:
-        """load_participants returns a DataFrame even with no data."""
+        """load_participants returns a ParticipantData even with no data."""
         output = _run_python(
             "from analysis.data import connect_db, load_participants; "
             f"db = connect_db('{DB_URL}'); "
-            "df = load_participants(db); "
-            "print(type(df).__name__)"
+            "p = load_participants(db); "
+            "print(type(p).__name__)"
         )
-        assert output == "DataFrame"
+        assert output == "ParticipantData"
 
     def test_load_participants_after_assignment(self, client: httpx.Client) -> None:
         """load_participants includes participants assigned via the runner."""
@@ -127,8 +127,8 @@ class TestAnalysisDataConnectivity:
         output = _run_python(
             "from analysis.data import connect_db, load_participants; "
             f"db = connect_db('{DB_URL}'); "
-            "df = load_participants(db); "
-            "print(len(df))"
+            "p = load_participants(db); "
+            "print(len(p))"
         )
         assert int(output) >= 1
 

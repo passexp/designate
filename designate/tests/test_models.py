@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 from designate.models import ModelType, get_model_class, model_from_dict, register_model
-from designate.models.base import BaseModel, ModelMetadata
+from designate.models.base import BaseModel, ModelMetadata, UpdateSemantics
 from designate.models.bwd_model import BWDModel
 from designate.models.dts import DoubleThompsonSamplingModel
 from designate.models.fixed import FixedProbabilityModel
@@ -70,6 +70,29 @@ class TestRegistry:
     def test_model_from_dict_unknown_class_raises(self):
         with pytest.raises(KeyError, match="Unknown model class"):
             model_from_dict({"class": "NonexistentModel"})
+
+
+# ── UpdateSemantics ──
+
+
+class TestUpdateSemantics:
+    def test_base_default_is_outcome_time(self):
+        assert BaseModel.update_semantics == UpdateSemantics.OUTCOME_TIME
+
+    def test_fixed_is_static(self):
+        assert FixedProbabilityModel.update_semantics == UpdateSemantics.STATIC
+
+    def test_bwd_is_assignment_time(self):
+        assert BWDModel.update_semantics == UpdateSemantics.ASSIGNMENT_TIME
+
+    def test_thompson_is_outcome_time(self):
+        assert ThompsonSamplingModel.update_semantics == UpdateSemantics.OUTCOME_TIME
+
+    def test_dts_is_outcome_time(self):
+        assert DoubleThompsonSamplingModel.update_semantics == UpdateSemantics.OUTCOME_TIME
+
+    def test_tsallis_is_outcome_time(self):
+        assert TsallisInfModel.update_semantics == UpdateSemantics.OUTCOME_TIME
 
 
 # ── FixedProbabilityModel ──

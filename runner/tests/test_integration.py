@@ -391,10 +391,10 @@ class TestTrainEndpoint:
         assert resp.status_code == 200
         assert resp.json()["model_version"] == new_version
 
-    def test_train_no_data_returns_400(self):
-        """POST /train with no training data returns 400."""
+    def test_train_no_data_static_model_succeeds(self):
+        """POST /train with a static model succeeds even without participant data."""
         resp = self.client.post("/train")
-        assert resp.status_code == 400
+        assert resp.status_code == 200
 
     def test_train_updates_metrics(self):
         """POST /train increments training metrics."""
