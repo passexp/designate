@@ -30,6 +30,10 @@ from typing import Any, ClassVar
 
 import numpy as np
 
+from designate.types import Covariates, CovariatesBatch, Response
+
+from .base import ModelMetadata
+
 logger = logging.getLogger(__name__)
 
 
@@ -46,7 +50,9 @@ class EpsGreedyMixin:
     the ``BaseModel`` abstract method.
     """
 
-    def score_treatments(self, processed_covariates: dict[str, Any]) -> dict[str, float]:
+    epsilon: float
+
+    def score_treatments(self, processed_covariates: Covariates) -> dict[str, float]:
         """Return a score for each treatment (higher = better).
 
         This is the deterministic prediction that the exploration policy
@@ -54,7 +60,7 @@ class EpsGreedyMixin:
         """
         raise NotImplementedError("Subclass must implement score_treatments()")
 
-    def compute_treatment_probs(self, processed_covariates: dict[str, Any]) -> dict[str, float]:
+    def compute_treatment_probs(self, processed_covariates: Covariates) -> dict[str, float]:
         """Epsilon-greedy policy over :meth:`score_treatments`.
 
         With probability ``1 - epsilon`` the best-scoring treatment is
@@ -67,9 +73,8 @@ class EpsGreedyMixin:
 
         best = max(scores, key=scores.__getitem__)
         n = len(scores)
-        epsilon: float = self.epsilon  # type: ignore[attr-defined]
-        probs = {t: epsilon / n for t in scores}
-        probs[best] += 1.0 - epsilon
+        probs = {t: self.epsilon / n for t in scores}
+        probs[best] += 1.0 - self.epsilon
         return probs
 
 
@@ -113,11 +118,14 @@ class BootstrapTSMixin:
       replays the batch through :meth:`partial_fit`.
     """
 
+    n_replicas: int
+    _rng: np.random.Generator
+    metadata: ModelMetadata
+    _is_trained: bool
+
     # -- Subclass contract ------------------------------------------------
 
-    def score_replica(
-        self, processed_covariates: dict[str, Any], replica_idx: int
-    ) -> dict[str, float]:
+    def score_replica(self, processed_covariates: Covariates, replica_idx: int) -> dict[str, float]:
         """Return point estimates for each treatment under replica *replica_idx*.
 
         Higher values indicate better treatments.  Subclasses **must**
@@ -128,9 +136,9 @@ class BootstrapTSMixin:
     def update_replica(
         self,
         replica_idx: int,
-        covariates: dict[str, Any],
+        covariates: Covariates,
         treatment: str,
-        response: Any,
+        response: Response,
         weight: float,
     ) -> None:
         """Update *replica_idx* with a single Gamma-reweighted observation.
@@ -149,7 +157,7 @@ class BootstrapTSMixin:
 
     # -- Mixin-provided methods -------------------------------------------
 
-    def compute_treatment_probs(self, processed_covariates: dict[str, Any]) -> dict[str, float]:
+    def compute_treatment_probs(self, processed_covariates: Covariates) -> dict[str, float]:
         """Count the fraction of replicas for which each arm is best.
 
         For each of the *B* replicas, the arm with the highest
@@ -158,12 +166,9 @@ class BootstrapTSMixin:
         ensuring all arms appear in the output (possibly with probability
         zero).
         """
-        n_replicas: int = self.n_replicas  # type: ignore[attr-defined]
-        rng: np.random.Generator = self._rng  # type: ignore[attr-defined]
-
         # Draw a single random permutation of replicas so that ties are
         # broken by replica ordering (arbitrary but deterministic per call).
-        replica_order = rng.permutation(n_replicas)
+        replica_order = self._rng.permutation(self.n_replicas)
 
         # Collect scores from every replica.
         all_arms: list[str] | None = None
@@ -179,34 +184,31 @@ class BootstrapTSMixin:
         if all_arms is None:
             raise ValueError("score_replica() returned an empty dict")
 
-        return {arm: counts[arm] / n_replicas for arm in all_arms}
+        return {arm: counts[arm] / self.n_replicas for arm in all_arms}
 
     def partial_fit(
         self,
-        covariates: dict[str, Any],
+        covariates: Covariates,
         treatment: str,
-        response: Any = None,
+        response: Response = None,
     ) -> None:
         """Update every replica with a Gamma(1, 1)-reweighted observation.
 
         Each replica draws an independent weight from Gamma(1, 1) =
         Exponential(1) and receives the observation scaled by that weight.
         """
-        n_replicas: int = self.n_replicas  # type: ignore[attr-defined]
-        rng: np.random.Generator = self._rng  # type: ignore[attr-defined]
-
-        weights = rng.standard_exponential(size=n_replicas)
-        for b in range(n_replicas):
+        weights = self._rng.standard_exponential(size=self.n_replicas)
+        for b in range(self.n_replicas):
             self.update_replica(b, covariates, treatment, response, float(weights[b]))
 
-        self.metadata.n_training_samples += 1  # type: ignore[attr-defined]
+        self.metadata.n_training_samples += 1
         self._is_trained = True
 
     def train(
         self,
-        covariates: dict[str, list[Any]],
+        covariates: CovariatesBatch,
         treatments: list[str],
-        responses: list[Any] | None = None,
+        responses: list[float] | None = None,
         **kwargs: Any,
     ) -> None:
         """Batch training via sequential online bootstrap updates.
@@ -229,7 +231,7 @@ class BootstrapTSMixin:
             obs_covariates = {k: covariates[k][i] for k in cov_keys}
             self.partial_fit(obs_covariates, treatments[i], responses[i])
 
-        self.metadata.n_training_samples = n  # type: ignore[attr-defined]
+        self.metadata.n_training_samples = n
         self._is_trained = True
 
 
@@ -254,6 +256,8 @@ class JoblibMixin:
         from sources you fully trust.
     """
 
+    _is_trained: bool
+    metadata: ModelMetadata
     _joblib_state_attributes: ClassVar[tuple[str, ...]] = ()
 
     def get_config(self) -> dict[str, Any]:
@@ -288,7 +292,7 @@ class JoblibMixin:
         Returns an envelope-compatible dict with ``format: "joblib"``
         and the base64-encoded payload.
         """
-        import joblib
+        import joblib  # ty: ignore[unresolved-import]
 
         buf = io.BytesIO()
         joblib.dump(self.get_state(), buf)
@@ -300,8 +304,8 @@ class JoblibMixin:
             "format": "joblib",
             "config": self.get_config(),
             "state": {
-                "is_trained": self._is_trained,  # type: ignore[attr-defined]
-                "n_training_samples": self.metadata.n_training_samples,  # type: ignore[attr-defined]
+                "is_trained": self._is_trained,
+                "n_training_samples": self.metadata.n_training_samples,
             },
             "payload": payload_b64,
         }
@@ -316,7 +320,7 @@ class JoblibMixin:
             can execute arbitrary code.  Only deserialize model artifacts
             from sources you fully trust.
         """
-        import joblib
+        import joblib  # ty: ignore[unresolved-import]
 
         warnings.warn(
             f"{cls.__name__}.from_dict uses joblib (pickle) deserialization. "
@@ -337,8 +341,6 @@ class JoblibMixin:
         instance.set_state(state)
 
         meta_state = data.get("state", {})
-        instance._is_trained = meta_state.get("is_trained", True)  # type: ignore[attr-defined]
-        instance.metadata.n_training_samples = meta_state.get(  # type: ignore[attr-defined]
-            "n_training_samples", 0
-        )
+        instance._is_trained = meta_state.get("is_trained", True)
+        instance.metadata.n_training_samples = meta_state.get("n_training_samples", 0)
         return instance

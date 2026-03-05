@@ -10,6 +10,8 @@ from typing import Any
 
 import numpy as np
 
+from designate.types import Covariates, CovariatesBatch, Response
+
 from .base import BaseModel
 from .rng import restore_rng_state, serialize_rng_state
 
@@ -69,9 +71,9 @@ class ThompsonSamplingModel(BaseModel):
 
     def train(
         self,
-        covariates: dict[str, list[Any]],
+        covariates: CovariatesBatch,
         treatments: list[str],
-        responses: list[Any] | None = None,
+        responses: list[float] | None = None,
         **kwargs: Any,
     ) -> None:
         """Train from historical treatment-response pairs.
@@ -108,9 +110,9 @@ class ThompsonSamplingModel(BaseModel):
 
     def partial_fit(
         self,
-        covariates: dict[str, Any],
+        covariates: Covariates,
         treatment: str,
-        response: Any = None,
+        response: Response = None,
     ) -> None:
         """Update posteriors with a single observation.
 
@@ -140,7 +142,7 @@ class ThompsonSamplingModel(BaseModel):
         self.metadata.n_training_samples += 1
         self._is_trained = True
 
-    def compute_treatment_probs(self, processed_covariates: dict[str, Any]) -> dict[str, float]:
+    def compute_treatment_probs(self, processed_covariates: Covariates) -> dict[str, float]:
         """Sample from Beta posteriors and return probabilities.
 
         The probability for each arm is estimated as the fraction of Monte

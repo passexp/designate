@@ -23,7 +23,13 @@ from typing import Any
 
 import numpy as np
 
-from designate.types import AssignmentResult, DiscreteAssignment
+from designate.types import (
+    AssignmentResult,
+    Covariates,
+    CovariatesBatch,
+    DiscreteAssignment,
+    Response,
+)
 
 from .base import BaseModel, UpdateSemantics
 from .rng import restore_rng_state, serialize_rng_state
@@ -266,7 +272,7 @@ class BWDModel(BaseModel):
 
     # ── Covariate ordering ─────────────────────────────────────
 
-    def _covariates_to_array(self, covariates: dict[str, Any]) -> np.ndarray:
+    def _covariates_to_array(self, covariates: Covariates) -> np.ndarray:
         """Convert a covariate dict to a numpy array with consistent ordering.
 
         On the first call, captures and stores ``feature_names`` from the
@@ -391,9 +397,9 @@ class BWDModel(BaseModel):
 
     def train(
         self,
-        covariates: dict[str, list[Any]],
+        covariates: CovariatesBatch,
         treatments: list[str],
-        responses: list[Any] | None = None,
+        responses: list[float] | None = None,
         **kwargs: Any,
     ) -> None:
         """Replay historical treatments through the walk to build state.
@@ -436,19 +442,19 @@ class BWDModel(BaseModel):
 
     def partial_fit(
         self,
-        covariates: dict[str, Any],
+        covariates: Covariates,
         treatment: str,
-        response: Any = None,
+        response: Response = None,
     ) -> None:
         """No-op — BWD state is updated inside ``assign_treatment``."""
 
-    def compute_treatment_probs(self, processed_covariates: dict[str, Any]) -> dict[str, float]:
+    def compute_treatment_probs(self, processed_covariates: Covariates) -> dict[str, float]:
         """Compute assignment probabilities without mutating walk state."""
         x = self._covariates_to_array(processed_covariates)
         probs = self._compute_tree_probs(x)
         return {self.treatment_labels[i]: probs[i] for i in range(len(self.treatment_labels))}
 
-    def assign_treatment(self, covariates: dict[str, Any]) -> AssignmentResult:
+    def assign_treatment(self, covariates: Covariates) -> AssignmentResult:
         """Walk the tree atomically, letting each walker decide and update.
 
         Each internal-node walker independently samples its direction and
