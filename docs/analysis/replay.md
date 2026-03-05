@@ -20,7 +20,7 @@ treatment, suitable for IPW and sensitivity analysis.
 ## Update Semantics and Replay
 
 The replay engine handles different model types automatically based on their
-[update semantics](../../develop/models.md#update-semantics):
+[update semantics](../develop/models.md#update-semantics):
 
 - **Assignment-time models** (BWD) update state during each assignment call.
   Shuffling arrival order produces different walk states, which is exactly
