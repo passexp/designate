@@ -17,7 +17,13 @@ from typing import Any, ClassVar
 
 import numpy as np
 
-from designate.types import AssignmentResult, DiscreteAssignment
+from designate.types import (
+    AssignmentResult,
+    Covariates,
+    CovariatesBatch,
+    DiscreteAssignment,
+    Response,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -89,9 +95,9 @@ class BaseModel(ABC):
     @abstractmethod
     def train(
         self,
-        covariates: dict[str, list[Any]],
+        covariates: CovariatesBatch,
         treatments: list[str],
-        responses: list[Any] | None = None,
+        responses: list[float] | None = None,
         **kwargs,
     ) -> None:
         """Train the model on historical data (batch).
@@ -107,9 +113,9 @@ class BaseModel(ABC):
 
     def partial_fit(
         self,
-        covariates: dict[str, Any],
+        covariates: Covariates,
         treatment: str,
-        response: Any = None,
+        response: Response = None,
     ) -> None:
         """Update model state with a single observation.
 
@@ -129,7 +135,7 @@ class BaseModel(ABC):
         )
 
     @abstractmethod
-    def compute_treatment_probs(self, processed_covariates: dict[str, Any]) -> dict[str, float]:
+    def compute_treatment_probs(self, processed_covariates: Covariates) -> dict[str, float]:
         """Compute treatment assignment probabilities for a single participant.
 
         Args:
@@ -140,7 +146,7 @@ class BaseModel(ABC):
         """
         pass
 
-    def assign_treatment(self, covariates: dict[str, Any]) -> AssignmentResult:
+    def assign_treatment(self, covariates: Covariates) -> AssignmentResult:
         """Assign a treatment for a single participant.
 
         The default implementation calls ``compute_treatment_probs`` and
