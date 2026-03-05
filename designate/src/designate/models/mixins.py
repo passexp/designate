@@ -292,7 +292,7 @@ class JoblibMixin:
         Returns an envelope-compatible dict with ``format: "joblib"``
         and the base64-encoded payload.
         """
-        import joblib
+        import joblib  # ty: ignore[unresolved-import]
 
         buf = io.BytesIO()
         joblib.dump(self.get_state(), buf)
@@ -320,7 +320,7 @@ class JoblibMixin:
             can execute arbitrary code.  Only deserialize model artifacts
             from sources you fully trust.
         """
-        import joblib
+        import joblib  # ty: ignore[unresolved-import]
 
         warnings.warn(
             f"{cls.__name__}.from_dict uses joblib (pickle) deserialization. "

@@ -37,6 +37,7 @@ from designate.preprocessing import (
     get_normalizable_names,
     preprocess_covariates,
 )
+from designate.types import DiscreteAssignment
 from onorm.normalization_base import Normalizer
 
 from analysis.data import ParticipantData
@@ -219,6 +220,7 @@ def run_replication(
 
         # Assign and advance model state
         result = model.assign_treatment(processed)
+        assert isinstance(result, DiscreteAssignment)
         assignments[idx] = result.label
 
         # For outcome-time models, feed the response to update model state
