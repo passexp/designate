@@ -85,7 +85,7 @@ def test_treatment_labels_min_two():
 
 def test_treatment_labels_valid():
     tc = TreatmentConfig(labels=["A", "B", "C"])
-    assert len(tc.labels) == 3
+    assert tc.labels is not None and len(tc.labels) == 3
 
 
 # ── Covariate type validation ──
