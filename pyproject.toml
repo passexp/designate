@@ -13,6 +13,7 @@ docs = [
     "mkdocs-jupyter>=0.25.1",
     "mkdocs-material>=9.5.31",
     "ipykernel>=6.29",
+    "matplotlib>=3.9",
 ]
 
 [tool.uv.workspace]
