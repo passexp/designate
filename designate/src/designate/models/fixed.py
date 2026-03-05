@@ -7,6 +7,8 @@ This model assigns treatments with pre-specified fixed probabilities.
 from datetime import UTC, datetime
 from typing import Any
 
+from designate.types import Covariates, CovariatesBatch
+
 from .base import BaseModel, ModelMetadata, UpdateSemantics
 
 
@@ -72,15 +74,15 @@ class FixedProbabilityModel(BaseModel):
 
     def train(
         self,
-        covariates: dict[str, list[Any]],
+        covariates: CovariatesBatch,
         treatments: list[str],
-        responses: list[Any] | None = None,
-        **kwargs,
+        responses: list[float] | None = None,
+        **kwargs: Any,
     ) -> None:
         """No-op — probabilities are set at initialization."""
         pass
 
-    def compute_treatment_probs(self, processed_covariates: dict[str, Any]) -> dict[str, float]:
+    def compute_treatment_probs(self, processed_covariates: Covariates) -> dict[str, float]:
         """Return the fixed probabilities."""
         return self.treatment_probs.copy()
 

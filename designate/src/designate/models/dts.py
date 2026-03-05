@@ -11,6 +11,8 @@ from typing import Any
 
 import numpy as np
 
+from designate.types import Covariates, CovariatesBatch, Response
+
 from .base import BaseModel
 from .rng import restore_rng_state, serialize_rng_state
 
@@ -48,10 +50,10 @@ class DoubleThompsonSamplingModel(BaseModel):
 
     def train(
         self,
-        covariates: dict[str, list[Any]],
+        covariates: CovariatesBatch,
         treatments: list[str],
-        responses: list[Any] | None = None,
-        **kwargs,
+        responses: list[float] | None = None,
+        **kwargs: Any,
     ) -> None:
         """Train from historical pairwise comparisons."""
         if responses is None:
@@ -93,9 +95,9 @@ class DoubleThompsonSamplingModel(BaseModel):
 
     def partial_fit(
         self,
-        covariates: dict[str, Any],
+        covariates: Covariates,
         treatment: str,
-        response: Any = None,
+        response: Response = None,
     ) -> None:
         """Update with a single pairwise comparison result.
 
@@ -156,7 +158,7 @@ class DoubleThompsonSamplingModel(BaseModel):
         self.wins = new_wins
         self.losses = new_losses
 
-    def compute_treatment_probs(self, processed_covariates: dict[str, Any]) -> dict[str, float]:
+    def compute_treatment_probs(self, processed_covariates: Covariates) -> dict[str, float]:
         """Compute treatment selection probabilities."""
         if not self._is_trained:
             raise ValueError("Model must be trained first")

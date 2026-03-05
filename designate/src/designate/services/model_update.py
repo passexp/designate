@@ -12,6 +12,7 @@ from designate.models import get_model_class
 from designate.models.base import UpdateSemantics
 from designate.models.serialization import deserialize_model, serialize_model
 from designate.storage.base import StorageBackend
+from designate.types import TrainingData
 
 logger = logging.getLogger(__name__)
 
@@ -217,15 +218,15 @@ class ModelUpdateService:
 
 def _prepare_training_data(
     rows: list[dict[str, Any]],
-) -> tuple[dict[str, list[Any]], list[str], list[Any] | None]:
+) -> TrainingData:
     """Convert query rows into the format expected by model.train().
 
     Returns ``responses=None`` when the rows do not contain a ``response``
     field (e.g. assignment-time models that train without outcome data).
     """
-    covariates: dict[str, list[Any]] = {}
+    covariates: dict[str, list[float]] = {}
     treatments: list[str] = []
-    responses: list[Any] = []
+    responses: list[float] = []
     has_responses = bool(rows) and "response" in rows[0]
 
     for row in rows:
@@ -238,4 +239,4 @@ def _prepare_training_data(
         if has_responses:
             responses.append(row["response"])
 
-    return covariates, treatments, responses if has_responses else None
+    return TrainingData(covariates, treatments, responses if has_responses else None)
