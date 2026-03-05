@@ -1,7 +1,8 @@
 # Data Extraction
 
-The `analysis.data` module provides thin wrappers around designate's database
-and storage backends, returning pandas DataFrames for interactive analysis.
+The `analysis.data` module provides data extraction utilities for connecting to
+designate's database and storage backends, loading participant data, and
+accessing model state.
 
 ## Connecting
 
@@ -36,32 +37,62 @@ Returns a `FilesystemStorage` instance.
 
 ## Loading Participants
 
-`load_participants` queries the participant table and returns a pandas DataFrame.
+`load_participants` queries the participant table and returns a `ParticipantData`
+instance sorted by assignment time (`created_at`). This is the primary entry
+point for feeding data to the replay engine.
 
 ```python
 from analysis.data import load_participants
 
-df = load_participants(db)
+participants = load_participants(db)
+len(participants)  # number of participants
 ```
 
-Default columns:
+### `ParticipantData`
 
-| Column | Description |
-|--------|-------------|
-| `participant_id` | Unique participant identifier |
-| `raw_data` | Original covariate dict as submitted |
-| `processed_data` | Covariates after preprocessing |
-| `treatment` | Assigned treatment label |
-| `assignment_probs` | Treatment probabilities at time of assignment |
-| `model_version` | Model version used for assignment |
-| `response` | Recorded outcome (if any) |
-| `created_at` | Assignment timestamp (UTC) |
-| `response_time` | Outcome submission timestamp (UTC) |
+A structured dataclass carrying covariates, outcomes, and timestamps:
 
-Pass `columns` to select a subset:
+| Field | Type | Description |
+|-------|------|-------------|
+| `participant_id` | `list[str]` | Unique participant identifiers |
+| `covariates` | `list[dict[str, Any]]` | Raw covariate dicts |
+| `treatments` | `list[str \| None]` | Assigned treatment labels |
+| `responses` | `list[Any]` | Outcomes (`None` if not yet observed) |
+| `created_at` | `list[str \| None]` | Assignment timestamps (ISO 8601 UTC) |
+| `response_time` | `list[str \| None]` | Outcome timestamps (ISO 8601 UTC) |
+
+For ad-hoc pandas analysis:
 
 ```python
-df = load_participants(db, columns=["participant_id", "treatment", "response"])
+df = participants.to_dataframe()
+df[df.treatment == "A"].describe()
+```
+
+For manual construction (simulations, testing):
+
+```python
+from analysis.data import ParticipantData
+
+participants = ParticipantData.from_covariates(
+    covariates=[{"age": 32}, {"age": 45}],
+    responses=[1.0, 0.0],
+)
+```
+
+### Extra Columns
+
+For analysis needing additional database columns (`processed_data`,
+`assignment_probs`, `model_version`), pass `extra_columns`:
+
+```python
+participants = load_participants(db, extra_columns=["processed_data", "assignment_probs"])
+
+# Access via the extra dict
+participants.extra["processed_data"]  # list of processed covariate dicts
+
+# Or convert to DataFrame (extra columns are included automatically)
+df = participants.to_dataframe()
+df["assignment_probs"]
 ```
 
 ## Loading Model State

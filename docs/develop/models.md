@@ -49,6 +49,20 @@ class BaseModel(ABC):
 
 **`supported_structures`** — A `frozenset[str]` declaring which treatment structures the model supports (e.g., `{"discrete"}`, `{"discrete", "factorial"}`). Defaults to `{"discrete"}`.
 
+#### Update Semantics
+
+**`update_semantics`** — A `ClassVar[UpdateSemantics]` declaring when the model's internal state is updated with new information:
+
+| Value | Meaning | Training order | Includes unresponded? |
+|-------|---------|---------------|----------------------|
+| `STATIC` | Never updates | N/A | N/A |
+| `ASSIGNMENT_TIME` | Updates in `assign_treatment()` | `created_at` | Yes |
+| `OUTCOME_TIME` | Updates in `partial_fit()` | `response_time` | No |
+
+Defaults to `OUTCOME_TIME`. Models that update state during assignment (like BWD) must override to `ASSIGNMENT_TIME`. Static models (like FixedProbability) should set `STATIC`.
+
+The `ModelUpdateService` uses this to determine query ordering, filtering, and update strategy. The replay engine uses it to decide whether to feed outcomes during replication.
+
 ### Metadata
 
 Every model carries a `ModelMetadata` dataclass:
@@ -113,13 +127,13 @@ The `peek_envelope(data)` function reads envelope metadata (`format_version`, `f
 
 ## Built-in Models
 
-| Model | Online | Assignment | Key Idea |
-|-------|--------|------------|----------|
-| `FixedProbabilityModel` | No | Probability sampling | Static probabilities, no learning |
-| `ThompsonSamplingModel` | Yes (`partial_fit`) | Probability sampling | Beta-Bernoulli posteriors, adapts to outcomes |
-| `DoubleThompsonSamplingModel` | Yes (`partial_fit`) | Probability sampling | Pairwise Beta posteriors for dueling bandits |
-| `BWDModel` | Yes (`partial_fit`) | Custom `assign_treatment` | Covariate-adaptive balance via random walk |
-| `TsallisInfModel` | Yes (`partial_fit`) | Probability sampling | Tsallis-INF for adversarial bandits |
+| Model | Updates at | Online | Assignment | Key Idea |
+|-------|-----------|--------|------------|----------|
+| `FixedProbabilityModel` | Never | No | Probability sampling | Static probabilities, no learning |
+| `ThompsonSamplingModel` | Outcome time | Yes (`partial_fit`) | Probability sampling | Beta-Bernoulli posteriors, adapts to outcomes |
+| `DoubleThompsonSamplingModel` | Outcome time | Yes (`partial_fit`) | Probability sampling | Pairwise Beta posteriors for dueling bandits |
+| `BWDModel` | Assignment time | Yes (`partial_fit`) | Custom `assign_treatment` | Covariate-adaptive balance via random walk |
+| `TsallisInfModel` | Outcome time | Yes (`partial_fit`) | Probability sampling | Tsallis-INF for adversarial bandits |
 
 ## Adding a New Model
 
@@ -177,14 +191,17 @@ For models whose state can be fully represented in JSON:
 
 #### 1. Create the module
 
-Add a new file in `designate/src/designate/models/` (e.g., `my_model.py`):
+Add a new file in `designate/src/designate/models/` (e.g., `my_model.py`).
+
+If your model updates state inside `assign_treatment()` rather than `partial_fit()`, set `update_semantics = UpdateSemantics.ASSIGNMENT_TIME`. If it never updates, set `STATIC`. The default `OUTCOME_TIME` is correct for models that learn from responses via `partial_fit()`.
 
 ```python
 from typing import Any, ClassVar
-from designate.models.base import BaseModel
+from designate.models.base import BaseModel, UpdateSemantics
 
 class MyModel(BaseModel):
     supported_structures: ClassVar[frozenset[str]] = frozenset({"discrete"})
+    # update_semantics = UpdateSemantics.OUTCOME_TIME  # default; override if needed
 
     def __init__(self, *, alpha: float = 1.0, seed: int | None = None) -> None:
         super().__init__()

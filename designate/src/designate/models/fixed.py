@@ -7,7 +7,7 @@ This model assigns treatments with pre-specified fixed probabilities.
 from datetime import UTC, datetime
 from typing import Any
 
-from .base import BaseModel, ModelMetadata
+from .base import BaseModel, ModelMetadata, UpdateSemantics
 
 
 class FixedProbabilityModel(BaseModel):
@@ -15,6 +15,8 @@ class FixedProbabilityModel(BaseModel):
 
     This model is primarily useful for A/B testing and infrastructure testing.
     """
+
+    update_semantics = UpdateSemantics.STATIC
 
     def __init__(
         self,
