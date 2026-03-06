@@ -13,6 +13,7 @@ nav:
       - Power-User Interface: examples/power-user.ipynb
       - BWD Assignment: examples/bwd-assignment.ipynb
       - Tsallis-INF Assignment: examples/tsallis-inf-assignment.ipynb
+      - Linear TS Assignment: examples/linear-ts-assignment.ipynb
   - Design:
       - Assignment Models:
           - Choosing a Model: design/models/index.md
@@ -20,6 +21,7 @@ nav:
           - Thompson Sampling: design/models/thompson-sampling.md
           - Double Thompson Sampling: design/models/double-thompson-sampling.md
           - Balancing Walk Design: design/models/bwd.md
+          - Linear Thompson Sampling: design/models/linear-thompson-sampling.md
       - Normalization: design/normalization.md
       - Architecture: design/architecture.md
   - Configure:

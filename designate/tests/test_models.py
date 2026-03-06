@@ -9,6 +9,7 @@ from designate.models.base import BaseModel, ModelMetadata, UpdateSemantics
 from designate.models.bwd_model import BWDModel
 from designate.models.dts import DoubleThompsonSamplingModel
 from designate.models.fixed import FixedProbabilityModel
+from designate.models.linear_thompson_sampling import LinearThompsonSamplingModel
 from designate.models.thompson_sampling import ThompsonSamplingModel
 from designate.models.tsallis_inf import TsallisInfModel
 from designate.types import AssignmentResult, DiscreteAssignment
@@ -279,12 +280,13 @@ class TestBaseModelInterface:
         (DoubleThompsonSamplingModel, {"seed": 42}),
         (BWDModel, {"treatment_labels": ["A", "B"], "D": 2, "seed": 42}),
         (TsallisInfModel, {"treatment_labels": ["A", "B"], "seed": 42}),
+        (LinearThompsonSamplingModel, {"treatment_labels": ["A", "B"], "D": 2, "seed": 42}),
     ]
 
     @pytest.mark.parametrize(
         ("cls", "kwargs"),
         MODELS_AND_CONFIGS,
-        ids=["fixed", "thompson", "dts", "bwd", "tsallis_inf"],
+        ids=["fixed", "thompson", "dts", "bwd", "tsallis_inf", "linear_ts"],
     )
     def test_is_base_model(self, cls, kwargs):
         m = cls(**kwargs)
@@ -293,7 +295,7 @@ class TestBaseModelInterface:
     @pytest.mark.parametrize(
         ("cls", "kwargs"),
         MODELS_AND_CONFIGS,
-        ids=["fixed", "thompson", "dts", "bwd", "tsallis_inf"],
+        ids=["fixed", "thompson", "dts", "bwd", "tsallis_inf", "linear_ts"],
     )
     def test_has_metadata(self, cls, kwargs):
         m = cls(**kwargs)
@@ -304,7 +306,7 @@ class TestBaseModelInterface:
     @pytest.mark.parametrize(
         ("cls", "kwargs"),
         MODELS_AND_CONFIGS,
-        ids=["fixed", "thompson", "dts", "bwd", "tsallis_inf"],
+        ids=["fixed", "thompson", "dts", "bwd", "tsallis_inf", "linear_ts"],
     )
     def test_validate_probabilities(self, cls, kwargs):
         m = cls(**kwargs)
@@ -313,7 +315,7 @@ class TestBaseModelInterface:
     @pytest.mark.parametrize(
         ("cls", "kwargs"),
         MODELS_AND_CONFIGS,
-        ids=["fixed", "thompson", "dts", "bwd", "tsallis_inf"],
+        ids=["fixed", "thompson", "dts", "bwd", "tsallis_inf", "linear_ts"],
     )
     def test_to_dict_has_required_keys(self, cls, kwargs):
         import contextlib
