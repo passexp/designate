@@ -1,6 +1,6 @@
 # Choosing a Model
 
-Designate includes four assignment models. Use this guide to pick the right one for your experiment.
+Designate includes five assignment models. Use this guide to pick the right one for your experiment.
 
 ## Comparison
 
@@ -10,6 +10,7 @@ Designate includes four assignment models. Use this guide to pick the right one 
 | [Thompson Sampling](thompson-sampling.md) | Outcome time | Yes | No | Minimizing regret, quickly finding the best arm |
 | [Double Thompson Sampling](double-thompson-sampling.md) | Outcome time | Yes | No | Pairwise comparisons, relative preferences |
 | [Balancing Walk Design](bwd.md) | Assignment time | No | Yes | Covariate balance across arms (clinical trials) |
+| [Linear Thompson Sampling](linear-thompson-sampling.md) | Outcome time | Yes | Yes | Personalised treatment based on participant covariates |
 
 ## How to Choose
 
@@ -24,6 +25,9 @@ Use [Double Thompson Sampling](double-thompson-sampling.md). Best when the outco
 
 **"I need balanced covariate distributions across arms."**
 Use [Balancing Walk Design](bwd.md). BWD actively maintains multivariate covariate balance — important when covariates vary in scale and you need comparable groups (e.g., clinical trials).
+
+**"I want personalised treatment — different participants should get different arms."**
+Use [Linear Thompson Sampling](linear-thompson-sampling.md). The model learns a linear reward function per arm from participant covariates, so it can assign different treatments to different covariate profiles while still exploring.
 
 ## Model Interface
 
