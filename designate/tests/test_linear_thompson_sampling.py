@@ -269,6 +269,27 @@ def test_no_intercept_dimension():
     assert m._B["A"].shape == (2, 2)
 
 
+# ── Cholesky cache ──
+
+
+def test_cholesky_cache_matches_B():
+    """Cached Cholesky factor L should satisfy L L^T ≈ B after many updates."""
+    rng = np.random.default_rng(7)
+    m = LinearThompsonSamplingModel(treatment_labels=["A", "B"], D=3, seed=42)
+    for _ in range(100):
+        covs = {
+            "x1": float(rng.standard_normal()),
+            "x2": float(rng.standard_normal()),
+            "x3": float(rng.standard_normal()),
+        }
+        arm = rng.choice(["A", "B"])
+        m.partial_fit(covs, arm, response=float(rng.random()))
+
+    for arm in m.treatment_labels:
+        reconstructed = m._L[arm] @ m._L[arm].T
+        np.testing.assert_allclose(reconstructed, m._B[arm], atol=1e-10)
+
+
 # ── Metadata ──
 
 
