@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from typing import Any, ClassVar
 
 import numpy as np
-from scipy.linalg import cho_factor, cho_solve, solve_triangular
+from scipy.linalg import solve_triangular
 
 from designate.types import Covariates, CovariatesBatch, Response
 
@@ -86,6 +86,7 @@ class LinearThompsonSamplingModel(BaseModel):
         self.feature_names: list[str] | None = None
         self._B: dict[str, np.ndarray] = {}
         self._f: dict[str, np.ndarray] = {}
+        self._L: dict[str, np.ndarray] = {}  # cached Cholesky: L Lᵀ = B
         self.t: int = 0
 
         if treatment_labels and D is not None:
@@ -100,14 +101,34 @@ class LinearThompsonSamplingModel(BaseModel):
             raise RuntimeError(msg)
         return self.D + 1 if self.intercept else self.D
 
+    @staticmethod
+    def _cholupdate(L: np.ndarray, x: np.ndarray) -> None:
+        """Rank-1 Cholesky update: L Lᵀ + x xᵀ = L' L'ᵀ.
+
+        Modifies *L* in place.  O(d²) — avoids the O(d³) full
+        re-factorisation that ``cho_factor`` would require.
+        """
+        x = x.copy()
+        d = len(x)
+        for k in range(d):
+            r = np.hypot(L[k, k], x[k])
+            c = r / L[k, k]
+            s = x[k] / L[k, k]
+            L[k, k] = r
+            if k + 1 < d:
+                L[k + 1 :, k] = (L[k + 1 :, k] + s * x[k + 1 :]) / c
+                x[k + 1 :] = c * x[k + 1 :] - s * L[k + 1 :, k]
+
     def _init_arms(self, labels: list[str]) -> None:
         """Initialize (or reinitialize) per-arm state."""
         self.treatment_labels = labels
         d = self._effective_dim()
+        sqrt_lam = np.sqrt(self.lam)
         for arm in labels:
             if arm not in self._B:
                 self._B[arm] = self.lam * np.eye(d)
                 self._f[arm] = np.zeros(d)
+                self._L[arm] = sqrt_lam * np.eye(d)
 
     def _covariates_to_array(self, covariates: Covariates) -> np.ndarray:
         """Convert a covariate dict to a numpy array with consistent ordering.
@@ -191,6 +212,7 @@ class LinearThompsonSamplingModel(BaseModel):
         self.feature_names = None
         self._B = {}
         self._f = {}
+        self._L = {}
         self.t = 0
         if self.D is not None:
             self._init_arms(self.treatment_labels)
@@ -229,13 +251,16 @@ class LinearThompsonSamplingModel(BaseModel):
         if treatment not in self._B:
             self.treatment_labels.append(treatment)
             d = self._effective_dim()
+            sqrt_lam = np.sqrt(self.lam)
             self._B[treatment] = self.lam * np.eye(d)
             self._f[treatment] = np.zeros(d)
+            self._L[treatment] = sqrt_lam * np.eye(d)
 
         r = max(0.0, min(1.0, self._rescale(float(response))))
 
         self._B[treatment] += np.outer(x, x)
         self._f[treatment] += r * x
+        self._cholupdate(self._L[treatment], x)
 
         self.t += 1
         self.metadata.n_training_samples = self.t
@@ -258,30 +283,28 @@ class LinearThompsonSamplingModel(BaseModel):
             return {self.treatment_labels[0]: 1.0}
 
         x = self._covariates_to_array(processed_covariates)
-
-        # Pre-compute posterior parameters for each arm
-        means = np.empty((K, len(x)))
-        # We'll sample via: θ̃ = μ + L⁻ᵀ z  where L Lᵀ = B  and  z ~ N(0, αI)
-        chol_factors = []
-        for i, arm in enumerate(self.treatment_labels):
-            cf = cho_factor(self._B[arm])
-            means[i] = cho_solve(cf, self._f[arm])
-            chol_factors.append(cf)
-
-        # Monte Carlo: sample and score
-        wins = np.zeros(K)
         d = len(x)
+
+        # Pre-compute posterior mean μ̂_a = B_a⁻¹ f_a  via cached Cholesky L_a.
+        # Solve L_a y = f_a  then  L_aᵀ μ̂ = y  →  two O(d²) triangular solves.
+        means = np.empty((K, d))
+        for i, arm in enumerate(self.treatment_labels):
+            L_a = self._L[arm]
+            y = solve_triangular(L_a, self._f[arm], lower=True)
+            means[i] = solve_triangular(L_a, y, lower=True, trans="T")
+
+        # Monte Carlo: sample θ̃_a = μ̂_a + √α · L_a⁻ᵀ z  and score x^T θ̃_a.
+        # L_a⁻ᵀ z is one O(d²) triangular solve per arm (batched over MC samples).
+        wins = np.zeros(K)
         z = self._rng.standard_normal((self.n_mc, K, d))
+        sqrt_alpha = np.sqrt(self.alpha)
 
         scores = np.empty((self.n_mc, K))
-        for i, (_arm, cf) in enumerate(zip(self.treatment_labels, chol_factors, strict=True)):
-            # Solve L^T w = z  =>  w = L^{-T} z  (posterior samples offset)
-            # θ̃ = μ + sqrt(α) * L^{-T} z
-            # score = x^T θ̃
-            L, lower = cf
-            w = solve_triangular(L, z[:, i, :].T, lower=lower, trans="T").T
-            # θ̃ = μ + sqrt(α) * w
-            theta_samples = means[i] + np.sqrt(self.alpha) * w  # (n_mc, d)
+        for i, arm in enumerate(self.treatment_labels):
+            L_a = self._L[arm]
+            # Batch solve: L_aᵀ W = Z^T  →  W = L_a⁻ᵀ Z^T,  then w = W^T
+            w = solve_triangular(L_a, z[:, i, :].T, lower=True, trans="T").T
+            theta_samples = means[i] + sqrt_alpha * w  # (n_mc, d)
             scores[:, i] = theta_samples @ x
 
         # Count wins (ties broken by random permutation)
@@ -352,6 +375,8 @@ class LinearThompsonSamplingModel(BaseModel):
         instance._is_trained = state["is_trained"]
         instance._B = {arm: np.array(v) for arm, v in state["B"].items()}
         instance._f = {arm: np.array(v) for arm, v in state["f"].items()}
+        # Recompute cached Cholesky factors from precision matrices
+        instance._L = {arm: np.linalg.cholesky(B) for arm, B in instance._B.items()}
         if "rng_state" in state:
             restore_rng_state(instance._rng, state["rng_state"])
         instance.metadata.n_training_samples = state["n_training_samples"]
