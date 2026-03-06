@@ -13,6 +13,9 @@ Contextual bandit with per-arm Bayesian linear regression. Uses participant cova
 - Outcomes are continuous or bounded (rescaled to [0, 1] internally)
 - You have numeric covariates that linearly predict reward per arm
 
+!!! note "Model dependence"
+    Linear TS learns a per-arm conditional mean reward, not a treatment effect directly. "Personalisation" is correct to the extent that the linear reward model is well-specified. If the true reward function is nonlinear or involves interactions not in the feature vector, the model may assign suboptimally. See the [custom model system](../../develop/custom-models.md) for richer function classes.
+
 ## How It Works
 
 Linear Thompson Sampling maintains an independent Bayesian linear regression for each treatment arm. For arm $a$:

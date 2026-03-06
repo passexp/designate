@@ -79,6 +79,9 @@ treatment = model.assign_treatment({"age": 0.3, "income": -0.5})
 | `phi` | float | 1.0 | Robustness parameter. 1.0 = full balance, 0.0 = pure random |
 | `initial_N` | int | 128 | Initial horizon for the walk (auto-expands by doubling) |
 
+!!! note "Horizon and theoretical guarantees"
+    The finite-sample balance guarantees in [Arbour et al. (2022)](https://proceedings.mlr.press/v162/arbour22a.html) assume a fixed horizon. The auto-doubling heuristic preserves balance empirically but does not carry the same formal bounds. If your experiment has a known sample size, set `initial_N` to that value.
+
 ## Multi-Treatment ($K > 2$)
 
 For experiments with more than two arms, BWDModel uses a binary tree of walkers. Each internal node balances between the treatment groups on its left and right subtrees.
