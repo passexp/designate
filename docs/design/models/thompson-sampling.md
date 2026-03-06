@@ -9,7 +9,7 @@ Bayesian adaptive assignment using Beta-Bernoulli posteriors. Shifts probability
 ## When to Use
 
 - You want to minimize regret — quickly reducing assignment to inferior treatments
-- Ethical considerations favor directing participants to the better arm
+- You want to reduce assignment to inferior treatments during the experiment, accepting noisier treatment effect estimates as a trade-off
 - Outcomes are binary or bounded continuous values
 - You don't need covariate-adaptive balance
 
@@ -24,6 +24,9 @@ Thompson Sampling maintains a Beta posterior distribution for each treatment arm
 With uniform priors ($\alpha = \beta = 1$), assignment starts at roughly 50/50. As the model observes that one arm has better outcomes, it shifts probability toward that arm.
 
 **Continuous outcomes** are rescaled to $[0, 1]$ using `(y - outcome_min) / (outcome_max - outcome_min)` before updating posteriors.
+
+!!! note "Approximation for continuous outcomes"
+    The Beta-Bernoulli model assumes binary outcomes. Rescaling continuous values to $[0, 1]$ is a common approximation that preserves the ordering of arms but misspecifies the likelihood — posterior uncertainty will be miscalibrated. For continuous outcomes where calibrated uncertainty matters, consider [Linear Thompson Sampling](linear-thompson-sampling.md), which uses a Gaussian likelihood.
 
 ## Configuration
 
