@@ -7,6 +7,7 @@ from designate.models.base import BaseModel, ModelMetadata, UpdateSemantics
 from designate.models.bwd_model import BWDModel
 from designate.models.dts import DoubleThompsonSamplingModel
 from designate.models.fixed import FixedProbabilityModel
+from designate.models.linear_thompson_sampling import LinearThompsonSamplingModel
 from designate.models.mixins import BootstrapTSMixin, EpsGreedyMixin, JoblibMixin
 from designate.models.serialization import deserialize_model, peek_envelope, serialize_model
 from designate.models.thompson_sampling import ThompsonSamplingModel
@@ -21,6 +22,7 @@ class ModelType(StrEnum):
     THOMPSON_SAMPLING = "thompson_sampling"
     BWD = "bwd"
     TSALLIS_INF = "tsallis_inf"
+    LINEAR_THOMPSON_SAMPLING = "linear_thompson_sampling"
 
 
 _MODEL_REGISTRY: dict[ModelType, type[BaseModel]] = {
@@ -29,6 +31,7 @@ _MODEL_REGISTRY: dict[ModelType, type[BaseModel]] = {
     ModelType.THOMPSON_SAMPLING: ThompsonSamplingModel,
     ModelType.BWD: BWDModel,
     ModelType.TSALLIS_INF: TsallisInfModel,
+    ModelType.LINEAR_THOMPSON_SAMPLING: LinearThompsonSamplingModel,
 }
 
 # Mapping from class name (as written by to_dict) to concrete class.
@@ -38,6 +41,7 @@ _CLASS_REGISTRY: dict[str, type[BaseModel]] = {
     "ThompsonSamplingModel": ThompsonSamplingModel,
     "BWDModel": BWDModel,
     "TsallisInfModel": TsallisInfModel,
+    "LinearThompsonSamplingModel": LinearThompsonSamplingModel,
 }
 
 
@@ -102,6 +106,7 @@ __all__ = [
     "EpsGreedyMixin",
     "FixedProbabilityModel",
     "JoblibMixin",
+    "LinearThompsonSamplingModel",
     "ModelMetadata",
     "ModelType",
     "ThompsonSamplingModel",

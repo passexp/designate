@@ -200,7 +200,33 @@ class DoubleThompsonSampling:
     n_mc: int = 1000
 
 
-ModelSpec = ThompsonSampling | BWD | FixedProbability | DoubleThompsonSampling
+@dataclass(frozen=True)
+class LinearThompsonSampling:
+    """Linear Thompson Sampling model configuration.
+
+    Contextual bandit with per-arm Bayesian linear regression.  Uses participant
+    covariates to personalise treatment assignment while learning from outcomes.
+
+    Args:
+        alpha: Exploration parameter — scales the posterior covariance.
+        lam: Ridge regularization strength (prior precision).
+        intercept: Whether to prepend a 1.0 to the feature vector.
+        outcome_min: Minimum possible outcome value (for rescaling to [0,1]).
+        outcome_max: Maximum possible outcome value (for rescaling to [0,1]).
+        n_mc: Number of Monte Carlo samples for probability estimation.
+    """
+
+    alpha: float = 1.0
+    lam: float = 1.0
+    intercept: bool = True
+    outcome_min: float = 0.0
+    outcome_max: float = 1.0
+    n_mc: int = 1000
+
+
+ModelSpec = (
+    ThompsonSampling | BWD | FixedProbability | DoubleThompsonSampling | LinearThompsonSampling
+)
 
 # ── Outcome type constructors ─────────────────────────────────────────
 
@@ -353,13 +379,30 @@ def _model_to_config(
         if spec.treatment_probs is not None:
             hp["treatment_probs"] = dict(spec.treatment_probs)
         return ModelConfig(type=ModelType.FIXED_PROBABILITY, hyperparameters=hp)
-    # DoubleThompsonSampling
+    if isinstance(spec, DoubleThompsonSampling):
+        return ModelConfig(
+            type=ModelType.DOUBLE_THOMPSON_SAMPLING,
+            hyperparameters={
+                "alpha": spec.alpha,
+                "n_mc": spec.n_mc,
+                "seed": seed,
+            },
+        )
+    # LinearThompsonSampling
+    numeric_names = [name for name, s in covariates.items() if isinstance(s, (Numeric, Integer))]
     return ModelConfig(
-        type=ModelType.DOUBLE_THOMPSON_SAMPLING,
+        type=ModelType.LINEAR_THOMPSON_SAMPLING,
         hyperparameters={
+            "treatment_labels": treatments,
+            "D": len(numeric_names),
             "alpha": spec.alpha,
+            "lam": spec.lam,
+            "intercept": spec.intercept,
+            "outcome_min": spec.outcome_min,
+            "outcome_max": spec.outcome_max,
             "n_mc": spec.n_mc,
             "seed": seed,
+            "feature_names": numeric_names,
         },
     )
 
