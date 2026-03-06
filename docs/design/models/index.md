@@ -6,28 +6,42 @@ Designate includes five assignment models. Use this guide to pick the right one 
 
 | Model | Updates at | Adapts to outcomes? | Uses covariates? | Best for |
 |-------|-----------|:-------------------:|:----------------:|----------|
-| [Fixed Probability](fixed-probability.md) | Never | No | No | Standard A/B tests, unbiased treatment effect estimation |
+| [Fixed Probability](fixed-probability.md) | Never | No | No | Standard A/B tests, straightforward inference |
 | [Thompson Sampling](thompson-sampling.md) | Outcome time | Yes | No | Minimizing regret, quickly finding the best arm |
 | [Double Thompson Sampling](double-thompson-sampling.md) | Outcome time | Yes | No | Pairwise comparisons, relative preferences |
-| [Balancing Walk Design](bwd.md) | Assignment time | No | Yes | Covariate balance across arms (clinical trials) |
+| [Balancing Walk Design](bwd.md) | Assignment time | No | Yes | Covariate balance and improved precision (clinical trials) |
 | [Linear Thompson Sampling](linear-thompson-sampling.md) | Outcome time | Yes | Yes | Personalised treatment based on participant covariates |
 
 ## How to Choose
 
-**"I want a clean, unbiased estimate of the treatment effect."**
-Use [Fixed Probability](fixed-probability.md). Every participant is assigned with equal (or specified) probabilities. No adaptation means maximum statistical power for estimating effects.
+**"I want a simple, well-understood design with straightforward inference."**
+Use [Fixed Probability](fixed-probability.md). Every participant is assigned independently with fixed probabilities. Standard estimators (difference-in-means, OLS) are unbiased without adjustment. For higher precision, consider [BWD](bwd.md), which improves power through covariate balance.
 
 **"I want to minimize participant exposure to worse treatments."**
-Use [Thompson Sampling](thompson-sampling.md). The model shifts probability toward better-performing arms as outcomes arrive. Good when ethical considerations favor reducing assignment to inferior treatments.
+Use [Thompson Sampling](thompson-sampling.md). The model shifts probability toward better-performing arms as outcomes arrive. Good when reducing assignment to inferior treatments matters more than simplicity of inference (see [inference considerations](#inference-considerations) below).
 
 **"I'm comparing alternatives through pairwise preferences."**
 Use [Double Thompson Sampling](double-thompson-sampling.md). Best when the outcome is naturally a comparison (A vs B) rather than an absolute score.
 
-**"I need balanced covariate distributions across arms."**
-Use [Balancing Walk Design](bwd.md). BWD actively maintains multivariate covariate balance — important when covariates vary in scale and you need comparable groups (e.g., clinical trials).
+**"I need balanced groups and better precision for treatment effect estimation."**
+Use [Balancing Walk Design](bwd.md). BWD actively maintains multivariate covariate balance, which improves the precision of treatment effect estimates compared to pure randomization — important when covariates vary in scale and you need comparable groups (e.g., clinical trials).
 
 **"I want personalised treatment — different participants should get different arms."**
 Use [Linear Thompson Sampling](linear-thompson-sampling.md). The model learns a linear reward function per arm from participant covariates, so it can assign different treatments to different covariate profiles while still exploring.
+
+## Inference Considerations
+
+The choice of assignment model affects what estimators are valid for treatment effect estimation.
+
+**Fixed Probability and BWD** do not adapt to outcomes. Standard estimators (difference-in-means, OLS with covariate adjustment) are unbiased. BWD's covariate balance additionally improves precision compared to pure randomization.
+
+**Outcome-adaptive models** (Thompson Sampling, Double Thompson Sampling, Linear Thompson Sampling) create dependence between assignment and potential outcomes. Naive difference-in-means estimates are biased under adaptive assignment. Valid inference requires inverse probability weighted (IPW) or augmented IPW (AIPW) estimators that account for the adaptive assignment mechanism. Designate provides the necessary assignment probability data via the [replay engine](../../analysis/replay.md), which estimates marginal treatment probabilities by Monte Carlo simulation over arrival orderings.
+
+For constructing valid estimators under adaptive designs, see [Hadad et al. (2021)](https://doi.org/10.1214/21-AOS2060), "Confidence Intervals for Policy Evaluation in Adaptive Experiments," and [Zhan et al. (2021)](https://arxiv.org/abs/2106.02029).
+
+## Assumptions
+
+All models in Designate assume **no interference between participants** — one participant's treatment assignment does not affect another participant's outcome. This is the stable unit treatment value assumption (SUTVA). It can be violated in marketplace experiments (price changes affect all buyers), social networks (treated users influence their connections), and shared-resource settings. If interference is a concern, consider cluster-randomized designs or interference-robust estimators, which are outside Designate's current scope.
 
 ## Model Interface
 

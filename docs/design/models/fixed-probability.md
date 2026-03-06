@@ -8,7 +8,7 @@ Static treatment assignment with pre-specified probabilities. The simplest model
 
 - Standard randomized controlled trials (A/B tests)
 - You want an unbiased estimate of the treatment effect
-- Statistical power and clean inference matter more than minimizing regret during the experiment
+- Simplicity of inference matters more than minimizing regret or optimizing precision
 
 ## How It Works
 
