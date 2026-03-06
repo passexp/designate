@@ -290,6 +290,36 @@ def test_cholesky_cache_matches_B():
         np.testing.assert_allclose(reconstructed, m._B[arm], atol=1e-10)
 
 
+def test_incremental_matches_from_scratch():
+    """Online partial_fit should produce identical state to batch train on the same data."""
+    rng = np.random.default_rng(99)
+    n = 80
+    covariates_batch = {
+        "x1": [float(rng.standard_normal()) for _ in range(n)],
+        "x2": [float(rng.standard_normal()) for _ in range(n)],
+    }
+    treatments = [rng.choice(["A", "B", "C"]) for _ in range(n)]
+    responses = [float(rng.random()) for _ in range(n)]
+
+    # Model 1: batch train (internally replays via partial_fit from a fresh state)
+    m_batch = LinearThompsonSamplingModel(seed=42)
+    m_batch.train(covariates=covariates_batch, treatments=treatments, responses=responses)
+
+    # Model 2: incremental partial_fit one observation at a time
+    m_online = LinearThompsonSamplingModel(seed=42)
+    for i in range(n):
+        cov_i = {k: covariates_batch[k][i] for k in covariates_batch}
+        m_online.partial_fit(cov_i, treatments[i], responses[i])
+
+    # Per-arm state must be identical (label order may differ due to
+    # sorted-set in train vs encounter-order in partial_fit)
+    assert set(m_batch.treatment_labels) == set(m_online.treatment_labels)
+    for arm in m_batch.treatment_labels:
+        np.testing.assert_allclose(m_batch._B[arm], m_online._B[arm], atol=1e-12)
+        np.testing.assert_allclose(m_batch._f[arm], m_online._f[arm], atol=1e-12)
+        np.testing.assert_allclose(m_batch._L[arm], m_online._L[arm], atol=1e-12)
+
+
 # ── Metadata ──
 
 
