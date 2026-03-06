@@ -1,0 +1,127 @@
+# Linear Thompson Sampling
+
+Contextual bandit with per-arm Bayesian linear regression. Uses participant covariates to personalise treatment assignment while learning from outcomes.
+
+**Registry key:** `linear_thompson_sampling`
+
+**Update semantics:** `OUTCOME_TIME` — model state changes when outcomes arrive via `partial_fit()`. Training uses only responded units in `response_time` order.
+
+## When to Use
+
+- You believe treatment effects depend on participant characteristics (covariates)
+- You want to personalise assignment — different participants may benefit from different treatments
+- Outcomes are continuous or bounded (rescaled to [0, 1] internally)
+- You have numeric covariates that linearly predict reward per arm
+
+## How It Works
+
+Linear Thompson Sampling maintains an independent Bayesian linear regression for each treatment arm. For arm $a$:
+
+- **Precision matrix:** $B_a = \lambda I + \sum_i x_i x_i^\top$ (accumulated over observations assigned to arm $a$)
+- **Reward-weighted contexts:** $f_a = \sum_i r_i \cdot x_i$
+- **Posterior:** $\theta_a \mid \text{data} \sim \mathcal{N}(B_a^{-1} f_a,\; \alpha \cdot B_a^{-1})$
+
+On each assignment:
+
+1. For each arm, sample $\tilde\theta_a$ from its Gaussian posterior
+2. Compute predicted reward $x^\top \tilde\theta_a$ for the current participant's context $x$
+3. Assign the treatment with the highest predicted reward
+
+The probability returned by `compute_treatment_probs()` is estimated via Monte Carlo: draw many posterior samples and count how often each arm wins.
+
+**Why it works:** Early on, posteriors are wide (high uncertainty), so the algorithm explores broadly. As data accumulates, posteriors concentrate around the true reward function, and the algorithm converges to the best arm for each context.
+
+## Configuration
+
+```yaml
+model:
+  type: linear_thompson_sampling
+  hyperparameters:
+    alpha: 1.0         # Exploration (posterior variance scale)
+    lam: 1.0           # Ridge regularization (prior precision)
+    intercept: true     # Add bias term to feature vector
+    outcome_min: 0      # For rescaling continuous outcomes
+    outcome_max: 100
+    seed: 42
+```
+
+### Python API
+
+```python
+from designate import (
+    Experiment, DiscreteTreatments, Numeric, LinearThompsonSampling, ContinuousOutcome,
+)
+
+exp = Experiment(
+    treatments=DiscreteTreatments(labels=("control", "personalised_a", "personalised_b")),
+    covariates={
+        "age": Numeric(),
+        "engagement_score": Numeric(),
+        "tenure_days": Numeric(min=0),
+    },
+    model=LinearThompsonSampling(
+        alpha=1.0,
+        lam=1.0,
+        outcome_min=0.0,
+        outcome_max=100.0,
+    ),
+    outcome=ContinuousOutcome(min=0, max=100),
+    seed=42,
+)
+```
+
+Or using the model directly:
+
+```python
+from designate.models.linear_thompson_sampling import LinearThompsonSamplingModel
+
+model = LinearThompsonSamplingModel(
+    treatment_labels=["control", "treatment"],
+    D=3,            # covariate dimension
+    alpha=1.0,      # exploration parameter
+    lam=1.0,        # ridge regularization
+    intercept=True, # add bias feature
+    seed=42,
+)
+
+# Online update
+model.partial_fit(
+    covariates={"age": 0.3, "engagement": 0.8, "tenure": -0.5},
+    treatment="treatment",
+    response=0.75,
+)
+
+# Assignment
+probs = model.compute_treatment_probs({"age": 0.1, "engagement": 0.5, "tenure": 0.2})
+result = model.assign_treatment({"age": 0.1, "engagement": 0.5, "tenure": 0.2})
+```
+
+## Hyperparameters
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `alpha` | float | 1.0 | Exploration parameter — scales the posterior covariance. Higher values encourage more exploration |
+| `lam` | float | 1.0 | Ridge regularization (prior precision $\lambda I$). Higher values shrink weights toward zero |
+| `intercept` | bool | True | Whether to prepend a 1.0 to the feature vector (bias term) |
+| `outcome_min` | float | 0.0 | Minimum possible outcome (for rescaling to [0,1]) |
+| `outcome_max` | float | 1.0 | Maximum possible outcome (for rescaling to [0,1]) |
+| `n_mc` | int | 1000 | Number of Monte Carlo samples for probability estimation |
+| `seed` | int | None | Random seed for reproducible sampling |
+
+## Behavior Over Time
+
+- **Early:** Wide posteriors lead to roughly uniform assignment — the algorithm explores all arms across different contexts
+- **Mid:** As data accumulates, the model learns which arms work best for which covariate profiles and shifts probability accordingly
+- **Late:** Assignment becomes highly personalised — participants with different covariates receive different treatments with high confidence
+
+## Linear Thompson Sampling vs. Other Models
+
+| Aspect | Thompson Sampling | Linear Thompson Sampling | BWD |
+|--------|-------------------|--------------------------|-----|
+| Uses covariates for assignment? | No | Yes | Yes |
+| Learns from outcomes? | Yes | Yes | No |
+| Personalised assignment? | No (same probs for everyone) | Yes (context-dependent) | No |
+| Reward model | Beta-Bernoulli per arm | Linear regression per arm | None |
+| Best for | Simple regret minimization | Personalised treatment | Covariate balance |
+
+Linear Thompson Sampling is the right choice when you believe the optimal treatment varies by participant. If all participants benefit equally from the same arm, standard [Thompson Sampling](thompson-sampling.md) is simpler and sufficient. If you need covariate balance without outcome adaptation, use [BWD](bwd.md).
