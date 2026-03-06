@@ -20,14 +20,4 @@ window.MathJax = {
   output: {
     font: "mathjax-pagella",
   },
-  startup: {
-    ready() {
-      // Remove MathJax v2 config scripts injected by nbconvert (via
-      // mkdocs-jupyter) so they don't interfere with MathJax v4.
-      document
-        .querySelectorAll('script[type="text/x-mathjax-config"]')
-        .forEach((el) => el.remove());
-      MathJax.startup.defaultReady();
-    },
-  },
 };
