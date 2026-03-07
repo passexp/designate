@@ -59,3 +59,9 @@ exp = Experiment(
 | Selection | Sample from each arm's posterior | Champion (UCB) + challenger (TS) |
 | Best for | Absolute metrics (CTR, revenue) | Relative preferences (A vs B) |
 | State size | $O(K)$ | $O(K^2)$ pairwise statistics |
+
+## What to Watch For
+
+- **State grows quadratically.** With $K$ arms, DTS tracks $O(K^2)$ pairwise statistics. For experiments with many arms (>10), this increases memory and computation. Prefer standard Thompson Sampling for large arm counts.
+- **Outcomes must be pairwise.** DTS expects outcomes that represent relative comparisons. If your outcomes are absolute scores (revenue, conversion rate), standard [Thompson Sampling](thompson-sampling.md) is more appropriate.
+- **Inference requires IPW.** Like all outcome-adaptive models, naive treatment effect estimates are biased. Use the [replay engine](../../analysis/replay.md) for valid inference.

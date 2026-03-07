@@ -67,3 +67,9 @@ exp = Experiment(
 |-----------|------|---------|-------------|
 | `treatments` | list[str] | from config | Treatment arm labels |
 | `treatment_probs` | dict[str, float] | equal | Per-arm probabilities (must sum to 1) |
+
+## What to Watch For
+
+- **Sample size planning:** Since this model never adapts, you need enough participants per arm to detect your minimum effect size. Standard power calculators apply directly.
+- **Inference is straightforward:** Difference-in-means, OLS, and other standard estimators are unbiased without adjustment. This is the simplest model for inference — no IPW correction needed.
+- **Consider BWD for better precision:** If you have covariates that predict the outcome, [Balancing Walk Design](bwd.md) maintains covariate balance across arms, which reduces variance in your treatment effect estimate without complicating inference.
