@@ -101,3 +101,9 @@ Both backends share a common `DatabaseBackend` base class with a `Dialect` syste
 - **UTC timestamps** — All timestamps are UTC; version boundaries use `response_time < version_time` to partition training data
 - **Envelope serialization** — Models are wrapped in a versioned envelope format that supports both JSON and binary (joblib) payloads
 - **Thread pool for sync services** — The runner wraps synchronous designate-core services in a `ThreadPoolExecutor` to avoid blocking the async FastAPI event loop
+
+## Next Steps
+
+- [Choosing a Model](models/index.md) — Understand the assignment models and how to pick the right one
+- [Custom Models](../develop/custom-models.md) — Build your own model using the mixin system
+- [Deployment](../operate/deployment.md) — Run Designate in production with Docker and PostgreSQL

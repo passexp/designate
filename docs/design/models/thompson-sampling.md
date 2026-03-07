@@ -77,3 +77,10 @@ exp = Experiment(
 - **Late:** Assignment strongly favors the best arm, but exploration never fully stops (posterior tails overlap)
 
 To start with a stronger prior (e.g., you believe all arms are initially equal and good), increase both `prior_alpha` and `prior_beta`. Higher values slow down adaptation but make the model more robust to early noise.
+
+## What to Watch For
+
+- **Retrain regularly.** The model only updates when you call `train()` (or `POST /train` in the runner). If you forget to retrain, the model continues assigning uniformly. Build retraining into your workflow — for example, after every N outcomes or on a schedule.
+- **Set `outcome_min` / `outcome_max` correctly.** For continuous outcomes, these bounds determine how values are rescaled to [0, 1]. If actual outcomes fall outside these bounds, the rescaled value is clipped, which can distort the posterior. Use bounds that cover the range of plausible outcomes.
+- **Inference requires IPW.** Naive difference-in-means is biased because the model assigns more participants to better-performing arms. Use the [replay engine](../../analysis/replay.md) to estimate marginal treatment probabilities, then apply IPW or AIPW estimators.
+- **Early stopping is tempting but risky.** Thompson Sampling can show large treatment differences early due to posterior noise. If you plan to stop early based on results, pre-register your stopping rule and use appropriate sequential testing methods.

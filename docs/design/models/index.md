@@ -1,6 +1,6 @@
 # Choosing a Model
 
-Designate includes five assignment models. Use this guide to pick the right one for your experiment.
+Designate includes six assignment models. Use this guide to pick the right one for your experiment.
 
 ## Comparison
 
@@ -11,6 +11,7 @@ Designate includes five assignment models. Use this guide to pick the right one 
 | [Double Thompson Sampling](double-thompson-sampling.md) | Outcome time | Yes | No | Pairwise comparisons, relative preferences |
 | [Balancing Walk Design](bwd.md) | Assignment time | No | Yes | Covariate balance and improved precision (clinical trials) |
 | [Linear Thompson Sampling](linear-thompson-sampling.md) | Outcome time | Yes | Yes | Personalised treatment based on participant covariates |
+| [Tsallis-INF](tsallis-inf.md) | Outcome time | Yes | No | Non-stationary or adversarial environments |
 
 ## How to Choose
 
@@ -29,13 +30,16 @@ Use [Balancing Walk Design](bwd.md). BWD actively maintains multivariate covaria
 **"I want personalised treatment — different participants should get different arms."**
 Use [Linear Thompson Sampling](linear-thompson-sampling.md). The model learns a linear reward function per arm from participant covariates, so it can assign different treatments to different covariate profiles while still exploring.
 
+**"The reward distribution might change over time, or I want worst-case guarantees."**
+Use [Tsallis-INF](tsallis-inf.md). It achieves optimal regret in both stochastic and adversarial settings. Good when external factors (competitors, seasonality, user behavior shifts) may alter outcomes mid-experiment.
+
 ## Inference Considerations
 
 The choice of assignment model affects what estimators are valid for treatment effect estimation.
 
 **Fixed Probability and BWD** do not adapt to outcomes. Standard estimators (difference-in-means, OLS with covariate adjustment) are unbiased. BWD's covariate balance additionally improves precision compared to pure randomization.
 
-**Outcome-adaptive models** (Thompson Sampling, Double Thompson Sampling, Linear Thompson Sampling) create dependence between assignment and potential outcomes. Naive difference-in-means estimates are biased under adaptive assignment. Valid inference requires inverse probability weighted (IPW) or augmented IPW (AIPW) estimators that account for the adaptive assignment mechanism. Designate provides the necessary assignment probability data via the [replay engine](../../analysis/replay.md), which estimates marginal treatment probabilities by Monte Carlo simulation over arrival orderings.
+**Outcome-adaptive models** (Thompson Sampling, Double Thompson Sampling, Linear Thompson Sampling, Tsallis-INF) create dependence between assignment and potential outcomes. Naive difference-in-means estimates are biased under adaptive assignment. Valid inference requires inverse probability weighted (IPW) or augmented IPW (AIPW) estimators that account for the adaptive assignment mechanism. Designate provides the necessary assignment probability data via the [replay engine](../../analysis/replay.md), which estimates marginal treatment probabilities by Monte Carlo simulation over arrival orderings.
 
 For constructing valid estimators under adaptive designs, see [Hadad et al. (2021)](https://doi.org/10.1214/21-AOS2060), "Confidence Intervals for Policy Evaluation in Adaptive Experiments," and [Zhan et al. (2021)](https://arxiv.org/abs/2106.02029).
 
@@ -59,3 +63,12 @@ class BaseModel(ABC):
 Custom models can be registered via `register_model(ModelType("name"), MyModelClass)`.
 
 **Need a model not listed here?** Designate's [mixin system](../../develop/custom-models.md) lets you build custom models by composing serialization and exploration policy. For example, you can wrap an sklearn random forest with epsilon-greedy exploration in under 50 lines of code, or use `BootstrapTSMixin` to add Bootstrap Thompson Sampling ([Eckles & Kaptein, 2014](https://arxiv.org/abs/1410.4009)) to any model via Gamma(1,1) online reweighting.
+
+## Next Steps
+
+Once you've chosen a model:
+
+- [End-to-End Tutorial](../../tutorials/end-to-end.md) — Walk through a complete experiment lifecycle from design to analysis
+- [Experiment Configuration](../../configure/experiments.md) — See annotated YAML config examples for each model type
+- [Normalization](../normalization.md) — Configure covariate preprocessing (especially important for BWD and Linear TS)
+- [Replay Engine](../../analysis/replay.md) — Understand how to compute valid treatment effect estimates for adaptive models

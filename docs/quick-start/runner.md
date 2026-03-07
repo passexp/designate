@@ -64,31 +64,17 @@ uv run uvicorn runner.main:app --host 0.0.0.0 --port 8000
 
 The server starts with a local SQLite database (`designate.db`) and filesystem model storage (`./model_storage/`). Both are created automatically.
 
-## Submit a Participant
+## Assign a Treatment
 
-Submit covariates to start treatment assignment:
+Submit covariates and get a treatment assignment in a single call:
 
 ```bash
-curl -X POST http://localhost:8000/submit-covariates \
+curl -X POST http://localhost:8000/assign \
   -H "Content-Type: application/json" \
   -d '{
     "participant_id": "user-001",
     "covariates": {"age": 32, "country": "us"}
   }'
-```
-
-Response (`202 Accepted`):
-
-```json
-{
-  "participant_id": "user-001"
-}
-```
-
-Assignment runs in the background. Retrieve the result by polling:
-
-```bash
-curl http://localhost:8000/assign-treatment/user-001
 ```
 
 Response:
@@ -101,15 +87,35 @@ Response:
 }
 ```
 
-For a single blocking call that submits covariates and returns the treatment in one step, use `POST /assign` instead (see [API Reference](../operate/api-reference.md)).
+## Look Up a Treatment
 
-## Check the Assignment
-
-Look up a participant's treatment at any time:
+Retrieve a participant's assigned treatment at any time:
 
 ```bash
 curl http://localhost:8000/get-treatment/user-001
 ```
+
+??? note "Async alternative: submit-covariates + assign-treatment"
+    For high-throughput scenarios where you want to decouple submission from assignment, use the async two-step pattern:
+
+    **Step 1:** Submit covariates (returns immediately with `202 Accepted`):
+
+    ```bash
+    curl -X POST http://localhost:8000/submit-covariates \
+      -H "Content-Type: application/json" \
+      -d '{
+        "participant_id": "user-002",
+        "covariates": {"age": 45, "country": "uk"}
+      }'
+    ```
+
+    **Step 2:** Poll for the assignment result:
+
+    ```bash
+    curl http://localhost:8000/assign-treatment/user-002
+    ```
+
+    This is useful when assignment is expensive or you want to batch-process requests. See the [API Reference](../operate/api-reference.md) for details.
 
 ## Record a Response
 
@@ -128,9 +134,10 @@ Returns `204 No Content` on success.
 
 ## Next Steps
 
-- [Quick Start: Python Library](python.md) — Run experiments in Python without a server
-- [Choosing a Model](../design/models/index.md) — Compare assignment models
-- [Experiment Configuration](../configure/experiments.md) — Annotated config examples
+You've assigned a treatment and recorded an outcome. Next, learn how the complete experiment lifecycle works — including model retraining and analysis:
+
+- [End-to-End Tutorial](../tutorials/end-to-end.md) — Complete experiment lifecycle from design to drawing conclusions
+- [Choosing a Model](../design/models/index.md) — Compare assignment models (fixed_probability is just the simplest)
 - [Deployment](../operate/deployment.md) — Docker, PostgreSQL, and production setup
 - [API Reference](../operate/api-reference.md) — Full endpoint documentation
-- [Environment Variables](../configure/environment-variables.md) — All runtime settings
+- [Experiment Configuration](../configure/experiments.md) — Annotated config examples for different experiment types

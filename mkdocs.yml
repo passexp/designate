@@ -8,12 +8,14 @@ nav:
   - Quick Start:
       - Python Library: quick-start/python.md
       - Online (Runner): quick-start/runner.md
+  - Tutorials:
+      - End-to-End Experiment: tutorials/end-to-end.md
   - Examples:
-      - Experiment API: examples/experiment-api.ipynb
-      - Power-User Interface: examples/power-user.ipynb
-      - BWD Assignment: examples/bwd-assignment.ipynb
-      - Tsallis-INF Assignment: examples/tsallis-inf-assignment.ipynb
-      - Linear TS Assignment: examples/linear-ts-assignment.ipynb
+      - Getting Started: examples/experiment-api.ipynb
+      - Advanced — Services & Backends: examples/power-user.ipynb
+      - Covariate-Balanced Assignment: examples/bwd-assignment.ipynb
+      - Adversarial Bandits: examples/tsallis-inf-assignment.ipynb
+      - Contextual Bandits: examples/linear-ts-assignment.ipynb
   - Design:
       - Assignment Models:
           - Choosing a Model: design/models/index.md
@@ -22,6 +24,7 @@ nav:
           - Double Thompson Sampling: design/models/double-thompson-sampling.md
           - Balancing Walk Design: design/models/bwd.md
           - Linear Thompson Sampling: design/models/linear-thompson-sampling.md
+          - Tsallis-INF: design/models/tsallis-inf.md
       - Normalization: design/normalization.md
       - Architecture: design/architecture.md
   - Configure:
@@ -36,13 +39,14 @@ nav:
       - Data Extraction: analysis/data.md
       - Replay Engine: analysis/replay.md
       - Deployment: analysis/deployment.md
-  - Develop:
+  - Extend:
+      - Custom Models: develop/custom-models.md
+      - Model System: develop/models.md
+  - Contribute:
       - Contributing: develop/contributing.md
       - Internals:
           - Database Schemas: develop/database.md
           - Storage Backends: develop/storage.md
-          - Model System: develop/models.md
-          - Custom Models: develop/custom-models.md
           - Service Layer: develop/services.md
       - Code of Conduct: develop/code-of-conduct.md
 
