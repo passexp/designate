@@ -68,9 +68,11 @@ These control the model update schedule:
 - After every `BATCH_SIZE` new responses, the monitor triggers an incremental batch update
 - After `RETRAIN_THRESHOLD` total responses, the monitor triggers a full retrain from all data
 
-Set `RETRAIN_THRESHOLD` higher than `BATCH_SIZE`. For example, with defaults (50 / 500), the model gets 10 batch updates before a full retrain.
+Set `RETRAIN_THRESHOLD` higher than `BATCH_SIZE` so the model receives several incremental batch updates between full retrains.
 
-## Recommended Production Values
+## Example Production Configuration
+
+These values are a reasonable starting point. Adjust polling intervals, batch sizes, and worker counts based on your experiment's traffic volume and infrastructure.
 
 ```bash
 # Required
@@ -96,4 +98,4 @@ PORT=8000
 LOG_LEVEL=INFO
 ```
 
-For high-traffic experiments, consider lowering `MONITOR_POLL_INTERVAL` (e.g., 10 seconds) and raising `BATCH_SIZE` to reduce retraining frequency.
+For high-traffic experiments, consider lowering `MONITOR_POLL_INTERVAL` and raising `BATCH_SIZE` to reduce retraining frequency.
