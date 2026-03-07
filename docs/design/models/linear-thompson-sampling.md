@@ -128,3 +128,11 @@ result = model.assign_treatment({"age": 0.1, "engagement": 0.5, "tenure": 0.2})
 | Best for | Simple regret minimization | Personalised treatment | Covariate balance |
 
 Linear Thompson Sampling is the right choice when you believe the optimal treatment varies by participant. If all participants benefit equally from the same arm, standard [Thompson Sampling](thompson-sampling.md) is simpler and sufficient. If you need covariate balance without outcome adaptation, use [BWD](bwd.md).
+
+## What to Watch For
+
+- **The linear assumption matters.** Linear TS assumes reward is a linear function of covariates. If the true relationship is nonlinear (e.g., age has a U-shaped effect), the model will learn a best-fitting linear approximation, which may miss important patterns. Consider feature engineering (squared terms, interactions) or the [custom model system](../../develop/custom-models.md) for richer function classes.
+- **More covariates = slower convergence.** Each arm maintains a $D \times D$ precision matrix, where $D$ is the covariate dimension. High-dimensional covariates require more data to learn reliable reward functions. Start with the most predictive covariates and add more if the model converges too slowly.
+- **Set `outcome_min` / `outcome_max` correctly.** Outcomes are rescaled to [0, 1] internally. Incorrect bounds distort the reward signal and can cause the model to over- or under-explore.
+- **`alpha` controls exploration.** Higher values of `alpha` widen the posterior, encouraging more exploration. If the model is exploiting too aggressively early on, increase `alpha`. If it's still exploring after many observations, decrease it.
+- **Inference requires IPW.** As an outcome-adaptive model, naive estimates are biased. Use the [replay engine](../../analysis/replay.md) for valid treatment effect estimates.
