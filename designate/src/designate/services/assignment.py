@@ -177,19 +177,21 @@ class AssignmentService:
             msg = "No model loaded — call load_model() first"
             raise RuntimeError(msg)
 
-        # Reject duplicate submissions — return existing assignment
-        existing = self._db.get_participant(participant_id, ["treatment", "model_version"])
-        if existing is not None and existing.get("treatment") is not None:
-            logger.info("Returning existing assignment for participant %s", participant_id)
-            return DiscreteAssignment(label=existing["treatment"])
-
         # Preprocess (validate + encode) — pure function, no shared state
         processed = preprocess_covariates(covariates, self._config)
 
         # Lock protects the mutable Pipeline and Model state from
         # concurrent access when the runner dispatches assignments to
-        # a ThreadPoolExecutor.
+        # a ThreadPoolExecutor.  The duplicate check must be inside the
+        # lock so the read→assign→persist sequence is atomic — otherwise
+        # two threads can both see existing=None and double-assign.
         with self._lock:
+            # Reject duplicate submissions — return existing assignment
+            existing = self._db.get_participant(participant_id, ["treatment", "model_version"])
+            if existing is not None and existing.get("treatment") is not None:
+                logger.info("Returning existing assignment for participant %s", participant_id)
+                return DiscreteAssignment(label=existing["treatment"])
+
             # Normalize if pipeline or per-covariate normalizers are configured
             if self._pipeline is not None and self._normalizable_names:
                 x = np.array([processed[name] for name in self._normalizable_names])
@@ -209,19 +211,20 @@ class AssignmentService:
             result = self._model.assign_treatment(processed)
             assignment_probs = self._model.last_assignment_probs
 
-        # Extract the storable label from the typed result
-        treatment_str = result.label if isinstance(result, DiscreteAssignment) else str(result)
+            # Extract the storable label from the typed result
+            treatment_str = result.label if isinstance(result, DiscreteAssignment) else str(result)
 
-        # Persist (DB has its own thread-safety via per-thread connections)
-        fields: dict[str, Any] = {
-            "raw_data": covariates,
-            "processed_data": processed,
-            "treatment": treatment_str,
-            "model_version": self._model_version,
-        }
-        if assignment_probs is not None:
-            fields["assignment_probs"] = assignment_probs
-        self._db.upsert_participant(participant_id, fields)
+            # Persist inside the lock so the full read→assign→persist
+            # sequence is atomic, preventing duplicate assignments.
+            fields: dict[str, Any] = {
+                "raw_data": covariates,
+                "processed_data": processed,
+                "treatment": treatment_str,
+                "model_version": self._model_version,
+            }
+            if assignment_probs is not None:
+                fields["assignment_probs"] = assignment_probs
+            self._db.upsert_participant(participant_id, fields)
 
         logger.info("Assigned %s to participant %s", result, participant_id)
         return result
