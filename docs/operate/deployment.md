@@ -39,10 +39,13 @@ curl http://localhost:8000/health
 
 Docker Compose runs two services:
 
-- **postgres** — PostgreSQL 17 for participant and checkpoint storage
+- **doltgresql** — [DoltgreSQL](https://github.com/dolthub/doltgresql) for participant and checkpoint storage with Git-style versioning
 - **runner** — FastAPI application serving the designate API
 
-The runner waits for PostgreSQL to pass health checks before starting.
+The runner waits for DoltgreSQL to pass health checks before starting. DoltgreSQL speaks the Postgres wire protocol, so all standard PostgreSQL tools (psql, pg_dump, etc.) work with it.
+
+!!! note "Why DoltgreSQL?"
+    DoltgreSQL provides automatic audit trails for your experiment. Every model checkpoint creates a Dolt commit that snapshots the entire database state. You can query historical states with `AS OF` syntax, diff between model versions, and reconstruct the exact experiment state at any point in time. See the [Database Schemas](../develop/database.md#doltgresql-backend) docs for details.
 
 ## Configuration
 
@@ -52,7 +55,6 @@ Set these in your `.env` file. See [Environment Variables](../configure/environm
 
 Required:
 - `DESIGNATE_CONFIG` — path to experiment config (inside container: `/app/config/experiment.yaml`)
-- `POSTGRES_PASSWORD` — database password
 
 ### Experiment Config
 
@@ -270,8 +272,6 @@ with Docker installed.
 2. Create and configure `.env`:
    ```bash
    cp .env.example .env
-   # Use a strong password
-   echo "POSTGRES_PASSWORD=$(openssl rand -base64 32)" >> .env
    echo "DESIGNATE_CONFIG=/app/config/experiment.yaml" >> .env
    ```
 
@@ -290,9 +290,9 @@ with Docker installed.
 
 ### Using a Managed PostgreSQL
 
-To use an external PostgreSQL instance (e.g., AWS RDS, Cloud SQL, Supabase):
+To use an external PostgreSQL instance without Dolt versioning (e.g., AWS RDS, Cloud SQL, Supabase):
 
-1. Remove the `postgres` service from `docker-compose.yml` or override it.
+1. Remove the `doltgresql` service from `docker-compose.yml` or override it.
 2. Set `DATABASE_URL` directly in `.env`:
    ```
    DATABASE_URL=postgresql://user:password@your-host:5432/designate
@@ -301,6 +301,8 @@ To use an external PostgreSQL instance (e.g., AWS RDS, Cloud SQL, Supabase):
    ```bash
    psql $DATABASE_URL < database/01-init-schema.sql
    ```
+
+This uses `PostgresBackend` without Dolt versioning. Tables are still auto-created, but you lose audit trails and time-travel queries.
 
 ### Reverse Proxy and TLS
 
@@ -335,13 +337,15 @@ Docker Compose defines two named volumes:
 
 | Volume | Purpose | Mount point |
 |--------|---------|-------------|
-| `pgdata` | PostgreSQL data | `/var/lib/postgresql/data` |
+| `doltdata` | DoltgreSQL data | `/var/lib/dolt` |
 | `model_storage` | Serialized model artifacts | `/data/model_storage` |
 
 Both persist across container restarts. Back them up with:
 
 ```bash
-docker compose exec postgres pg_dump -U designate designate > backup.sql
+# Database backup (DoltgreSQL supports standard pg_dump)
+docker compose exec doltgresql pg_dump -U root designate > backup.sql
+# Model artifacts backup
 docker compose cp runner:/data/model_storage ./model_storage_backup
 ```
 

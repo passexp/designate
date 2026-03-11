@@ -1,4 +1,4 @@
-# Analysis-only compose — connects to the runner's existing postgres.
+# Analysis-only compose — connects to the runner's existing DoltgreSQL.
 #
 # Usage:
 #   1. Start the experiment:   cd runner && docker compose up -d
@@ -14,7 +14,7 @@ services:
       dockerfile: analysis/Dockerfile
     restart: unless-stopped
     environment:
-      DATABASE_URL: postgresql://designate:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/designate
+      DATABASE_URL: dolt://root@doltgresql:5432/designate
       STORAGE_PATH: /data/model_storage
       JUPYTER_TOKEN: ${JUPYTER_TOKEN:?Set JUPYTER_TOKEN in .env}
     volumes:

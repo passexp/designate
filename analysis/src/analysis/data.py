@@ -109,7 +109,8 @@ class ParticipantData:
 def connect_db(url: str) -> DatabaseBackend:
     """Create a database backend from a connection URL.
 
-    Supports ``sqlite:///path/to/db`` and ``postgresql://...`` URLs.
+    Supports ``sqlite:///path/to/db``, ``postgresql://...``, and
+    ``dolt://...`` (DoltgreSQL) URLs.
 
     Args:
         url: Database connection URL.
@@ -124,6 +125,11 @@ def connect_db(url: str) -> DatabaseBackend:
         path = url.split("://", 1)[1].lstrip("/")
         path = ":memory:" if not path else "/" + path
         return SQLiteBackend(path)
+
+    if url.startswith("dolt://"):
+        from designate.db.dolt import DoltBackend
+
+        return DoltBackend(url.replace("dolt://", "postgresql://", 1))
 
     from designate.db.postgres import PostgresBackend
 

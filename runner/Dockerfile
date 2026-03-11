@@ -32,7 +32,7 @@ RUN mkdir -p /data/model_storage
 
 # Default environment
 ENV STORAGE_PATH=/data/model_storage \
-    DATABASE_URL=sqlite:///data/designate.db \
+    DATABASE_URL=dolt://root@localhost:5432/designate \
     HOST=0.0.0.0 \
     PORT=8000
 

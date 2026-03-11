@@ -1,16 +1,12 @@
 name: designate-docker-test
 
 services:
-  postgres:
-    image: postgres:17
+  doltgresql:
+    image: dolthub/doltgresql:latest
     environment:
-      POSTGRES_DB: designate_test
-      POSTGRES_USER: designate
-      POSTGRES_PASSWORD: testpassword
-    volumes:
-      - ../runner/database/01-init-schema.sql:/docker-entrypoint-initdb.d/01-init-schema.sql:ro
+      DOLT_ROOT_PATH: /var/lib/dolt
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U designate -d designate_test"]
+      test: ["CMD", "pg_isready", "-h", "localhost", "-p", "5432"]
       interval: 3s
       timeout: 3s
       retries: 10
@@ -20,10 +16,10 @@ services:
       context: ..
       dockerfile: runner/Dockerfile
     depends_on:
-      postgres:
+      doltgresql:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgresql://designate:testpassword@postgres:5432/designate_test
+      DATABASE_URL: dolt://root@doltgresql:5432/designate_test
       STORAGE_PATH: /data/model_storage
       DESIGNATE_CONFIG: /app/config/experiment.yaml
       BATCH_SIZE: "5"
@@ -48,10 +44,10 @@ services:
       context: ..
       dockerfile: analysis/Dockerfile
     depends_on:
-      postgres:
+      doltgresql:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgresql://designate:testpassword@postgres:5432/designate_test
+      DATABASE_URL: dolt://root@doltgresql:5432/designate_test
       STORAGE_PATH: /data/model_storage
       JUPYTER_TOKEN: test-token
     volumes:
