@@ -14,6 +14,7 @@ dependencies = [
 
 [project.optional-dependencies]
 postgres = ["psycopg[binary]>=3.1"]
+dolt = ["psycopg[binary]>=3.1"]
 yaml = ["pyyaml>=6.0"]
 joblib = ["joblib>=1.3"]
 
