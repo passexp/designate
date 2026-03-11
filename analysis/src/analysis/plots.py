@@ -53,10 +53,7 @@ def plot_state_timeline(
 
     # X-axis: commit dates
     strftime = getattr(timeline.index, "strftime", None)
-    if strftime is not None:
-        labels = strftime("%m-%d %H:%M")
-    else:
-        labels = [str(d) for d in timeline.index]
+    labels = strftime("%m-%d %H:%M") if strftime is not None else [str(d) for d in timeline.index]
 
     ax.set_xticks(range(len(labels)))
     ax.set_xticklabels(labels, rotation=45, ha="right", fontsize=8)
