@@ -16,7 +16,7 @@ from conftest import exec_in_jupyter, make_participant_id
 # Helpers
 # ---------------------------------------------------------------------------
 
-DB_URL = "postgresql://designate:testpassword@postgres:5432/designate_test"
+DB_URL = "dolt://postgres:password@doltgresql:5432/designate_test"
 STORAGE_PATH = "/data/model_storage"
 
 

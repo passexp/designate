@@ -46,7 +46,7 @@ DATABASE_URL=postgresql://user:password@host:5432/designate
 
 **DoltgreSQL** (production with versioning):
 ```
-DATABASE_URL=dolt://root@doltgresql:5432/designate
+DATABASE_URL=dolt://postgres:password@doltgresql:5432/designate
 ```
 
 The `dolt://` prefix tells the runner to use `DoltBackend` (which inherits from `PostgresBackend` and adds Git-style versioning). The URL is internally rewritten to `postgresql://` for the `psycopg` driver.
@@ -86,7 +86,7 @@ These values are a reasonable starting point. Adjust polling intervals, batch si
 DESIGNATE_CONFIG=/app/config/experiment.yaml
 
 # Database (DoltgreSQL — recommended for production)
-DATABASE_URL=dolt://root@doltgresql:5432/designate
+DATABASE_URL=dolt://postgres:password@doltgresql:5432/designate
 
 # Storage
 STORAGE_PATH=/data/model_storage

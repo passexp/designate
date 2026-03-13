@@ -33,7 +33,7 @@ from analysis.replay import replay
 from designate.config import load_config
 
 # Connect to experiment infrastructure (use dolt:// for DoltgreSQL)
-db = connect_db("dolt://root@localhost:5432/designate")
+db = connect_db("dolt://postgres:password@localhost:5432/designate")
 storage = connect_storage("/data/model_storage")
 
 # Load data

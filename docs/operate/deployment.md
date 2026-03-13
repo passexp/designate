@@ -337,14 +337,14 @@ Docker Compose defines two named volumes:
 
 | Volume | Purpose | Mount point |
 |--------|---------|-------------|
-| `doltdata` | DoltgreSQL data | `/var/lib/dolt` |
+| `doltdata` | DoltgreSQL data | `/var/lib/doltgresql` |
 | `model_storage` | Serialized model artifacts | `/data/model_storage` |
 
 Both persist across container restarts. Back them up with:
 
 ```bash
 # Database backup (DoltgreSQL supports standard pg_dump)
-docker compose exec doltgresql pg_dump -U root designate > backup.sql
+docker compose exec doltgresql pg_dump -U postgres designate > backup.sql
 # Model artifacts backup
 docker compose cp runner:/data/model_storage ./model_storage_backup
 ```
