@@ -20,6 +20,9 @@ FROM python:3.12-slim-trixie
 
 WORKDIR /app
 
+# Install libpq for psycopg pure-Python mode (avoids psycopg-binary segfault with DoltgreSQL)
+RUN apt-get update && apt-get install -y --no-install-recommends libpq5 && rm -rf /var/lib/apt/lists/*
+
 # Copy the virtual environment and workspace sources from builder
 COPY --from=builder /app/.venv /app/.venv
 COPY --from=builder /app/runner/src /app/runner/src
@@ -31,8 +34,9 @@ ENV PATH="/app/.venv/bin:$PATH"
 RUN mkdir -p /data/model_storage
 
 # Default environment
-ENV STORAGE_PATH=/data/model_storage \
-    DATABASE_URL=dolt://root@localhost:5432/designate \
+ENV PSYCOPG_IMPL=python \
+    STORAGE_PATH=/data/model_storage \
+    DATABASE_URL=dolt://postgres:password@localhost:5432/designate \
     HOST=0.0.0.0 \
     PORT=8000
 

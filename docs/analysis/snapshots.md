@@ -24,7 +24,7 @@ Connect to DoltgreSQL using a `dolt://` URL:
 ```python
 from analysis.data import connect_db
 
-db = connect_db("dolt://root@localhost:5432/designate")
+db = connect_db("dolt://postgres:password@localhost:5432/designate")
 ```
 
 ## Point-in-Time Queries

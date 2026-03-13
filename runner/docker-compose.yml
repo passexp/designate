@@ -3,11 +3,11 @@ services:
     image: dolthub/doltgresql:latest
     restart: unless-stopped
     environment:
-      DOLT_ROOT_PATH: /var/lib/dolt
+      DOLTGRES_DB: designate
     volumes:
-      - doltdata:/var/lib/dolt
+      - doltdata:/var/lib/doltgresql
     healthcheck:
-      test: ["CMD", "pg_isready", "-h", "localhost", "-p", "5432"]
+      test: ["CMD", "pg_isready", "-h", "localhost", "-p", "5432", "-U", "postgres"]
       interval: 5s
       timeout: 3s
       retries: 5
@@ -22,7 +22,7 @@ services:
         condition: service_healthy
     env_file: .env
     environment:
-      DATABASE_URL: dolt://root@doltgresql:5432/designate
+      DATABASE_URL: dolt://postgres:password@doltgresql:5432/designate
       STORAGE_PATH: /data/model_storage
     volumes:
       - model_storage:/data/model_storage

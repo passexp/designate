@@ -177,7 +177,7 @@ DatabaseBackend (ABC)
 Use the `dolt://` URL prefix to signal DoltgreSQL:
 
 ```
-DATABASE_URL=dolt://root@doltgresql:5432/designate
+DATABASE_URL=dolt://postgres:password@doltgresql:5432/designate
 ```
 
 The runner (and analysis package) strip the `dolt://` prefix and replace it with `postgresql://` for `psycopg`, while instantiating `DoltBackend` instead of `PostgresBackend`.
