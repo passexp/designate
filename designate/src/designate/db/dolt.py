@@ -72,6 +72,10 @@ class DoltBackend(PostgresBackend):
                 self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} TEXT")
 
     # ── Override upsert to avoid EXCLUDED (not supported by DoltgreSQL) ──
+    # WARNING: This reimplements DatabaseBackend.upsert_participant because
+    # DoltgreSQL does not support the EXCLUDED pseudo-table in ON CONFLICT
+    # clauses.  If the base class upsert logic changes, this override must
+    # be manually synced to match.
 
     def upsert_participant(self, participant_id: str, fields: dict[str, Any]) -> None:
         """Insert or update a participant, repeating values instead of EXCLUDED.
@@ -147,12 +151,15 @@ class DoltBackend(PostgresBackend):
         try:
             super().insert_checkpoint(version_time)
         except psycopg.errors.UniqueViolation:
-            pass
+            if not self._autocommit:
+                self._conn.rollback()
         except psycopg.errors.InternalError_ as exc:
             # DoltgreSQL reports duplicate keys as InternalError_ with MySQL
             # error code 1062 rather than standard PostgreSQL UniqueViolation.
             if "1062" not in str(exc):
                 raise
+            if not self._autocommit:
+                self._conn.rollback()
             logger.debug(
                 "Suppressed DoltgreSQL duplicate-key error for checkpoint %s: %s",
                 version_time.isoformat(),
@@ -206,6 +213,10 @@ class DoltBackend(PostgresBackend):
         for key, value in predicates.items():
             if key == Predicate.RESPONSE_TIME_AFTER:
                 iso = value.isoformat() if isinstance(value, datetime) else value
+                # AFTER is *inclusive* of NULL response_time_us: rows without a
+                # microsecond timestamp are treated as "at-or-after" the boundary.
+                # This pairs with BEFORE being *exclusive* of NULL to prevent
+                # double-counting at version boundaries.
                 clauses.append(
                     "(response_time > %s"
                     " OR (response_time = %s"
@@ -214,6 +225,10 @@ class DoltBackend(PostgresBackend):
                 params.extend([value, value, iso])
             elif key == Predicate.RESPONSE_TIME_BEFORE:
                 iso = value.isoformat() if isinstance(value, datetime) else value
+                # BEFORE is *exclusive* of NULL response_time_us: rows without a
+                # microsecond timestamp are omitted from the "before" window.
+                # This pairs with AFTER being *inclusive* of NULL to prevent
+                # double-counting at version boundaries.
                 clauses.append(
                     "(response_time < %s"
                     " OR (response_time = %s"
@@ -305,9 +320,10 @@ class DoltBackend(PostgresBackend):
             "SELECT * FROM dolt_diff(%s, %s, %s)",
             (from_ref, to_ref, table),
         )
+        # Read column names before fetchall — some DB-API drivers clear
+        # cursor.description after the fetch.
+        cols = [d[0] for d in cur.description] if cur.description else None
         rows = cur.fetchall()
-        if not rows:
+        if not rows or cols is None:
             return []
-        # dolt_diff returns dynamic columns; read column names from the cursor.
-        cols = [d[0] for d in cur.description]
         return [dict(zip(cols, row, strict=False)) for row in rows]
