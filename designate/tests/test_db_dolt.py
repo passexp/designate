@@ -390,6 +390,32 @@ class TestInsertCheckpointErrors:
         # Should not raise
         backend.insert_checkpoint(t)
 
+    def test_rollback_called_on_unique_violation_without_autocommit(self):
+        backend, mock_conn = _make_mock_dolt(autocommit=False, auto_commit_on_checkpoint=False)
+        t = datetime(2025, 8, 24, 4, 47, 52, tzinfo=UTC)
+
+        mock_conn.execute.side_effect = [
+            _UniqueViolation("duplicate key"),
+            MagicMock(),  # UPDATE version_time_us
+        ]
+
+        backend.insert_checkpoint(t)
+
+        mock_conn.rollback.assert_called_once()
+
+    def test_rollback_called_on_internal_error_1062_without_autocommit(self):
+        backend, mock_conn = _make_mock_dolt(autocommit=False, auto_commit_on_checkpoint=False)
+        t = datetime(2025, 8, 24, 4, 47, 52, tzinfo=UTC)
+
+        mock_conn.execute.side_effect = [
+            _InternalError("duplicate key: error code 1062"),
+            MagicMock(),  # UPDATE version_time_us
+        ]
+
+        backend.insert_checkpoint(t)
+
+        mock_conn.rollback.assert_called_once()
+
 
 # ── Health check (inherited) ──
 
