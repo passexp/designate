@@ -215,3 +215,11 @@ DoltgreSQL is the recommended production backend for experiments where you need:
 - Point-in-time state reconstruction (using `AS OF` queries)
 - Row-level diffs between model versions for debugging
 - Branch-based what-if analysis (future)
+
+### Implementation Notes
+
+**EXCLUDED pseudotable:** DoltgreSQL does not support the `EXCLUDED` pseudotable in `ON CONFLICT ... DO UPDATE SET col = EXCLUDED.col`. `DoltBackend.upsert_participant()` works around this by repeating values in the SET clause with fresh parameter placeholders.
+
+**TIMESTAMPTZ precision:** DoltgreSQL truncates `TIMESTAMPTZ` to second precision. The monitor and model-update services rely on microsecond-precision boundaries to partition responses by model version. `DoltBackend` adds companion TEXT columns (`response_time_us`, `version_time_us`) that store full-precision ISO 8601 strings. Query predicates use a hybrid strategy: the indexed TIMESTAMPTZ column handles the fast path (strictly before/after by second), and falls back to TEXT comparison for same-second disambiguation.
+
+**psycopg compatibility:** psycopg-binary's bundled `libpq` segfaults when parsing DoltgreSQL's TIMESTAMPTZ wire format. The runner and analysis Dockerfiles set `PSYCOPG_IMPL=python` to use the pure-Python psycopg implementation with the system `libpq5` package, which handles the format correctly.

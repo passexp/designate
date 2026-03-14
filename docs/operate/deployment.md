@@ -19,7 +19,7 @@ cd runner/
 
 # Create your environment file
 cp .env.example .env
-# Edit .env — set POSTGRES_PASSWORD and DESIGNATE_CONFIG
+# Edit .env — set DESIGNATE_CONFIG (and DOLT_PASSWORD if auth is configured)
 
 # Place your experiment config
 mkdir -p config
@@ -387,8 +387,10 @@ The runner seeds an initial model on first start. Existing models and data are p
 - Missing `DESIGNATE_CONFIG` or invalid config file
 - PostgreSQL not ready (the health check should handle this, but check `docker compose logs postgres`)
 
-**Database connection errors:** Verify `DATABASE_URL` matches your PostgreSQL credentials. For the bundled PostgreSQL, ensure `POSTGRES_PASSWORD` is set consistently.
+**Database connection errors:** Verify `DATABASE_URL` matches your database credentials. If you configured DoltgreSQL authentication, ensure `DOLT_PASSWORD` is set consistently.
 
 **Model not training:** The monitor loop checks thresholds every `MONITOR_POLL_INTERVAL` seconds. A full retrain requires `RETRAIN_THRESHOLD` responses. Check `/metrics` to see current counts.
 
 **DNS or TLS not working:** Verify the A record resolves (`dig experiment.yourdomain.com`). Check that ports 80 and 443 are open in the firewall. If using Caddy, check `journalctl -u caddy`. If using certbot, check `sudo certbot certificates`.
+
+**Runner crashes with SIGSEGV (exit 139):** psycopg-binary's bundled `libpq` crashes on DoltgreSQL's TIMESTAMPTZ wire format. Ensure `PSYCOPG_IMPL=python` is set and the system `libpq5` package is installed. Both are pre-configured in the provided Dockerfiles.
