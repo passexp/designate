@@ -44,10 +44,12 @@ def _make_mock_dolt():
 class TestLoadParticipantsAt:
     def test_returns_participant_data(self):
         db, mock_conn = _make_mock_dolt()
-        mock_conn.execute.return_value.fetchall.return_value = [
-            ("p1", {"age": 25}, "A", "good", "2025-01-01", "2025-01-02"),
-            ("p2", {"age": 30}, "B", None, "2025-01-01", None),
-        ]
+        db.query_participants_as_of = MagicMock(
+            return_value=[
+                ("p1", {"age": 25}, "A", "good", "2025-01-01", "2025-01-02"),
+                ("p2", {"age": 30}, "B", None, "2025-01-01", None),
+            ]
+        )
 
         result = load_participants_at(db, "abc123")
 
@@ -55,22 +57,24 @@ class TestLoadParticipantsAt:
         assert result.participant_id == ["p1", "p2"]
         assert result.treatments == ["A", "B"]
 
-    def test_passes_ref_as_parameter(self):
+    def test_passes_ref_and_columns(self):
         db, mock_conn = _make_mock_dolt()
-        mock_conn.execute.return_value.fetchall.return_value = []
+        db.query_participants_as_of = MagicMock(return_value=[])
 
         load_participants_at(db, "main~3")
 
-        sql = mock_conn.execute.call_args[0][0]
-        assert "AS OF" in sql
-        params = mock_conn.execute.call_args[0][1]
-        assert params == ("main~3",)
+        db.query_participants_as_of.assert_called_once()
+        args, kwargs = db.query_participants_as_of.call_args
+        assert args[0] == "main~3"
+        assert kwargs.get("order_by") == "created_at"
 
     def test_includes_extra_columns(self):
         db, mock_conn = _make_mock_dolt()
-        mock_conn.execute.return_value.fetchall.return_value = [
-            ("p1", {"age": 25}, "A", None, "2025-01-01", None, "v1"),
-        ]
+        db.query_participants_as_of = MagicMock(
+            return_value=[
+                ("p1", {"age": 25}, "A", None, "2025-01-01", None, "v1"),
+            ]
+        )
 
         result = load_participants_at(db, "abc", extra_columns=["model_version"])
 
@@ -79,7 +83,7 @@ class TestLoadParticipantsAt:
 
     def test_empty_table_returns_empty_data(self):
         db, mock_conn = _make_mock_dolt()
-        mock_conn.execute.return_value.fetchall.return_value = []
+        db.query_participants_as_of = MagicMock(return_value=[])
 
         result = load_participants_at(db, "abc")
 
@@ -93,19 +97,16 @@ class TestLoadStateTimeline:
     def test_returns_dataframe_with_treatment_counts(self):
         db, mock_conn = _make_mock_dolt()
 
-        # Mock dolt_log
         t1 = datetime(2025, 8, 24, tzinfo=UTC)
-        mock_conn.execute.return_value.fetchall.side_effect = [
-            # dolt_log result
-            [("hash1", "user", "msg1", t1)],
-            # GROUP BY result for hash1
-            [("A", 5), ("B", 3)],
+        mock_conn.execute.return_value.fetchall.return_value = [
+            ("hash1", "user", "msg1", t1),
         ]
+        db.count_participants_as_of = MagicMock(return_value=[("A", 5), ("B", 3)])
 
         result = load_state_timeline(db, limit=1)
 
         assert isinstance(result, pd.DataFrame)
-        assert "treatment_A" in result.columns or len(result) == 0
+        db.count_participants_as_of.assert_called_once_with("hash1", group_by="treatment")
 
     def test_empty_log_returns_empty_dataframe(self):
         db, mock_conn = _make_mock_dolt()

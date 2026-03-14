@@ -15,6 +15,7 @@ second) and falls back to TEXT comparison for same-second disambiguation.
 from __future__ import annotations
 
 import json
+import logging
 from datetime import datetime
 from typing import Any
 
@@ -27,6 +28,8 @@ except ImportError as exc:
     raise ImportError(msg) from exc
 
 from designate.db.postgres import PostgresBackend
+
+logger = logging.getLogger(__name__)
 
 
 class DoltBackend(PostgresBackend):
@@ -150,6 +153,11 @@ class DoltBackend(PostgresBackend):
             # error code 1062 rather than standard PostgreSQL UniqueViolation.
             if "1062" not in str(exc):
                 raise
+            logger.debug(
+                "Suppressed DoltgreSQL duplicate-key error for checkpoint %s: %s",
+                version_time.isoformat(),
+                exc,
+            )
 
         # Write microsecond-precision timestamp
         self._conn.execute(
@@ -168,13 +176,15 @@ class DoltBackend(PostgresBackend):
 
         Reads from ``version_time_us`` (TEXT) for full precision.  Falls back
         gracefully: if ``version_time_us`` is NULL (pre-migration data), returns
-        None — which causes the monitor to count all responses (conservative).
+        the truncated-to-seconds TIMESTAMPTZ from the parent implementation.
         """
         row = self._conn.execute(
             "SELECT version_time_us FROM model_checkpoints ORDER BY version_time DESC LIMIT 1"
         ).fetchone()
-        if row is None or row[0] is None:
+        if row is None:
             return None
+        if row[0] is None:
+            return super().get_latest_checkpoint()
         return datetime.fromisoformat(row[0])
 
     # ── Override _build_where for hybrid precision predicates ──
@@ -219,6 +229,55 @@ class DoltBackend(PostgresBackend):
             params.extend(parent_params)
 
         return clauses, params
+
+    # ── Dolt time-travel queries ──
+
+    def query_participants_as_of(
+        self,
+        ref: str,
+        fields: list[str],
+        *,
+        order_by: str | None = None,
+    ) -> list[tuple]:
+        """Query the participants table as it existed at a specific Dolt ref.
+
+        Args:
+            ref: A Dolt ref — commit hash, branch name, tag, or relative
+                ref like ``"main~3"``.
+            fields: Column names to select.
+            order_by: Optional column name to sort by.
+
+        Returns:
+            List of tuples, one per row.
+        """
+        _validate_columns(fields, context="query_participants_as_of fields")
+        if order_by:
+            _validate_columns([order_by], context="query_participants_as_of order_by")
+        col_expr = ", ".join(fields)
+        sql = f"SELECT {col_expr} FROM participants AS OF %s"  # noqa: S608
+        if order_by:
+            sql += f" ORDER BY {order_by}"
+        return self._conn.execute(sql, (ref,)).fetchall()
+
+    def count_participants_as_of(
+        self,
+        ref: str,
+        group_by: str,
+    ) -> list[tuple[str, int]]:
+        """Count participants grouped by a field at a specific Dolt ref.
+
+        Args:
+            ref: A Dolt ref — commit hash, branch name, tag, or relative ref.
+            group_by: Column name to group by (e.g. ``"treatment"``).
+
+        Returns:
+            List of ``(value, count)`` tuples.
+        """
+        _validate_columns([group_by], context="count_participants_as_of group_by")
+        return self._conn.execute(
+            f"SELECT {group_by}, COUNT(*) FROM participants AS OF %s GROUP BY {group_by}",  # noqa: S608
+            (ref,),
+        ).fetchall()
 
     # ── Dolt versioning ──
 

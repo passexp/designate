@@ -11,7 +11,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 import pandas as pd
-from designate.db.base import _validate_columns
 
 from analysis.data import ParticipantData
 
@@ -47,13 +46,8 @@ def load_participants_at(
         "response_time",
     ]
     columns = base_columns + list(extra_columns or [])
-    _validate_columns(columns, context="load_participants_at columns")
-    col_expr = ", ".join(columns)
 
-    rows = db._conn.execute(
-        f"SELECT {col_expr} FROM participants AS OF %s ORDER BY created_at",  # noqa: S608
-        (ref,),
-    ).fetchall()
+    rows = db.query_participants_as_of(ref, columns, order_by="created_at")
 
     extra: dict[str, list[Any]] = {}
     for i, col in enumerate(extra_columns or []):
@@ -94,7 +88,6 @@ def load_state_timeline(
         message, total count, and per-value counts (e.g. ``treatment_A``,
         ``treatment_B``).
     """
-    _validate_columns([field], context="load_state_timeline field")
     log = db.dolt_log(limit=limit)
     rows: list[dict[str, Any]] = []
 
@@ -106,10 +99,7 @@ def load_state_timeline(
             "message": entry["message"],
         }
 
-        counts = db._conn.execute(
-            f"SELECT {field}, COUNT(*) FROM participants AS OF %s GROUP BY {field}",  # noqa: S608
-            (commit_hash,),
-        ).fetchall()
+        counts = db.count_participants_as_of(commit_hash, group_by=field)
 
         total = 0
         for value, count in counts:

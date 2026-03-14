@@ -12,16 +12,32 @@ import sys
 from datetime import UTC, datetime
 from unittest.mock import MagicMock
 
+import pytest
+
 # ── Helpers ──
 
 # Pre-populate sys.modules with a mock psycopg so that importing
 # designate.db.postgres and designate.db.dolt doesn't fail.
 # This avoids importlib.reload which breaks numpy's C extension.
 _mock_psycopg = MagicMock()
+
+
+# Real exception subclasses for `except` blocks (MagicMock can't be caught).
+class _InternalError(Exception):
+    pass
+
+
+class _UniqueViolation(Exception):
+    pass
+
+
+_mock_psycopg.errors.InternalError_ = _InternalError
+_mock_psycopg.errors.UniqueViolation = _UniqueViolation
+
 _original_psycopg = sys.modules.get("psycopg")
 sys.modules["psycopg"] = _mock_psycopg
 
-from designate.db.base import DatabaseBackend  # noqa: E402
+from designate.db.base import DatabaseBackend, Predicate  # noqa: E402
 from designate.db.dolt import DoltBackend  # noqa: E402
 
 # Restore original psycopg if it existed
@@ -220,6 +236,159 @@ class TestDoltDiff:
 
         params = mock_conn.execute.call_args[0][1]
         assert params[2] == "participants"
+
+
+# ── get_latest_checkpoint fallback ──
+
+
+class TestGetLatestCheckpoint:
+    def test_returns_none_when_no_rows(self):
+        backend, mock_conn = _make_mock_dolt()
+        mock_conn.execute.return_value.fetchone.return_value = None
+
+        assert backend.get_latest_checkpoint() is None
+
+    def test_returns_microsecond_precision_when_populated(self):
+        backend, mock_conn = _make_mock_dolt()
+        mock_conn.execute.return_value.fetchone.return_value = ("2025-08-24T04:47:52.123456+00:00",)
+
+        result = backend.get_latest_checkpoint()
+
+        assert result == datetime(2025, 8, 24, 4, 47, 52, 123456, tzinfo=UTC)
+
+    def test_falls_back_to_parent_when_version_time_us_is_null(self):
+        """When version_time_us is NULL (pre-migration), delegates to parent
+        which returns the truncated-to-seconds TIMESTAMPTZ."""
+        backend, mock_conn = _make_mock_dolt()
+        parent_time = datetime(2025, 8, 24, 4, 47, 52, tzinfo=UTC)
+
+        # First call (from DoltBackend): version_time_us is NULL
+        # Second call (from parent): version_time TIMESTAMPTZ
+        mock_conn.execute.return_value.fetchone.side_effect = [
+            (None,),
+            (parent_time,),
+        ]
+
+        result = backend.get_latest_checkpoint()
+
+        assert result == parent_time
+
+
+# ── _build_where hybrid precision ──
+
+
+class TestBuildWhere:
+    def test_response_time_after_generates_hybrid_clause(self):
+        backend, _ = _make_mock_dolt()
+        t = datetime(2025, 8, 24, 4, 47, 52, 123456, tzinfo=UTC)
+
+        clauses, params = backend._build_where({Predicate.RESPONSE_TIME_AFTER: t})
+
+        assert len(clauses) == 1
+        assert "response_time > %s" in clauses[0]
+        assert "response_time_us" in clauses[0]
+        assert len(params) == 3
+        assert params[0] == t
+        assert params[1] == t
+        assert params[2] == t.isoformat()
+
+    def test_response_time_before_generates_hybrid_clause(self):
+        backend, _ = _make_mock_dolt()
+        t = datetime(2025, 8, 24, 4, 47, 52, 123456, tzinfo=UTC)
+
+        clauses, params = backend._build_where({Predicate.RESPONSE_TIME_BEFORE: t})
+
+        assert len(clauses) == 1
+        assert "response_time < %s" in clauses[0]
+        assert "response_time_us" in clauses[0]
+        assert len(params) == 3
+        assert params[0] == t
+        assert params[1] == t
+        assert params[2] == t.isoformat()
+
+    def test_after_is_inclusive_of_null(self):
+        """AFTER includes IS NULL OR — rows without response_time_us are included."""
+        backend, _ = _make_mock_dolt()
+        t = datetime(2025, 8, 24, tzinfo=UTC)
+
+        clauses, _ = backend._build_where({Predicate.RESPONSE_TIME_AFTER: t})
+
+        assert "IS NULL OR" in clauses[0]
+
+    def test_before_is_exclusive_of_null(self):
+        """BEFORE includes IS NOT NULL AND — rows without response_time_us are excluded."""
+        backend, _ = _make_mock_dolt()
+        t = datetime(2025, 8, 24, tzinfo=UTC)
+
+        clauses, _ = backend._build_where({Predicate.RESPONSE_TIME_BEFORE: t})
+
+        assert "IS NOT NULL AND" in clauses[0]
+
+    def test_non_time_predicate_delegates_to_parent(self):
+        backend, _ = _make_mock_dolt()
+
+        clauses, params = backend._build_where({Predicate.RESPONSE_IS_NOT_NULL: True})
+
+        assert len(clauses) == 1
+        assert "response IS NOT NULL" in clauses[0]
+        assert params == []
+
+    def test_mixed_predicates_produce_both_clause_types(self):
+        backend, _ = _make_mock_dolt()
+        t = datetime(2025, 8, 24, tzinfo=UTC)
+
+        clauses, params = backend._build_where(
+            {
+                Predicate.RESPONSE_TIME_AFTER: t,
+                Predicate.RESPONSE_IS_NOT_NULL: True,
+            }
+        )
+
+        assert len(clauses) == 2
+        # One hybrid clause, one standard
+        hybrid = [c for c in clauses if "response_time_us" in c]
+        standard = [c for c in clauses if "response IS NOT NULL" in c]
+        assert len(hybrid) == 1
+        assert len(standard) == 1
+
+
+# ── insert_checkpoint error handling ──
+
+
+class TestInsertCheckpointErrors:
+    def test_suppresses_internal_error_with_1062(self):
+        backend, mock_conn = _make_mock_dolt(auto_commit_on_checkpoint=False)
+        t = datetime(2025, 8, 24, 4, 47, 52, tzinfo=UTC)
+
+        # First execute call (INSERT) raises InternalError_ with 1062
+        mock_conn.execute.side_effect = [
+            _InternalError("duplicate key: error code 1062"),
+            MagicMock(),  # UPDATE version_time_us
+        ]
+
+        # Should not raise
+        backend.insert_checkpoint(t)
+
+    def test_reraises_internal_error_without_1062(self):
+        backend, mock_conn = _make_mock_dolt(auto_commit_on_checkpoint=False)
+        t = datetime(2025, 8, 24, 4, 47, 52, tzinfo=UTC)
+
+        mock_conn.execute.side_effect = _InternalError("some other error")
+
+        with pytest.raises(_InternalError, match="some other error"):
+            backend.insert_checkpoint(t)
+
+    def test_suppresses_unique_violation(self):
+        backend, mock_conn = _make_mock_dolt(auto_commit_on_checkpoint=False)
+        t = datetime(2025, 8, 24, 4, 47, 52, tzinfo=UTC)
+
+        mock_conn.execute.side_effect = [
+            _UniqueViolation("duplicate key"),
+            MagicMock(),  # UPDATE version_time_us
+        ]
+
+        # Should not raise
+        backend.insert_checkpoint(t)
 
 
 # ── Health check (inherited) ──
