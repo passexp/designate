@@ -417,6 +417,37 @@ class TestInsertCheckpointErrors:
         mock_conn.rollback.assert_called_once()
 
 
+# ── Upsert (dialect-driven, no EXCLUDED) ──
+
+
+class TestUpsert:
+    def test_upsert_does_not_use_excluded(self):
+        backend, mock_conn = _make_mock_dolt()
+
+        backend.upsert_participant("p1", {"treatment": "A"})
+
+        sql = mock_conn.execute.call_args[0][0]
+        assert "EXCLUDED" not in sql
+        assert "ON CONFLICT" in sql
+
+    def test_upsert_adds_response_time_us_when_response_time_present(self):
+        backend, mock_conn = _make_mock_dolt()
+        t = datetime(2025, 8, 24, 4, 47, 52, 123456, tzinfo=UTC)
+
+        backend.upsert_participant("p1", {"response_time": t, "response": "good"})
+
+        sql = mock_conn.execute.call_args[0][0]
+        assert "response_time_us" in sql
+
+    def test_upsert_skips_response_time_us_when_no_response_time(self):
+        backend, mock_conn = _make_mock_dolt()
+
+        backend.upsert_participant("p1", {"treatment": "A"})
+
+        sql = mock_conn.execute.call_args[0][0]
+        assert "response_time_us" not in sql
+
+
 # ── Health check (inherited) ──
 
 
