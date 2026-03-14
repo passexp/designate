@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 import pandas as pd
+from designate.db.base import _validate_columns
 
 from analysis.data import ParticipantData
 
@@ -46,6 +47,7 @@ def load_participants_at(
         "response_time",
     ]
     columns = base_columns + list(extra_columns or [])
+    _validate_columns(columns, context="load_participants_at columns")
     col_expr = ", ".join(columns)
 
     rows = db._conn.execute(
@@ -53,20 +55,17 @@ def load_participants_at(
         (ref,),
     ).fetchall()
 
-    def _val(row: tuple, idx: int) -> Any:
-        return row[idx]
-
     extra: dict[str, list[Any]] = {}
     for i, col in enumerate(extra_columns or []):
-        extra[col] = [_val(r, len(base_columns) + i) for r in rows]
+        extra[col] = [r[len(base_columns) + i] for r in rows]
 
     return ParticipantData(
-        participant_id=[_val(r, 0) for r in rows],
-        covariates=[_val(r, 1) for r in rows],
-        treatments=[_val(r, 2) for r in rows],
-        responses=[_val(r, 3) for r in rows],
-        created_at=[_val(r, 4) for r in rows],
-        response_time=[_val(r, 5) for r in rows],
+        participant_id=[r[0] for r in rows],
+        covariates=[r[1] for r in rows],
+        treatments=[r[2] for r in rows],
+        responses=[r[3] for r in rows],
+        created_at=[r[4] for r in rows],
+        response_time=[r[5] for r in rows],
         extra=extra,
     )
 
@@ -95,6 +94,7 @@ def load_state_timeline(
         message, total count, and per-value counts (e.g. ``treatment_A``,
         ``treatment_B``).
     """
+    _validate_columns([field], context="load_state_timeline field")
     log = db.dolt_log(limit=limit)
     rows: list[dict[str, Any]] = []
 

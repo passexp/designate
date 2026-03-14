@@ -24,7 +24,7 @@ services:
       DESIGNATE_CONFIG: /app/config/experiment.yaml
       BATCH_SIZE: "5"
       RETRAIN_THRESHOLD: "20"
-      MONITOR_POLL_INTERVAL: "2"
+      MONITOR_POLL_INTERVAL: "3600"
       MODEL_REFRESH_INTERVAL: "2"
       LOG_LEVEL: DEBUG
     volumes:

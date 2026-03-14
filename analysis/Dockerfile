@@ -40,7 +40,7 @@ RUN mkdir -p /data/model_storage
 ENV PSYCOPG_IMPL=python
 ENV JUPYTER_TOKEN=""
 ENV STORAGE_PATH=/data/model_storage
-ENV DATABASE_URL=dolt://postgres:password@doltgresql:5432/designate
+ENV DATABASE_URL=dolt://postgres@doltgresql:5432/designate
 
 EXPOSE 8888
 
