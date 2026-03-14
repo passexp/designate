@@ -56,6 +56,9 @@ Set these in your `.env` file. See [Environment Variables](../configure/environm
 Required:
 - `DESIGNATE_CONFIG` — path to experiment config (inside container: `/app/config/experiment.yaml`)
 
+!!! warning "Database Authentication"
+    DoltgreSQL runs without authentication by default.  For production deployments, set `DOLT_PASSWORD` in `.env` and configure DoltgreSQL to require it.  Without a password, any process that can reach port 5432 on the database container has full read/write access to experiment data.
+
 ### Experiment Config
 
 Place your experiment YAML/JSON in `runner/config/`. This directory is mounted read-only into the container at `/app/config/`. See the [Config Schema Reference](../configure/config-schema.md) for the full schema.

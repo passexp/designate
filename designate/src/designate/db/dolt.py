@@ -14,12 +14,12 @@ second) and falls back to TEXT comparison for same-second disambiguation.
 
 from __future__ import annotations
 
-import json
 import logging
+from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
-from designate.db.base import JSON_COLUMNS, Predicate, _validate_columns
+from designate.db.base import Predicate
 
 try:
     import psycopg
@@ -46,6 +46,11 @@ class DoltBackend(PostgresBackend):
             commit whenever ``insert_checkpoint`` is called.
     """
 
+    _dialect = replace(PostgresBackend._dialect, use_excluded=False)
+    _valid_columns = PostgresBackend._valid_columns | frozenset(
+        {"response_time_us", "version_time_us"}
+    )
+
     def __init__(
         self,
         conninfo: str,
@@ -71,73 +76,20 @@ class DoltBackend(PostgresBackend):
             if row is None:
                 self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} TEXT")
 
-    # ── Override upsert to avoid EXCLUDED (not supported by DoltgreSQL) ──
-    # WARNING: This reimplements DatabaseBackend.upsert_participant because
-    # DoltgreSQL does not support the EXCLUDED pseudo-table in ON CONFLICT
-    # clauses.  If the base class upsert logic changes, this override must
-    # be manually synced to match.
+    # ── Override upsert to add microsecond-precision companion column ──
 
     def upsert_participant(self, participant_id: str, fields: dict[str, Any]) -> None:
-        """Insert or update a participant, repeating values instead of EXCLUDED.
+        """Insert or update a participant, adding ``response_time_us`` for precision.
 
         When ``response_time`` is provided, also writes ``response_time_us``
         with the full-precision ISO 8601 string for microsecond disambiguation.
+        The non-EXCLUDED upsert SQL is handled by ``Dialect.use_excluded=False``.
         """
-        d = self._dialect
-        _validate_columns(list(fields.keys()), context="upsert_participant fields")
-        cols = ["participant_id"]
-        placeholders = [d.placeholder]
-        insert_vals: list[Any] = [participant_id]
-
-        update_cols: list[str] = []
-        update_placeholders: list[str] = []
-        update_vals: list[Any] = []
-
-        for col, val in fields.items():
-            cols.append(col)
-            if col in JSON_COLUMNS:
-                placeholders.append(d.json_placeholder)
-                insert_vals.append(json.dumps(val))
-                update_cols.append(col)
-                update_placeholders.append(d.json_placeholder)
-                update_vals.append(json.dumps(val))
-            else:
-                placeholders.append(d.placeholder)
-                insert_vals.append(val)
-                update_cols.append(col)
-                update_placeholders.append(d.placeholder)
-                update_vals.append(val)
-
-        # Append microsecond-precision column for response_time
         if "response_time" in fields:
             rt = fields["response_time"]
             iso = rt.isoformat() if isinstance(rt, datetime) else rt
-            cols.append("response_time_us")
-            placeholders.append(d.placeholder)
-            insert_vals.append(iso)
-            update_cols.append("response_time_us")
-            update_placeholders.append(d.placeholder)
-            update_vals.append(iso)
-
-        col_names = ", ".join(cols)
-        placeholder_str = ", ".join(placeholders)
-
-        if update_cols:
-            updates = ", ".join(
-                f"{c} = {ph}" for c, ph in zip(update_cols, update_placeholders, strict=True)
-            )
-            sql = (
-                f"INSERT INTO participants ({col_names}) VALUES ({placeholder_str}) "
-                f"ON CONFLICT (participant_id) DO UPDATE SET {updates}"
-            )
-            self._conn.execute(sql, insert_vals + update_vals)
-        else:
-            sql = (
-                f"INSERT INTO participants ({col_names}) VALUES ({placeholder_str}) "
-                f"ON CONFLICT (participant_id) DO NOTHING"
-            )
-            self._conn.execute(sql, insert_vals)
-        self._commit()
+            fields = {**fields, "response_time_us": iso}
+        super().upsert_participant(participant_id, fields)
 
     # ── Override checkpoint to auto-commit ──
 
@@ -265,9 +217,9 @@ class DoltBackend(PostgresBackend):
         Returns:
             List of tuples, one per row.
         """
-        _validate_columns(fields, context="query_participants_as_of fields")
+        self._validate_columns(fields, context="query_participants_as_of fields")
         if order_by:
-            _validate_columns([order_by], context="query_participants_as_of order_by")
+            self._validate_columns([order_by], context="query_participants_as_of order_by")
         col_expr = ", ".join(fields)
         sql = f"SELECT {col_expr} FROM participants AS OF %s"  # noqa: S608
         if order_by:
@@ -288,7 +240,7 @@ class DoltBackend(PostgresBackend):
         Returns:
             List of ``(value, count)`` tuples.
         """
-        _validate_columns([group_by], context="count_participants_as_of group_by")
+        self._validate_columns([group_by], context="count_participants_as_of group_by")
         return self._conn.execute(
             f"SELECT {group_by}, COUNT(*) FROM participants AS OF %s GROUP BY {group_by}",  # noqa: S608
             (ref,),

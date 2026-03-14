@@ -53,14 +53,6 @@ VALID_COLUMNS = frozenset(
 )
 
 
-def _validate_columns(columns: list[str] | tuple[str, ...], *, context: str) -> None:
-    """Raise ValueError if any column name is not in the whitelist."""
-    invalid = set(columns) - VALID_COLUMNS
-    if invalid:
-        msg = f"Invalid column name(s) in {context}: {invalid}"
-        raise ValueError(msg)
-
-
 @dataclass(frozen=True, slots=True)
 class Dialect:
     """SQL dialect differences between backends.
@@ -78,6 +70,9 @@ class Dialect:
             objects (Postgres TIMESTAMPTZ).
         row_key_access: Whether result rows support key access (``row[field]``)
             vs positional-only (``row[index]``).
+        use_excluded: Whether ``ON CONFLICT ... DO UPDATE`` can reference columns
+            via the ``EXCLUDED`` pseudo-table (SQLite, Postgres) or must repeat
+            parameter placeholders (DoltgreSQL).
     """
 
     placeholder: str
@@ -86,6 +81,7 @@ class Dialect:
     deserialize_json: bool
     deserialize_datetime: bool
     row_key_access: bool
+    use_excluded: bool = True
 
 
 class DatabaseBackend(ABC):
@@ -108,6 +104,16 @@ class DatabaseBackend(ABC):
 
     _dialect: Dialect
     _conn: DBConnection
+    _valid_columns: frozenset[str] = VALID_COLUMNS
+
+    # ── Column validation ──
+
+    def _validate_columns(self, columns: list[str] | tuple[str, ...], *, context: str) -> None:
+        """Raise ValueError if any column name is not in the whitelist."""
+        invalid = set(columns) - self._valid_columns
+        if invalid:
+            msg = f"Invalid column name(s) in {context}: {invalid}"
+            raise ValueError(msg)
 
     # ── Participant CRUD ──
 
@@ -120,7 +126,7 @@ class DatabaseBackend(ABC):
         values for other columns are preserved on update.
         """
         d = self._dialect
-        _validate_columns(list(fields.keys()), context="upsert_participant fields")
+        self._validate_columns(list(fields.keys()), context="upsert_participant fields")
         cols = ["participant_id"]
         placeholders = [d.placeholder]
         vals: list[Any] = [participant_id]
@@ -136,7 +142,20 @@ class DatabaseBackend(ABC):
 
         col_names = ", ".join(cols)
         placeholder_str = ", ".join(placeholders)
-        updates = ", ".join(f"{c} = EXCLUDED.{c}" for c in cols if c != "participant_id")
+        update_cols = [c for c in cols if c != "participant_id"]
+
+        if d.use_excluded:
+            updates = ", ".join(f"{c} = EXCLUDED.{c}" for c in update_cols)
+            all_vals = vals
+        else:
+            update_parts: list[str] = []
+            extra_vals: list[Any] = []
+            for c in update_cols:
+                idx = cols.index(c)
+                update_parts.append(f"{c} = {placeholders[idx]}")
+                extra_vals.append(vals[idx])
+            updates = ", ".join(update_parts)
+            all_vals = vals + extra_vals
 
         if updates:
             sql = (
@@ -148,7 +167,8 @@ class DatabaseBackend(ABC):
                 f"INSERT INTO participants ({col_names}) VALUES ({placeholder_str}) "
                 f"ON CONFLICT (participant_id) DO NOTHING"
             )
-        self._conn.execute(sql, vals)
+            all_vals = vals
+        self._conn.execute(sql, all_vals)
         self._commit()
 
     def get_participant(self, participant_id: str, fields: list[str]) -> dict[str, Any] | None:
@@ -156,7 +176,7 @@ class DatabaseBackend(ABC):
 
         Returns ``None`` if the participant does not exist.
         """
-        _validate_columns(fields, context="get_participant fields")
+        self._validate_columns(fields, context="get_participant fields")
         col_expr = ", ".join(fields)
         ph = self._dialect.placeholder
         row = self._conn.execute(
@@ -182,9 +202,9 @@ class DatabaseBackend(ABC):
             order_by: Column name to sort by.
             limit: Maximum number of rows to return.
         """
-        _validate_columns(fields, context="query_participants fields")
+        self._validate_columns(fields, context="query_participants fields")
         if order_by:
-            _validate_columns([order_by], context="query_participants order_by")
+            self._validate_columns([order_by], context="query_participants order_by")
         col_expr = ", ".join(fields)
         sql = f"SELECT {col_expr} FROM participants"  # noqa: S608
         params: list[Any] = []
