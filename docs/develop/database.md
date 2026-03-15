@@ -62,6 +62,7 @@ class Dialect:
     deserialize_json: bool       # True (SQLite: json.loads) or False (Postgres: auto)
     deserialize_datetime: bool   # True (SQLite: fromisoformat) or False (Postgres: native)
     row_key_access: bool         # True (SQLite Row) or False (Postgres tuple)
+    use_excluded: bool = True    # False for DoltgreSQL (no EXCLUDED pseudotable)
 ```
 
 | Concern | SQLite | PostgreSQL |

@@ -60,7 +60,7 @@ from designate.models.bwd_model import BWDModel
 
 model = BWDModel(
     treatment_labels=["control", "treatment"],
-    D=5,           # covariate dimension
+    D=2,           # covariate dimension (must match number of covariates)
     delta=0.05,    # imbalance tolerance
     q=0.5,         # target assignment probability
     phi=1.0,       # balance-randomization tradeoff (1=full balance)
