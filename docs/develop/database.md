@@ -1,14 +1,15 @@
 # Database Schemas
 
-Designate uses a relational database to persist participant records and model version checkpoints. Two backends are provided: **SQLite** (default, zero-config) and **PostgreSQL** (production).
+Designate uses a relational database to persist participant records and model version checkpoints. Three backends are provided: **SQLite** (default, zero-config), **PostgreSQL** (production), and **DoltgreSQL** (production with Git-style versioning).
 
-Both backends share a common `DatabaseBackend` base class and auto-create tables on first connection using `CREATE TABLE IF NOT EXISTS`. There is no migration system — schema changes are handled by adding columns with defaults or creating new tables.
+All backends share a common `DatabaseBackend` base class and auto-create tables on first connection using `CREATE TABLE IF NOT EXISTS`. There is no migration system — schema changes are handled by adding columns with defaults or creating new tables.
 
 Source files:
 
 - `designate/src/designate/db/base.py` — abstract base, `Dialect`, predicates
 - `designate/src/designate/db/sqlite.py` — SQLite implementation
 - `designate/src/designate/db/postgres.py` — PostgreSQL implementation
+- `designate/src/designate/db/dolt.py` — DoltgreSQL implementation (extends PostgresBackend)
 
 ## Tables
 
@@ -61,6 +62,7 @@ class Dialect:
     deserialize_json: bool       # True (SQLite: json.loads) or False (Postgres: auto)
     deserialize_datetime: bool   # True (SQLite: fromisoformat) or False (Postgres: native)
     row_key_access: bool         # True (SQLite Row) or False (Postgres tuple)
+    use_excluded: bool = True    # False for DoltgreSQL (no EXCLUDED pseudotable)
 ```
 
 | Concern | SQLite | PostgreSQL |
@@ -159,3 +161,66 @@ To add a new database backend (e.g., DynamoDB, CockroachDB):
 6. Override `_commit()` if your backend uses autocommit.
 
 The base class provides all CRUD and query logic — you only need to handle connection management and dialect configuration.
+
+## DoltgreSQL Backend
+
+[DoltgreSQL](https://github.com/dolthub/doltgresql) is Dolt's Postgres-compatible server. It speaks the Postgres wire protocol, so `DoltBackend` inherits all CRUD, dialect, and health-check behavior from `PostgresBackend` — same DDL, same `psycopg` driver, same SQL syntax.
+
+```
+DatabaseBackend (ABC)
+├── SQLiteBackend          — local dev, in-memory testing
+├── PostgresBackend        — vanilla Postgres production
+│   └── DoltBackend        — DoltgreSQL: Postgres + Git-style versioning
+```
+
+### URL Convention
+
+Use the `dolt://` URL prefix to signal DoltgreSQL:
+
+```
+DATABASE_URL=dolt://postgres:password@doltgresql:5432/designate
+```
+
+The runner (and analysis package) strip the `dolt://` prefix and replace it with `postgresql://` for `psycopg`, while instantiating `DoltBackend` instead of `PostgresBackend`.
+
+### Versioning Methods
+
+`DoltBackend` adds three methods beyond the standard `DatabaseBackend` interface:
+
+- **`dolt_commit(message)`** — Creates a Dolt commit snapshotting all current changes. Returns the commit hash.
+- **`dolt_log(limit=10)`** — Returns recent commit history as a list of dicts with `hash`, `committer`, `message`, and `date`.
+- **`dolt_diff(from_ref, to_ref, table="participants")`** — Returns row-level diffs between two refs (commit hashes, branches, or tags).
+
+### Auto-Commit on Checkpoint
+
+When `auto_commit_on_checkpoint=True` (the default), `DoltBackend.insert_checkpoint()` automatically creates a Dolt commit after recording each model checkpoint. This means every model version boundary is an atomic database snapshot.
+
+```python
+# These happen atomically:
+db.insert_checkpoint(version_time)
+# → INSERT INTO model_checkpoints ...
+# → SELECT dolt_commit('-Am', 'Model checkpoint 2025-08-24T04:47:52+00:00')
+```
+
+### When to Use DoltgreSQL
+
+| Use case | Backend |
+|----------|---------|
+| Local development and testing | SQLite |
+| Production without audit needs | PostgreSQL |
+| Production with audit trail and reproducibility | DoltgreSQL |
+
+DoltgreSQL is the recommended production backend for experiments where you need:
+
+- Full audit trail of every participant assignment and response
+- Point-in-time state reconstruction (using `AS OF` queries)
+- Row-level diffs between model versions for debugging
+- Branch-based what-if analysis (future)
+
+### Implementation Notes
+
+**EXCLUDED pseudotable:** DoltgreSQL does not support the `EXCLUDED` pseudotable in `ON CONFLICT ... DO UPDATE SET col = EXCLUDED.col`. `DoltBackend.upsert_participant()` works around this by repeating values in the SET clause with fresh parameter placeholders.
+
+**TIMESTAMPTZ precision:** DoltgreSQL truncates `TIMESTAMPTZ` to second precision. The monitor and model-update services rely on microsecond-precision boundaries to partition responses by model version. `DoltBackend` adds companion TEXT columns (`response_time_us`, `version_time_us`) that store full-precision ISO 8601 strings. Query predicates use a hybrid strategy: the indexed TIMESTAMPTZ column handles the fast path (strictly before/after by second), and falls back to TEXT comparison for same-second disambiguation.
+
+**psycopg compatibility:** psycopg-binary's bundled `libpq` segfaults when parsing DoltgreSQL's TIMESTAMPTZ wire format. The runner and analysis Dockerfiles set `PSYCOPG_IMPL=python` to use the pure-Python psycopg implementation with the system `libpq5` package, which handles the format correctly.

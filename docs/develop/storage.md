@@ -150,24 +150,24 @@ class S3Storage(StorageBackend):
 
     def save_model(self, version: str, data: bytes) -> None:
         key = f"{self._prefix}{version}/model.bin"
-        # upload to S3 ...
+        ...  # upload to S3
 
     def load_model(self, version: str) -> bytes:
         key = f"{self._prefix}{version}/model.bin"
-        # download from S3, raise KeyError if not found ...
+        ...  # download from S3, raise KeyError if not found
 
     def get_latest_version(self) -> str | None:
         versions = self.list_versions()
         return versions[-1] if versions else None
 
     def list_versions(self) -> list[str]:
-        # list S3 prefixes, filter, sort lexicographically ...
+        ...  # list S3 prefixes, filter, sort lexicographically
 
     def save_normalizer(self, version: str, data: bytes) -> None:
         key = f"{self._prefix}{version}/normalizer.json"
-        # upload to S3 ...
+        ...  # upload to S3
 
     def load_normalizer(self, version: str) -> bytes:
         key = f"{self._prefix}{version}/normalizer.json"
-        # download from S3, raise KeyError if not found ...
+        ...  # download from S3, raise KeyError if not found
 ```

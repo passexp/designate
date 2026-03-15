@@ -32,8 +32,8 @@ from analysis.data import connect_db, connect_storage, load_participants
 from analysis.replay import replay
 from designate.config import load_config
 
-# Connect to experiment infrastructure
-db = connect_db("postgresql://designate:secret@localhost:5432/designate")
+# Connect to experiment infrastructure (use dolt:// for DoltgreSQL)
+db = connect_db("dolt://postgres:password@localhost:5432/designate")
 storage = connect_storage("/data/model_storage")
 
 # Load data
@@ -56,7 +56,7 @@ print(result.marginal_probs.shape)
 ## Docker Setup
 
 A Docker Compose configuration is included for running JupyterLab alongside a
-deployed experiment. It connects to the runner's PostgreSQL instance and mounts
+deployed experiment. It connects to the runner's DoltgreSQL instance and mounts
 its model storage volume — no extra infrastructure needed.
 
 ```bash
@@ -74,5 +74,7 @@ See [Analysis Deployment](deployment.md) for the full setup guide.
   models, and normalizers
 - [Replay Engine](replay.md) — Monte Carlo estimation of marginal treatment
   probabilities
+- [Time-Travel Snapshots](snapshots.md) — querying historical database states
+  and tracking experiment evolution over Dolt commits
 - [Deployment](deployment.md) — running JupyterLab alongside a deployed
   experiment

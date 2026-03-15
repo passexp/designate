@@ -44,7 +44,14 @@ DATABASE_URL=sqlite:///designate.db
 DATABASE_URL=postgresql://user:password@host:5432/designate
 ```
 
-The Docker Compose setup overrides this to point at the bundled PostgreSQL service.
+**DoltgreSQL** (production with versioning):
+```
+DATABASE_URL=dolt://postgres@doltgresql:5432/designate
+```
+
+The `dolt://` prefix tells the runner to use `DoltBackend` (which inherits from `PostgresBackend` and adds Git-style versioning). The URL is internally rewritten to `postgresql://` for the `psycopg` driver.
+
+The Docker Compose setup defaults to DoltgreSQL. To use vanilla PostgreSQL instead, change the prefix to `postgresql://` and swap the database service.
 
 ### `STORAGE_PATH`
 
@@ -77,10 +84,9 @@ These values are a reasonable starting point. Adjust polling intervals, batch si
 ```bash
 # Required
 DESIGNATE_CONFIG=/app/config/experiment.yaml
-POSTGRES_PASSWORD=<strong-random-password>
 
-# Database
-DATABASE_URL=postgresql://designate:${POSTGRES_PASSWORD}@postgres:5432/designate
+# Database (DoltgreSQL — recommended for production)
+DATABASE_URL=dolt://postgres:${DOLT_PASSWORD:-}@doltgresql:5432/designate
 
 # Storage
 STORAGE_PATH=/data/model_storage

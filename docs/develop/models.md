@@ -98,6 +98,7 @@ class ModelType(StrEnum):
     DOUBLE_THOMPSON_SAMPLING = "double_thompson_sampling"
     BWD = "bwd"
     TSALLIS_INF = "tsallis_inf"
+    LINEAR_THOMPSON_SAMPLING = "linear_thompson_sampling"
 ```
 
 ### Registering a Custom Model

@@ -101,7 +101,19 @@ async def lifespan(app: FastAPI):
     experiment = load_config(runtime.config_path)
     db: DatabaseBackend
     url = runtime.database_url
-    if url.startswith("postgresql://") or url.startswith("postgres://"):
+    if url.startswith("dolt://"):
+        from urllib.parse import urlparse
+
+        from designate.db import DoltBackend
+
+        conninfo = url.replace("dolt://", "postgresql://", 1)
+        db = DoltBackend(conninfo)
+        if not urlparse(conninfo).password:
+            logger.warning(
+                "DoltgreSQL connection has no password. "
+                "Set DOLT_PASSWORD in .env for production deployments."
+            )
+    elif url.startswith("postgresql://") or url.startswith("postgres://"):
         from designate.db import PostgresBackend
 
         db = PostgresBackend(url)
