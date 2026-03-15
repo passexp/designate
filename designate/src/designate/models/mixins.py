@@ -224,12 +224,9 @@ class BootstrapTSMixin:
 
         self.init_replicas()
 
-        # Build per-observation covariate dicts from the batch format.
         n = len(treatments)
-        cov_keys = list(covariates.keys())
         for i in range(n):
-            obs_covariates = {k: covariates[k][i] for k in cov_keys}
-            self.partial_fit(obs_covariates, treatments[i], responses[i])
+            self.partial_fit(covariates[i], treatments[i], responses[i])
 
         self.metadata.n_training_samples = n
         self._is_trained = True

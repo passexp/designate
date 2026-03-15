@@ -335,7 +335,7 @@ class TestCrossPackageFlow:
         data = storage.load_model(version)
         model = deserialize_model(data)
         assert isinstance(model, FixedProbabilityModel)
-        probs = model.compute_treatment_probs({"age": 30.0})
+        probs = model.compute_treatment_probs(np.array([30.0]))
         assert set(probs.keys()) == {"A", "B"}
         assert abs(sum(probs.values()) - 1.0) < 1e-6
 

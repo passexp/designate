@@ -34,6 +34,8 @@ from designate.models.base import BaseModel, UpdateSemantics
 from designate.preprocessing import (
     build_normalizers,
     build_pipeline,
+    covariates_to_array,
+    get_feature_order,
     get_normalizable_names,
     preprocess_covariates,
 )
@@ -122,7 +124,7 @@ def _build_model(config: ExperimentConfig, seed: int) -> BaseModel:
     # so they can compute probabilities from the prior.
     match model.update_semantics:
         case UpdateSemantics.OUTCOME_TIME:
-            model.train(covariates={}, treatments=[], responses=[])
+            model.train(covariates=np.empty((0, 0)), treatments=[], responses=[])
         case UpdateSemantics.STATIC | UpdateSemantics.ASSIGNMENT_TIME:
             pass
         case _ as unreachable:
@@ -202,6 +204,7 @@ def run_replication(
     model = _build_model(config, seed)
     pipeline, normalizers, normalizable_names = _build_normalizer_state(config)
     treatment_labels = list(config.treatments.labels or [])
+    feature_order = get_feature_order(config)
 
     n_treatments = len(treatment_labels)
     probs = np.zeros((n, n_treatments))
@@ -212,21 +215,22 @@ def run_replication(
     for idx in order:
         processed = preprocess_covariates(participants.covariates[idx], config)
         _normalize_in_place(processed, pipeline, normalizers, normalizable_names)
+        covariates_array = covariates_to_array(processed, feature_order)
 
         # Record probabilities BEFORE assignment mutates model state
-        prob_dict = model.compute_treatment_probs(processed)
+        prob_dict = model.compute_treatment_probs(covariates_array)
         for t, label in enumerate(treatment_labels):
             probs[idx, t] = prob_dict.get(label, 0.0)
 
         # Assign and advance model state
-        result = model.assign_treatment(processed)
+        result = model.assign_treatment(covariates_array)
         assert isinstance(result, DiscreteAssignment)
         assignments[idx] = result.label
 
         # For outcome-time models, feed the response to update model state
         if _is_outcome_time and participants.responses[idx] is not None:
             model.partial_fit(
-                covariates=processed,
+                covariates=covariates_array,
                 treatment=result.label,
                 response=participants.responses[idx],
             )

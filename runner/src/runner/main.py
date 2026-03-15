@@ -125,13 +125,9 @@ async def lifespan(app: FastAPI):
 
     # Seed an initial model if none exist
     if storage.get_latest_version() is None:
-        from designate.models import get_model_class
-        from designate.models.serialization import serialize_model
+        from designate.experiment import _seed_initial_model
 
-        model_cls = get_model_class(experiment.model.type)
-        model = model_cls(**experiment.model.hyperparameters)
-        storage.save_model("v00000000T000000", serialize_model(model))
-        logger.info("Seeded initial model v00000000T000000")
+        _seed_initial_model(experiment, storage)
 
     await orch.start()
 

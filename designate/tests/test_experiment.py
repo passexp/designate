@@ -19,6 +19,7 @@ from designate import (
     Normalization,
     Numeric,
     ThompsonSampling,
+    TsallisInf,
 )
 
 # ── Covariate constructors ──
@@ -86,6 +87,12 @@ class TestModelConstructors:
         dts = DoubleThompsonSampling()
         assert dts.alpha == 0.5
         assert dts.n_mc == 1000
+
+    def test_tsallis_inf_defaults(self):
+        ti = TsallisInf()
+        assert ti.outcome_mode == "reward"
+        assert ti.outcome_min == 0.0
+        assert ti.outcome_max == 1.0
 
 
 # ── Experiment with ThompsonSampling ──
@@ -239,13 +246,13 @@ class TestExperimentBWD:
         # D should be 2 (only numeric covariates)
         assert exp.config.model.hyperparameters["D"] == 2
 
-    def test_bwd_feature_names(self):
+    def test_bwd_no_feature_names_in_hyperparams(self):
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("A", "B")),
             covariates={"age": Numeric(), "income": Numeric()},
             model=BWD(),
         )
-        assert exp.config.model.hyperparameters["feature_names"] == ["age", "income"]
+        assert "feature_names" not in exp.config.model.hyperparameters
 
 
 # ── Experiment with FixedProbability ──
@@ -449,3 +456,67 @@ class TestAssignmentProbsPersistence:
         probs = row["assignment_probs"]
         assert isinstance(probs, dict)
         assert set(probs.keys()) == {"A", "B"}
+
+
+# ── Experiment with TsallisInf ──
+
+
+class TestExperimentTsallisInf:
+    def test_creation(self):
+        exp = Experiment(
+            treatments=DiscreteTreatments(labels=("A", "B")),
+            covariates={"x": Numeric()},
+            model=TsallisInf(),
+        )
+        assert exp.model_version is not None
+        assert exp.config.experiment.name == "experiment"
+
+    def test_assign_returns_valid_treatment(self):
+        exp = Experiment(
+            treatments=DiscreteTreatments(labels=("control", "treatment")),
+            covariates={"age": Numeric()},
+            model=TsallisInf(),
+            seed=42,
+        )
+        result = exp.assign("p1", {"age": 30.0})
+        assert isinstance(result, DiscreteAssignment)
+        assert result.label in ("control", "treatment")
+
+    def test_submit_outcome_and_train(self):
+        exp = Experiment(
+            treatments=DiscreteTreatments(labels=("A", "B")),
+            covariates={"x": Numeric()},
+            model=TsallisInf(),
+            seed=42,
+        )
+        for i in range(10):
+            pid = f"p{i}"
+            exp.assign(pid, {"x": float(i)})
+            exp.submit_outcome(pid, i % 2)
+
+        old_version = exp.model_version
+        new_version = exp.train()
+        assert new_version != old_version
+        assert exp.model_version == new_version
+
+    def test_predict_returns_probs(self):
+        exp = Experiment(
+            treatments=DiscreteTreatments(labels=("A", "B")),
+            covariates={"x": Numeric()},
+            model=TsallisInf(),
+            seed=42,
+        )
+        probs = exp.predict({"x": 5.0})
+        assert set(probs.keys()) == {"A", "B"}
+        assert abs(sum(probs.values()) - 1.0) < 0.05
+
+    def test_custom_outcome_mode(self):
+        exp = Experiment(
+            treatments=DiscreteTreatments(labels=("A", "B")),
+            covariates={"x": Numeric()},
+            model=TsallisInf(outcome_mode="loss", outcome_min=0.0, outcome_max=10.0),
+            seed=42,
+        )
+        assert exp.config.model.hyperparameters["outcome_mode"] == "loss"
+        assert exp.config.model.hyperparameters["outcome_min"] == 0.0
+        assert exp.config.model.hyperparameters["outcome_max"] == 10.0

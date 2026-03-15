@@ -26,6 +26,7 @@ from designate.experiment import (
     Numeric,
     ThompsonSampling,
     TreatmentSpec,
+    TsallisInf,
 )
 from designate.types import (
     AssignmentResult,
@@ -60,4 +61,5 @@ __all__ = [
     "ThompsonSampling",
     "TreatmentSpec",
     "TreatmentStructure",
+    "TsallisInf",
 ]

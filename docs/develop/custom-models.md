@@ -350,3 +350,21 @@ model:
     epsilon: 0.1
     n_estimators: 200
 ```
+
+## Covariate Data Format
+
+Models receive covariates as `np.ndarray`:
+
+- **`train(covariates, ...)`** — 2-D array of shape `(N, D)` where N is the number of observations and D is the covariate dimension.
+- **`partial_fit(covariates, ...)`** — 1-D array of shape `(D,)` for a single observation.
+- **`compute_treatment_probs(processed_covariates)`** — 1-D array of shape `(D,)`.
+
+The service layer converts user-provided `dict[str, float]` covariates into arrays using a canonical feature ordering derived from the experiment config. Models should never store or depend on feature names — use the `D` constructor parameter to know the covariate dimension.
+
+Covariate-free models (e.g., Thompson Sampling, Tsallis-INF) receive the covariates parameter but can ignore it.
+
+## Experiment API Integration
+
+If your model is a **built-in** shipped with designate-core, you must also add a high-level constructor in `designate/src/designate/experiment.py` so it works with the interactive `Experiment()` API. See [Adding a New Model — Step 4](models.md#4-add-an-experiment-api-entry-built-in-models-only) for details.
+
+Third-party models registered via `register_model()` work with config files and the runner but do not need an Experiment API entry.
