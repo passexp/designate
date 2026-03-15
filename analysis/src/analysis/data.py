@@ -8,8 +8,10 @@ sorted by assignment time.
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlparse
 
 import pandas as pd
 from designate.db.base import DatabaseBackend
@@ -20,6 +22,8 @@ from designate.storage.filesystem import FilesystemStorage
 from onorm.normalization_base import Normalizer
 
 from onorm import Pipeline
+
+logger = logging.getLogger(__name__)
 
 _NORMALIZER_CLASS_MAP: dict[str, type[Normalizer]] = {}
 
@@ -129,6 +133,12 @@ def connect_db(url: str) -> DatabaseBackend:
     if url.startswith("dolt://"):
         from designate.db.dolt import DoltBackend
 
+        parsed = urlparse(url.replace("dolt://", "postgresql://", 1))
+        if parsed.password:
+            logger.warning(
+                "Database password detected in connection URL. "
+                "Consider using environment variables or a .pgpass file instead."
+            )
         return DoltBackend(url.replace("dolt://", "postgresql://", 1))
 
     from designate.db.postgres import PostgresBackend

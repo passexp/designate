@@ -9,6 +9,8 @@ import pandas as pd
 if TYPE_CHECKING:
     import matplotlib.axes
 
+__all__ = ["plot_state_timeline"]
+
 
 def plot_state_timeline(
     timeline: pd.DataFrame,
