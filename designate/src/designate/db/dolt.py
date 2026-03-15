@@ -50,6 +50,7 @@ class DoltBackend(PostgresBackend):
     _valid_columns = PostgresBackend._valid_columns | frozenset(
         {"response_time_us", "version_time_us"}
     )
+    _valid_tables = frozenset({"participants", "model_checkpoints"})
 
     def __init__(
         self,
@@ -103,14 +104,14 @@ class DoltBackend(PostgresBackend):
         try:
             super().insert_checkpoint(version_time)
         except psycopg.errors.UniqueViolation:
-            if not self._autocommit:
+            if not self._autocommit:  # Set by PostgresBackend.__init__
                 self._conn.rollback()
         except psycopg.errors.InternalError_ as exc:
             # DoltgreSQL reports duplicate keys as InternalError_ with MySQL
             # error code 1062 rather than standard PostgreSQL UniqueViolation.
             if "1062" not in str(exc):
                 raise
-            if not self._autocommit:
+            if not self._autocommit:  # Set by PostgresBackend.__init__
                 self._conn.rollback()
             logger.debug(
                 "Suppressed DoltgreSQL duplicate-key error for checkpoint %s: %s",
@@ -124,6 +125,7 @@ class DoltBackend(PostgresBackend):
             "WHERE version_time = %s AND version_time_us IS NULL",
             (version_time.isoformat(), version_time),
         )
+        self._commit()
 
         if self._auto_commit_on_checkpoint:
             self.dolt_commit(f"Model checkpoint {version_time.isoformat()}")
@@ -162,6 +164,9 @@ class DoltBackend(PostgresBackend):
         # Separate hybrid predicates from standard ones
         standard: dict[Predicate, Any] = {}
 
+        # ISO 8601 TEXT comparison is correct only when all values use
+        # +00:00 (not Z).  upsert_participant always writes
+        # datetime.isoformat() which satisfies this invariant.
         for key, value in predicates.items():
             if key == Predicate.RESPONSE_TIME_AFTER:
                 iso = value.isoformat() if isinstance(value, datetime) else value
@@ -254,6 +259,9 @@ class DoltBackend(PostgresBackend):
         Returns the commit hash.
         """
         row = self._conn.execute("SELECT dolt_commit('-Am', %s)", (message,)).fetchone()
+        if row is None:
+            msg = "dolt_commit returned no result"
+            raise RuntimeError(msg)
         return row[0]
 
     def dolt_log(self, limit: int = 10) -> list[dict[str, Any]]:
@@ -268,6 +276,9 @@ class DoltBackend(PostgresBackend):
         self, from_ref: str, to_ref: str, table: str = "participants"
     ) -> list[dict[str, Any]]:
         """Return row-level diffs between two Dolt refs (commits, branches, tags)."""
+        if table not in self._valid_tables:
+            msg = f"Invalid table name: {table!r}. Must be one of {sorted(self._valid_tables)}"
+            raise ValueError(msg)
         cur = self._conn.execute(
             "SELECT * FROM dolt_diff(%s, %s, %s)",
             (from_ref, to_ref, table),

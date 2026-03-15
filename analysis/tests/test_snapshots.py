@@ -10,6 +10,7 @@ import pandas as pd
 
 # ── Helpers ──
 
+# Mock setup is intentionally duplicated in designate/tests/test_db_dolt.py.
 # Pre-populate sys.modules with a mock psycopg so that importing
 # designate.db.postgres and designate.db.dolt doesn't fail.
 # This avoids importlib.reload which can break numpy's C extension.
@@ -57,7 +58,7 @@ def _make_mock_dolt():
 
 class TestLoadParticipantsAt:
     def test_returns_participant_data(self):
-        db, mock_conn = _make_mock_dolt()
+        db, _ = _make_mock_dolt()
         db.query_participants_as_of = MagicMock(
             return_value=[
                 ("p1", {"age": 25}, "A", "good", "2025-01-01", "2025-01-02"),
@@ -72,7 +73,7 @@ class TestLoadParticipantsAt:
         assert result.treatments == ["A", "B"]
 
     def test_passes_ref_and_columns(self):
-        db, mock_conn = _make_mock_dolt()
+        db, _ = _make_mock_dolt()
         db.query_participants_as_of = MagicMock(return_value=[])
 
         load_participants_at(db, "main~3")
@@ -83,7 +84,7 @@ class TestLoadParticipantsAt:
         assert kwargs.get("order_by") == "created_at"
 
     def test_includes_extra_columns(self):
-        db, mock_conn = _make_mock_dolt()
+        db, _ = _make_mock_dolt()
         db.query_participants_as_of = MagicMock(
             return_value=[
                 ("p1", {"age": 25}, "A", None, "2025-01-01", None, "v1"),
@@ -96,7 +97,7 @@ class TestLoadParticipantsAt:
         assert result.extra["model_version"] == ["v1"]
 
     def test_empty_table_returns_empty_data(self):
-        db, mock_conn = _make_mock_dolt()
+        db, _ = _make_mock_dolt()
         db.query_participants_as_of = MagicMock(return_value=[])
 
         result = load_participants_at(db, "abc")
@@ -120,6 +121,12 @@ class TestLoadStateTimeline:
         result = load_state_timeline(db, limit=1)
 
         assert isinstance(result, pd.DataFrame)
+        assert len(result) == 1
+        assert result["treatment_A"].iloc[0] == 5
+        assert result["treatment_B"].iloc[0] == 3
+        assert result["n_participants"].iloc[0] == 8
+        assert result["commit_hash"].iloc[0] == "hash1"
+        assert result.index.name == "date"
         db.count_participants_as_of.assert_called_once_with("hash1", group_by="treatment")
 
     def test_empty_log_returns_empty_dataframe(self):

@@ -16,6 +16,7 @@ import pytest
 
 # ── Helpers ──
 
+# Mock setup is intentionally duplicated in analysis/tests/test_snapshots.py.
 # Pre-populate sys.modules with a mock psycopg so that importing
 # designate.db.postgres and designate.db.dolt doesn't fail.
 # This avoids importlib.reload which breaks numpy's C extension.
@@ -158,6 +159,13 @@ class TestDoltCommit:
         params = mock_conn.execute.call_args[0][1]
         assert params == ("my message",)
 
+    def test_raises_runtime_error_when_fetchone_returns_none(self):
+        backend, mock_conn = _make_mock_dolt()
+        mock_conn.execute.return_value.fetchone.return_value = None
+
+        with pytest.raises(RuntimeError, match="dolt_commit returned no result"):
+            backend.dolt_commit("test commit")
+
 
 # ── dolt_log ──
 
@@ -205,9 +213,24 @@ class TestDoltLog:
 class TestDoltDiff:
     def test_returns_empty_list_for_no_diffs(self):
         backend, mock_conn = _make_mock_dolt()
+        mock_conn.execute.return_value.description = None
         mock_conn.execute.return_value.fetchall.return_value = []
 
         result = backend.dolt_diff("main~1", "main")
+        assert result == []
+
+    def test_rejects_invalid_table_name(self):
+        backend, _ = _make_mock_dolt()
+
+        with pytest.raises(ValueError, match="Invalid table name"):
+            backend.dolt_diff("a", "b", table="users; DROP TABLE participants")
+
+    def test_accepts_model_checkpoints_table(self):
+        backend, mock_conn = _make_mock_dolt()
+        mock_conn.execute.return_value.description = None
+        mock_conn.execute.return_value.fetchall.return_value = []
+
+        result = backend.dolt_diff("a", "b", table="model_checkpoints")
         assert result == []
 
     def test_queries_dolt_diff_function(self):
@@ -352,6 +375,77 @@ class TestBuildWhere:
         assert len(standard) == 1
 
 
+# ── query_participants_as_of ──
+
+
+class TestQueryParticipantsAsOf:
+    def test_generates_as_of_sql(self):
+        backend, mock_conn = _make_mock_dolt()
+        mock_conn.execute.return_value.fetchall.return_value = []
+
+        backend.query_participants_as_of("main~3", ["participant_id", "treatment"])
+
+        sql = mock_conn.execute.call_args[0][0]
+        assert "AS OF %s" in sql
+        params = mock_conn.execute.call_args[0][1]
+        assert params == ("main~3",)
+
+    def test_validates_field_columns(self):
+        backend, _ = _make_mock_dolt()
+
+        with pytest.raises(ValueError, match="Invalid column"):
+            backend.query_participants_as_of("main", ["participant_id", "bad_col"])
+
+    def test_appends_order_by(self):
+        backend, mock_conn = _make_mock_dolt()
+        mock_conn.execute.return_value.fetchall.return_value = []
+
+        backend.query_participants_as_of("main", ["participant_id"], order_by="created_at")
+
+        sql = mock_conn.execute.call_args[0][0]
+        assert "ORDER BY created_at" in sql
+
+    def test_validates_order_by_column(self):
+        backend, _ = _make_mock_dolt()
+
+        with pytest.raises(ValueError, match="Invalid column"):
+            backend.query_participants_as_of("main", ["participant_id"], order_by="bad_col")
+
+    def test_no_order_by_when_not_specified(self):
+        backend, mock_conn = _make_mock_dolt()
+        mock_conn.execute.return_value.fetchall.return_value = []
+
+        backend.query_participants_as_of("main", ["participant_id"])
+
+        sql = mock_conn.execute.call_args[0][0]
+        assert "ORDER BY" not in sql
+
+
+# ── count_participants_as_of ──
+
+
+class TestCountParticipantsAsOf:
+    def test_generates_group_by_sql(self):
+        backend, mock_conn = _make_mock_dolt()
+        mock_conn.execute.return_value.fetchall.return_value = [("A", 5), ("B", 3)]
+
+        result = backend.count_participants_as_of("abc123", "treatment")
+
+        sql = mock_conn.execute.call_args[0][0]
+        assert "GROUP BY" in sql
+        assert "AS OF %s" in sql
+        assert "COUNT(*)" in sql
+        params = mock_conn.execute.call_args[0][1]
+        assert params == ("abc123",)
+        assert result == [("A", 5), ("B", 3)]
+
+    def test_validates_group_by_column(self):
+        backend, _ = _make_mock_dolt()
+
+        with pytest.raises(ValueError, match="Invalid column"):
+            backend.count_participants_as_of("main", "bad_col")
+
+
 # ── insert_checkpoint error handling ──
 
 
@@ -415,6 +509,38 @@ class TestInsertCheckpointErrors:
         backend.insert_checkpoint(t)
 
         mock_conn.rollback.assert_called_once()
+
+    def test_dolt_commit_fires_after_internal_error_1062_with_auto_commit(self):
+        backend, mock_conn = _make_mock_dolt(autocommit=True, auto_commit_on_checkpoint=True)
+        t = datetime(2025, 8, 24, 4, 47, 52, tzinfo=UTC)
+
+        mock_conn.execute.side_effect = [
+            _InternalError("duplicate key: error code 1062"),
+            MagicMock(),  # UPDATE version_time_us
+            MagicMock(fetchone=MagicMock(return_value=("hash",))),  # dolt_commit
+        ]
+
+        backend.insert_checkpoint(t)
+
+        calls = mock_conn.execute.call_args_list
+        last_sql = calls[-1][0][0]
+        assert "dolt_commit" in last_sql
+
+    def test_dolt_commit_fires_after_unique_violation_with_auto_commit(self):
+        backend, mock_conn = _make_mock_dolt(autocommit=True, auto_commit_on_checkpoint=True)
+        t = datetime(2025, 8, 24, 4, 47, 52, tzinfo=UTC)
+
+        mock_conn.execute.side_effect = [
+            _UniqueViolation("duplicate key"),
+            MagicMock(),  # UPDATE version_time_us
+            MagicMock(fetchone=MagicMock(return_value=("hash",))),  # dolt_commit
+        ]
+
+        backend.insert_checkpoint(t)
+
+        calls = mock_conn.execute.call_args_list
+        last_sql = calls[-1][0][0]
+        assert "dolt_commit" in last_sql
 
 
 # ── Upsert (dialect-driven, no EXCLUDED) ──

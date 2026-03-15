@@ -17,6 +17,8 @@ from analysis.data import ParticipantData
 if TYPE_CHECKING:
     from designate.db.dolt import DoltBackend
 
+__all__ = ["diff_between_versions", "load_participants_at", "load_state_timeline"]
+
 
 def load_participants_at(
     db: DoltBackend,
@@ -49,17 +51,18 @@ def load_participants_at(
 
     rows = db.query_participants_as_of(ref, columns, order_by="created_at")
 
+    records = [dict(zip(columns, r, strict=False)) for r in rows]
     extra: dict[str, list[Any]] = {}
-    for i, col in enumerate(extra_columns or []):
-        extra[col] = [r[len(base_columns) + i] for r in rows]
+    for col in extra_columns or []:
+        extra[col] = [rec[col] for rec in records]
 
     return ParticipantData(
-        participant_id=[r[0] for r in rows],
-        covariates=[r[1] for r in rows],
-        treatments=[r[2] for r in rows],
-        responses=[r[3] for r in rows],
-        created_at=[r[4] for r in rows],
-        response_time=[r[5] for r in rows],
+        participant_id=[rec["participant_id"] for rec in records],
+        covariates=[rec["raw_data"] for rec in records],
+        treatments=[rec["treatment"] for rec in records],
+        responses=[rec["response"] for rec in records],
+        created_at=[rec["created_at"] for rec in records],
+        response_time=[rec["response_time"] for rec in records],
         extra=extra,
     )
 
