@@ -14,6 +14,10 @@ dependencies = [
 
 [project.optional-dependencies]
 postgres = ["psycopg[binary]>=3.1"]
+# Intentionally identical to `postgres` — DoltgreSQL uses the same psycopg
+# driver.  Kept as a separate extra for semantic clarity so that downstream
+# code can declare `designate-core[dolt]` without implying vanilla Postgres.
+dolt = ["psycopg[binary]>=3.1"]
 yaml = ["pyyaml>=6.0"]
 joblib = ["joblib>=1.3"]
 

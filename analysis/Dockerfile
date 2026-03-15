@@ -20,6 +20,9 @@ FROM python:3.12-slim-trixie
 
 WORKDIR /app
 
+# Install libpq for psycopg pure-Python mode (avoids psycopg-binary segfault with DoltgreSQL)
+RUN apt-get update && apt-get install -y --no-install-recommends libpq5 && rm -rf /var/lib/apt/lists/*
+
 # Copy the virtual environment and workspace sources from builder
 COPY --from=builder /app/.venv /app/.venv
 COPY --from=builder /app/analysis/src /app/analysis/src
@@ -34,9 +37,10 @@ COPY analysis/notebooks/ /app/notebooks/
 RUN mkdir -p /data/model_storage
 
 # JupyterLab password via token
+ENV PSYCOPG_IMPL=python
 ENV JUPYTER_TOKEN=""
 ENV STORAGE_PATH=/data/model_storage
-ENV DATABASE_URL=postgresql://designate:changeme@postgres:5432/designate
+ENV DATABASE_URL=dolt://postgres@doltgresql:5432/designate
 
 EXPOSE 8888
 

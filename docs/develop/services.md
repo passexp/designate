@@ -17,7 +17,7 @@ The hot path — every participant assignment flows through this service.
 
 ### Construction
 
-```python
+```
 AssignmentService(config: ExperimentConfig, db: DatabaseBackend, storage: StorageBackend)
 ```
 
@@ -73,7 +73,7 @@ Handles model training — both full retrains and incremental updates.
 
 ### Construction
 
-```python
+```
 ModelUpdateService(config: ExperimentConfig, db: DatabaseBackend, storage: StorageBackend)
 ```
 
@@ -129,7 +129,7 @@ A stateless threshold checker. It never triggers side effects — it simply repo
 
 ### Construction
 
-```python
+```
 MonitorService(
     config: ExperimentConfig,
     db: DatabaseBackend,

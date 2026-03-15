@@ -23,11 +23,8 @@ JUPYTER_TOKEN = "test-token"
 
 
 def _docker_env() -> dict[str, str]:
-    """Return environment for Docker commands, negotiating API version if needed."""
-    env = {**os.environ}
-    # Negotiate API version to handle client/daemon version mismatches
-    env.setdefault("DOCKER_API_VERSION", "1.41")
-    return env
+    """Return environment for Docker commands."""
+    return {**os.environ}
 
 
 def _docker_available() -> bool:

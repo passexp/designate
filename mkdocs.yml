@@ -38,6 +38,7 @@ nav:
       - Getting Started: analysis/index.md
       - Data Extraction: analysis/data.md
       - Replay Engine: analysis/replay.md
+      - Time-Travel Snapshots: analysis/snapshots.md
       - Deployment: analysis/deployment.md
   - Extend:
       - Custom Models: develop/custom-models.md

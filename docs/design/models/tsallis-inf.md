@@ -44,24 +44,7 @@ model:
 
 ### Python API
 
-```python
-from designate import Experiment, DiscreteTreatments, Numeric, ContinuousOutcome
-
-exp = Experiment(
-    treatments=DiscreteTreatments(labels=("strategy_a", "strategy_b", "strategy_c")),
-    covariates={"market_volatility": Numeric()},
-    model_type="tsallis_inf",
-    model_kwargs={
-        "outcome_mode": "reward",
-        "outcome_min": 0.0,
-        "outcome_max": 100.0,
-    },
-    outcome=ContinuousOutcome(min=0, max=100),
-    seed=42,
-)
-```
-
-Or using the model directly:
+Tsallis-INF is available through direct model instantiation or config-driven setup. It does not have a high-level `Experiment()` spec (unlike Thompson Sampling or BWD), because its hyperparameters (`outcome_mode`, `outcome_min`, `outcome_max`) don't map to the `ModelSpec` union.
 
 ```python
 from designate.models.tsallis_inf import TsallisInfModel
@@ -74,7 +57,10 @@ model = TsallisInfModel(
     seed=42,
 )
 
-# Assignment
+# Train on initial data before querying probabilities
+model.train(covariates={}, treatments=["strategy_a"], responses=[75.0])
+
+# Assignment (requires training first)
 probs = model.compute_treatment_probs({})
 result = model.assign_treatment({})
 

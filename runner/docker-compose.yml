@@ -1,16 +1,13 @@
 services:
-  postgres:
-    image: postgres:17
+  doltgresql:
+    image: dolthub/doltgresql:latest
     restart: unless-stopped
     environment:
-      POSTGRES_DB: designate
-      POSTGRES_USER: designate
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      DOLTGRES_DB: designate
     volumes:
-      - pgdata:/var/lib/postgresql/data
-      - ./database/01-init-schema.sql:/docker-entrypoint-initdb.d/01-init-schema.sql:ro
+      - doltdata:/var/lib/doltgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U designate"]
+      test: ["CMD", "pg_isready", "-h", "localhost", "-p", "5432", "-U", "postgres"]
       interval: 5s
       timeout: 3s
       retries: 5
@@ -21,11 +18,11 @@ services:
       dockerfile: runner/Dockerfile
     restart: unless-stopped
     depends_on:
-      postgres:
+      doltgresql:
         condition: service_healthy
     env_file: .env
     environment:
-      DATABASE_URL: postgresql://designate:${POSTGRES_PASSWORD}@postgres:5432/designate
+      DATABASE_URL: dolt://postgres:${DOLT_PASSWORD:-}@doltgresql:5432/designate
       STORAGE_PATH: /data/model_storage
     volumes:
       - model_storage:/data/model_storage
@@ -34,5 +31,5 @@ services:
       - "${PORT:-8000}:8000"
 
 volumes:
-  pgdata:
+  doltdata:
   model_storage:

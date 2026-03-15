@@ -19,7 +19,7 @@ cd runner/
 
 # Create your environment file
 cp .env.example .env
-# Edit .env — set POSTGRES_PASSWORD and DESIGNATE_CONFIG
+# Edit .env — set DESIGNATE_CONFIG (and DOLT_PASSWORD if auth is configured)
 
 # Place your experiment config
 mkdir -p config
@@ -39,10 +39,13 @@ curl http://localhost:8000/health
 
 Docker Compose runs two services:
 
-- **postgres** — PostgreSQL 17 for participant and checkpoint storage
+- **doltgresql** — [DoltgreSQL](https://github.com/dolthub/doltgresql) for participant and checkpoint storage with Git-style versioning
 - **runner** — FastAPI application serving the designate API
 
-The runner waits for PostgreSQL to pass health checks before starting.
+The runner waits for DoltgreSQL to pass health checks before starting. DoltgreSQL speaks the Postgres wire protocol, so all standard PostgreSQL tools (psql, pg_dump, etc.) work with it.
+
+!!! note "Why DoltgreSQL?"
+    DoltgreSQL provides automatic audit trails for your experiment. Every model checkpoint creates a Dolt commit that snapshots the entire database state. You can query historical states with `AS OF` syntax, diff between model versions, and reconstruct the exact experiment state at any point in time. See the [Database Schemas](../develop/database.md#doltgresql-backend) docs for details.
 
 ## Configuration
 
@@ -52,7 +55,9 @@ Set these in your `.env` file. See [Environment Variables](../configure/environm
 
 Required:
 - `DESIGNATE_CONFIG` — path to experiment config (inside container: `/app/config/experiment.yaml`)
-- `POSTGRES_PASSWORD` — database password
+
+!!! warning "Database Authentication"
+    DoltgreSQL runs without authentication by default.  For production deployments, set `DOLT_PASSWORD` in `.env` and configure DoltgreSQL to require it.  Without a password, any process that can reach port 5432 on the database container has full read/write access to experiment data.
 
 ### Experiment Config
 
@@ -270,8 +275,6 @@ with Docker installed.
 2. Create and configure `.env`:
    ```bash
    cp .env.example .env
-   # Use a strong password
-   echo "POSTGRES_PASSWORD=$(openssl rand -base64 32)" >> .env
    echo "DESIGNATE_CONFIG=/app/config/experiment.yaml" >> .env
    ```
 
@@ -290,9 +293,9 @@ with Docker installed.
 
 ### Using a Managed PostgreSQL
 
-To use an external PostgreSQL instance (e.g., AWS RDS, Cloud SQL, Supabase):
+To use an external PostgreSQL instance without Dolt versioning (e.g., AWS RDS, Cloud SQL, Supabase):
 
-1. Remove the `postgres` service from `docker-compose.yml` or override it.
+1. Remove the `doltgresql` service from `docker-compose.yml` or override it.
 2. Set `DATABASE_URL` directly in `.env`:
    ```
    DATABASE_URL=postgresql://user:password@your-host:5432/designate
@@ -301,6 +304,8 @@ To use an external PostgreSQL instance (e.g., AWS RDS, Cloud SQL, Supabase):
    ```bash
    psql $DATABASE_URL < database/01-init-schema.sql
    ```
+
+This uses `PostgresBackend` without Dolt versioning. Tables are still auto-created, but you lose audit trails and time-travel queries.
 
 ### Reverse Proxy and TLS
 
@@ -335,13 +340,15 @@ Docker Compose defines two named volumes:
 
 | Volume | Purpose | Mount point |
 |--------|---------|-------------|
-| `pgdata` | PostgreSQL data | `/var/lib/postgresql/data` |
+| `doltdata` | DoltgreSQL data | `/var/lib/doltgresql` |
 | `model_storage` | Serialized model artifacts | `/data/model_storage` |
 
 Both persist across container restarts. Back them up with:
 
 ```bash
-docker compose exec postgres pg_dump -U designate designate > backup.sql
+# Database backup (DoltgreSQL supports standard pg_dump)
+docker compose exec doltgresql pg_dump -U postgres designate > backup.sql
+# Model artifacts backup
 docker compose cp runner:/data/model_storage ./model_storage_backup
 ```
 
@@ -383,8 +390,10 @@ The runner seeds an initial model on first start. Existing models and data are p
 - Missing `DESIGNATE_CONFIG` or invalid config file
 - PostgreSQL not ready (the health check should handle this, but check `docker compose logs postgres`)
 
-**Database connection errors:** Verify `DATABASE_URL` matches your PostgreSQL credentials. For the bundled PostgreSQL, ensure `POSTGRES_PASSWORD` is set consistently.
+**Database connection errors:** Verify `DATABASE_URL` matches your database credentials. If you configured DoltgreSQL authentication, ensure `DOLT_PASSWORD` is set consistently.
 
 **Model not training:** The monitor loop checks thresholds every `MONITOR_POLL_INTERVAL` seconds. A full retrain requires `RETRAIN_THRESHOLD` responses. Check `/metrics` to see current counts.
 
 **DNS or TLS not working:** Verify the A record resolves (`dig experiment.yourdomain.com`). Check that ports 80 and 443 are open in the firewall. If using Caddy, check `journalctl -u caddy`. If using certbot, check `sudo certbot certificates`.
+
+**Runner crashes with SIGSEGV (exit 139):** psycopg-binary's bundled `libpq` crashes on DoltgreSQL's TIMESTAMPTZ wire format. Ensure `PSYCOPG_IMPL=python` is set and the system `libpq5` package is installed. Both are pre-configured in the provided Dockerfiles.
