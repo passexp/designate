@@ -251,6 +251,23 @@ class DoltBackend(PostgresBackend):
             (ref,),
         ).fetchall()
 
+    # ── Dolt server info ──
+
+    def server_version(self) -> dict[str, str]:
+        """Return DoltgreSQL and Postgres wire-protocol version strings.
+
+        Returns:
+            Dict with ``"dolt"`` (e.g. ``"1.35.6"``) and ``"postgres"``
+            (the Postgres wire-protocol version string).
+        """
+        pg_row = self._conn.execute("SELECT version()").fetchone()
+        pg_version = pg_row[0] if pg_row else "unknown"
+
+        dolt_row = self._conn.execute("SELECT dolt_version()").fetchone()
+        dolt_version = dolt_row[0] if dolt_row else "unknown"
+
+        return {"dolt": dolt_version, "postgres": pg_version}
+
     # ── Dolt versioning ──
 
     def dolt_commit(self, message: str) -> str:
