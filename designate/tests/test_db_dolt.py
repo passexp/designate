@@ -574,6 +574,30 @@ class TestUpsert:
         assert "response_time_us" not in sql
 
 
+# ── server_version ──
+
+
+class TestServerVersion:
+    def test_returns_dolt_and_postgres_versions(self):
+        backend, mock_conn = _make_mock_dolt()
+        mock_conn.execute.return_value.fetchone.side_effect = [
+            ("PostgreSQL 15.0 (DoltgreSQL)",),
+            ("1.35.6",),
+        ]
+
+        result = backend.server_version()
+
+        assert result == {"dolt": "1.35.6", "postgres": "PostgreSQL 15.0 (DoltgreSQL)"}
+
+    def test_returns_unknown_when_fetchone_returns_none(self):
+        backend, mock_conn = _make_mock_dolt()
+        mock_conn.execute.return_value.fetchone.return_value = None
+
+        result = backend.server_version()
+
+        assert result == {"dolt": "unknown", "postgres": "unknown"}
+
+
 # ── Health check (inherited) ──
 
 
