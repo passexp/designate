@@ -70,6 +70,7 @@ class LinearThompsonSamplingModel(BaseModel):
         outcome_max: float = 1.0,
         n_mc: int = 1000,
         seed: int | None = None,
+        feature_names: list[str] | None = None,
     ):
         super().__init__()
         self.D = D
@@ -83,7 +84,7 @@ class LinearThompsonSamplingModel(BaseModel):
         self._rng = np.random.default_rng(seed)
 
         self.treatment_labels: list[str] = treatment_labels or []
-        self.feature_names: list[str] | None = None
+        self.feature_names: list[str] | None = list(feature_names) if feature_names else None
         self._B: dict[str, np.ndarray] = {}
         self._f: dict[str, np.ndarray] = {}
         self._L: dict[str, np.ndarray] = {}  # cached Cholesky: L Lᵀ = B
