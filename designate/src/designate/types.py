@@ -9,13 +9,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import NamedTuple
 
+import numpy as np
+
 # ── Covariate and response type aliases ──────────────────────────────
 
-Covariates = dict[str, float]
-"""Single-participant covariates after preprocessing (all values are scalar floats)."""
+Covariates = np.ndarray
+"""Single-participant covariates — 1-D float array of shape ``(D,)``."""
 
-CovariatesBatch = dict[str, list[float]]
-"""Batch covariates for model training — each key maps to a list of per-participant values."""
+CovariatesBatch = np.ndarray
+"""Batch covariates for model training — 2-D float array of shape ``(N, D)``."""
 
 Response = float | None
 """A single participant response (float), or None when absent."""

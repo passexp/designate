@@ -34,14 +34,14 @@ class BaseModel(ABC):
 
 | Method | Purpose |
 |--------|---------|
-| `train` | Batch training on historical data. Receives covariates as `dict[str, list]`, treatments as `list[str]`, and optional responses. |
-| `compute_treatment_probs` | Return a `dict[str, float]` mapping treatment labels to probabilities (must sum to 1.0) for a single participant. |
+| `train` | Batch training on historical data. Receives covariates as a 2-D `np.ndarray` of shape `(N, D)`, treatments as `list[str]`, and optional responses. |
+| `compute_treatment_probs` | Return a `dict[str, float]` mapping treatment labels to probabilities (must sum to 1.0) for a single participant. Receives covariates as a 1-D `np.ndarray` of shape `(D,)`. |
 | `to_dict` | Serialize to a JSON-compatible dict with keys `version`, `class`, `config` (hyperparameters), and `state` (learned parameters). |
 | `from_dict` | Classmethod to reconstruct a model from the dict produced by `to_dict`. |
 
 ### Optional Methods
 
-**`partial_fit(covariates, treatment, response=None)`** — Online learning entry point for a single observation. The default raises `NotImplementedError`. Models that are naturally online (Thompson Sampling, BWD) should override this. `ModelUpdateService` catches `NotImplementedError` and falls back to full retrain automatically.
+**`partial_fit(covariates, treatment, response=None)`** — Online learning entry point for a single observation. Covariates are a 1-D `np.ndarray`. The default raises `NotImplementedError`. Models that are naturally online (Thompson Sampling, BWD) should override this. `ModelUpdateService` catches `NotImplementedError` and falls back to full retrain automatically.
 
 **`assign_treatment(covariates) → AssignmentResult`** — The default implementation calls `compute_treatment_probs` and samples from the distribution. Models where assignment is inseparable from state update (e.g., BWD's random walk) should override this and raise `NotImplementedError` from `compute_treatment_probs` instead.
 
@@ -74,7 +74,6 @@ class ModelMetadata:
     trained_at: datetime
     n_training_samples: int
     n_features: int | None = None
-    feature_names: list[str] | None = None
     treatment_labels: list[str] | None = None
     model_type: str | None = None
     hyperparameters: dict[str, Any] | None = None
@@ -259,8 +258,29 @@ Create `designate/tests/test_my_model.py` covering:
 - Round-trip serialization: `from_dict(model.to_dict())` produces equivalent state
 - `partial_fit` if supported (or verify it raises `NotImplementedError`)
 
+#### 4. Add an Experiment API entry (built-in models only)
+
+If your model is a built-in (shipped with designate-core), you must also register it in the high-level `Experiment()` API so users can use it interactively:
+
+1. **Add a frozen dataclass** in `designate/src/designate/experiment.py` that exposes the model's user-facing hyperparameters:
+
+    ```python
+    @dataclass(frozen=True)
+    class MyModel:
+        alpha: float = 1.0
+    ```
+
+2. **Add it to the `ModelSpec` union type** so the `Experiment(model=...)` parameter accepts it.
+
+3. **Add a case in `_model_to_config()`** to map the dataclass to a `ModelConfig` with the correct `type` and `hyperparameters`.
+
+4. **Export** the dataclass from `designate/__init__.py`.
+
+Without this step, users can still use the model via config files and the runner, but not via the interactive `Experiment()` API.
+
 ### Design Constraints
 
+- **Numeric covariate interface**: Models receive covariates as `np.ndarray`, never as dicts with feature names. The service layer handles the dict-to-array conversion using the canonical feature ordering from config. Models should accept a `D` parameter for covariate dimension and should not store feature names.
 - **JSON-serializable state**: `to_dict()` must return a dict that survives `json.dumps` / `json.loads`. Use `JoblibMixin` for non-serializable state (sklearn, XGBoost, etc.).
 - **Constant memory**: Models should not store raw participant data. Store only sufficient statistics.
 - **Deterministic from seed**: If the model uses randomness, accept a `seed` parameter and use `numpy.random.Generator` for reproducibility.

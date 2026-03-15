@@ -27,7 +27,7 @@ def test_init_without_labels():
 def test_train_binary():
     m = ThompsonSamplingModel(treatment_labels=["A", "B"], seed=42)
     m.train(
-        covariates={},
+        covariates=np.empty((0, 0)),
         treatments=["A", "B", "A", "B", "A", "B"],
         responses=[1, 0, 1, 0, 1, 0],
     )
@@ -40,7 +40,7 @@ def test_train_binary():
 def test_train_infers_labels():
     m = ThompsonSamplingModel(seed=42)
     m.train(
-        covariates={},
+        covariates=np.empty((0, 0)),
         treatments=["X", "Y", "Z"],
         responses=[1, 0, 1],
     )
@@ -50,13 +50,13 @@ def test_train_infers_labels():
 def test_train_no_responses_raises():
     m = ThompsonSamplingModel(treatment_labels=["A", "B"])
     with pytest.raises(ValueError, match="requires response data"):
-        m.train(covariates={}, treatments=["A", "B"])
+        m.train(covariates=np.empty((0, 0)), treatments=["A", "B"])
 
 
 def test_train_length_mismatch_raises():
     m = ThompsonSamplingModel(treatment_labels=["A", "B"])
     with pytest.raises(ValueError, match="length mismatch"):
-        m.train(covariates={}, treatments=["A", "B"], responses=[1])
+        m.train(covariates=np.empty((0, 0)), treatments=["A", "B"], responses=[1])
 
 
 # ── Rescaling ──
@@ -70,7 +70,7 @@ def test_continuous_rescaling():
         seed=42,
     )
     m.train(
-        covariates={},
+        covariates=np.empty((0, 0)),
         treatments=["A", "A", "B", "B"],
         responses=[8.0, 9.0, 2.0, 1.0],
     )
@@ -84,11 +84,11 @@ def test_continuous_rescaling():
 def test_compute_probs_sums_to_one():
     m = ThompsonSamplingModel(treatment_labels=["A", "B", "C"], seed=42)
     m.train(
-        covariates={},
+        covariates=np.empty((0, 0)),
         treatments=["A", "B", "C", "A", "B", "C"],
         responses=[1, 0, 0, 1, 0, 1],
     )
-    probs = m.compute_treatment_probs({})
+    probs = m.compute_treatment_probs(np.empty(0))
     assert len(probs) == 3
     assert abs(sum(probs.values()) - 1.0) < 1e-6
 
@@ -96,7 +96,7 @@ def test_compute_probs_sums_to_one():
 def test_compute_probs_untrained_raises():
     m = ThompsonSamplingModel(treatment_labels=["A", "B"])
     with pytest.raises(ValueError, match="trained"):
-        m.compute_treatment_probs({})
+        m.compute_treatment_probs(np.empty(0))
 
 
 def test_dominant_arm_gets_higher_prob():
@@ -105,8 +105,8 @@ def test_dominant_arm_gets_higher_prob():
     responses = [int(t == "A" or rng.random() < 0.1) for t in treatments]
 
     m = ThompsonSamplingModel(treatment_labels=["A", "B"], seed=0)
-    m.train(covariates={}, treatments=treatments, responses=responses)
-    probs = m.compute_treatment_probs({})
+    m.train(covariates=np.empty((0, 0)), treatments=treatments, responses=responses)
+    probs = m.compute_treatment_probs(np.empty(0))
     assert probs["A"] > probs["B"]
 
 
@@ -115,7 +115,7 @@ def test_dominant_arm_gets_higher_prob():
 
 def test_to_dict_from_dict_roundtrip():
     m = ThompsonSamplingModel(treatment_labels=["A", "B"], seed=42)
-    m.train(covariates={}, treatments=["A", "B"] * 5, responses=[1, 0] * 5)
+    m.train(covariates=np.empty((0, 0)), treatments=["A", "B"] * 5, responses=[1, 0] * 5)
 
     d = m.to_dict()
     m2 = ThompsonSamplingModel.from_dict(d)
@@ -129,7 +129,7 @@ def test_to_dict_is_json_compatible():
     import json
 
     m = ThompsonSamplingModel(treatment_labels=["A", "B"], seed=42)
-    m.train(covariates={}, treatments=["A", "B"], responses=[1, 0])
+    m.train(covariates=np.empty((0, 0)), treatments=["A", "B"], responses=[1, 0])
     d = m.to_dict()
     # Should roundtrip through JSON without error
     restored = json.loads(json.dumps(d))
@@ -142,7 +142,7 @@ def test_to_dict_is_json_compatible():
 
 def test_partial_fit_single_observation():
     m = ThompsonSamplingModel(treatment_labels=["A", "B"], seed=42)
-    m.partial_fit({}, "A", response=1)
+    m.partial_fit(np.empty(0), "A", response=1)
     assert m.is_trained()
     assert m.alphas["A"] == pytest.approx(2.0)  # prior 1.0 + 1.0
     assert m.betas["A"] == pytest.approx(1.0)  # prior 1.0 + 0.0
@@ -151,8 +151,8 @@ def test_partial_fit_single_observation():
 def test_partial_fit_multiple_observations():
     m = ThompsonSamplingModel(treatment_labels=["A", "B"], seed=42)
     for _ in range(5):
-        m.partial_fit({}, "A", response=1)
-        m.partial_fit({}, "B", response=0)
+        m.partial_fit(np.empty(0), "A", response=1)
+        m.partial_fit(np.empty(0), "B", response=0)
     assert m.alphas["A"] == pytest.approx(6.0)
     assert m.betas["B"] == pytest.approx(6.0)
     assert m.metadata.n_training_samples == 10
@@ -161,19 +161,19 @@ def test_partial_fit_multiple_observations():
 def test_partial_fit_requires_response():
     m = ThompsonSamplingModel(treatment_labels=["A", "B"])
     with pytest.raises(ValueError, match="requires a response"):
-        m.partial_fit({}, "A")
+        m.partial_fit(np.empty(0), "A")
 
 
 def test_partial_fit_discovers_new_arm():
     m = ThompsonSamplingModel(treatment_labels=["A", "B"], seed=42)
-    m.partial_fit({}, "C", response=1)
+    m.partial_fit(np.empty(0), "C", response=1)
     assert "C" in m.treatment_labels
     assert "C" in m.alphas
 
 
 def test_partial_fit_inits_from_scratch():
     m = ThompsonSamplingModel(seed=42)
-    m.partial_fit({}, "X", response=1)
+    m.partial_fit(np.empty(0), "X", response=1)
     assert m.treatment_labels == ["X"]
     assert m.is_trained()
 
@@ -183,7 +183,7 @@ def test_partial_fit_inits_from_scratch():
 
 def test_metadata_after_training():
     m = ThompsonSamplingModel(treatment_labels=["A", "B"], seed=42)
-    m.train(covariates={}, treatments=["A", "B"], responses=[1, 0])
+    m.train(covariates=np.empty((0, 0)), treatments=["A", "B"], responses=[1, 0])
     meta = m.get_metadata()
     assert meta.model_type == "ThompsonSampling"
     assert meta.n_training_samples == 2

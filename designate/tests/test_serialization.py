@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+import numpy as np
 import pytest
 from designate.models.dts import DoubleThompsonSamplingModel
 from designate.models.fixed import FixedProbabilityModel
@@ -64,8 +65,8 @@ class TestSerializeModel:
             outcome_mode="reward",
             seed=42,
         )
-        original.partial_fit({}, "X", response=0.8)
-        original.partial_fit({}, "Y", response=0.3)
+        original.partial_fit(np.empty(0), "X", response=0.8)
+        original.partial_fit(np.empty(0), "Y", response=0.3)
         data = serialize_model(original)
         restored = deserialize_model(data)
 

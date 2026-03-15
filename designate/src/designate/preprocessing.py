@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import numpy as np
 from onorm.normalization_base import Normalizer
 
 from designate.config.schema import (
@@ -279,3 +280,76 @@ def _encode_categorical(
         msg = f"Expected CategoricalValidation for categorical covariate {name!r}"
         raise ValueError(msg)
     return {name: float(cov_cfg.validation.allowed_values.index(value_str))}
+
+
+# ── Feature ordering & dict→array conversion ─────────────────────────
+
+
+def get_feature_order(config: ExperimentConfig) -> list[str]:
+    """Return the canonical ordering of processed feature names.
+
+    This is the single source of truth for converting a ``dict[str, float]``
+    produced by :func:`preprocess_covariates` into a 1-D numpy array.  The
+    ordering is determined by iterating config covariates and expanding
+    one-hot categoricals into their individual columns.
+
+    Args:
+        config: Validated experiment configuration.
+
+    Returns:
+        Sorted list of processed feature names in canonical order.
+    """
+    names: list[str] = []
+    for name, cov_cfg in config.covariates.items():
+        if cov_cfg.type == CovariateType.CATEGORICAL:
+            encoding = cov_cfg.encoding or Encoding.ONEHOT
+            if encoding == Encoding.ONEHOT and cov_cfg.validation is not None:
+                from designate.config.schema import CategoricalValidation
+
+                if isinstance(cov_cfg.validation, CategoricalValidation):
+                    names.extend(f"{name}_{cat}" for cat in cov_cfg.validation.allowed_values)
+                    continue
+            # ordinal or no allowed_values: single column
+            names.append(name)
+        else:
+            # numeric, integer, boolean: single column
+            names.append(name)
+    return names
+
+
+def covariates_to_array(
+    processed: dict[str, float],
+    feature_order: list[str],
+) -> np.ndarray:
+    """Convert a processed covariate dict to a 1-D numpy array.
+
+    Args:
+        processed: Output of :func:`preprocess_covariates`.
+        feature_order: Canonical feature ordering from :func:`get_feature_order`.
+
+    Returns:
+        1-D float64 array of shape ``(D,)``.
+    """
+    return np.array([processed.get(name, 0.0) for name in feature_order], dtype=np.float64)
+
+
+def covariates_batch_to_array(
+    rows: list[dict[str, float]],
+    feature_order: list[str],
+) -> np.ndarray:
+    """Convert a list of processed covariate dicts to a 2-D numpy array.
+
+    Args:
+        rows: List of per-participant processed covariate dicts.
+        feature_order: Canonical feature ordering from :func:`get_feature_order`.
+
+    Returns:
+        2-D float64 array of shape ``(N, D)``.
+    """
+    n = len(rows)
+    d = len(feature_order)
+    result = np.zeros((n, d), dtype=np.float64)
+    for i, row in enumerate(rows):
+        for j, name in enumerate(feature_order):
+            result[i, j] = row.get(name, 0.0)
+    return result

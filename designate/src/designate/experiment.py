@@ -224,8 +224,31 @@ class LinearThompsonSampling:
     n_mc: int = 1000
 
 
+@dataclass(frozen=True)
+class TsallisInf:
+    """Tsallis-INF model configuration.
+
+    FTRL with Tsallis-1/2 entropy regularization.  Achieves optimal regret
+    in both stochastic and adversarial settings ("best of both worlds").
+
+    Args:
+        outcome_mode: ``"reward"`` (higher is better) or ``"loss"`` (lower is better).
+        outcome_min: Minimum possible outcome value.
+        outcome_max: Maximum possible outcome value.
+    """
+
+    outcome_mode: str = "reward"
+    outcome_min: float = 0.0
+    outcome_max: float = 1.0
+
+
 ModelSpec = (
-    ThompsonSampling | BWD | FixedProbability | DoubleThompsonSampling | LinearThompsonSampling
+    ThompsonSampling
+    | BWD
+    | FixedProbability
+    | DoubleThompsonSampling
+    | LinearThompsonSampling
+    | TsallisInf
 )
 
 # ── Outcome type constructors ─────────────────────────────────────────
@@ -371,7 +394,6 @@ def _model_to_config(
                 "phi": spec.phi,
                 "seed": seed,
                 "initial_N": spec.initial_N,
-                "feature_names": numeric_names,
             },
         )
     if isinstance(spec, FixedProbability):
@@ -385,6 +407,17 @@ def _model_to_config(
             hyperparameters={
                 "alpha": spec.alpha,
                 "n_mc": spec.n_mc,
+                "seed": seed,
+            },
+        )
+    if isinstance(spec, TsallisInf):
+        return ModelConfig(
+            type=ModelType.TSALLIS_INF,
+            hyperparameters={
+                "treatment_labels": treatments,
+                "outcome_mode": spec.outcome_mode,
+                "outcome_min": spec.outcome_min,
+                "outcome_max": spec.outcome_max,
                 "seed": seed,
             },
         )
@@ -402,7 +435,6 @@ def _model_to_config(
             "outcome_max": spec.outcome_max,
             "n_mc": spec.n_mc,
             "seed": seed,
-            "feature_names": numeric_names,
         },
     )
 
@@ -451,11 +483,14 @@ def _seed_initial_model(
     storage: StorageBackend,
 ) -> None:
     """Create and save an initial model so AssignmentService can load it."""
+    import numpy as np
+
     model_cls = get_model_class(config.model.type)
     model = model_cls(**config.model.hyperparameters)
 
     if not model.is_trained():
-        model.train(covariates={}, treatments=[], responses=[])
+        empty_covariates = np.empty((0, 0), dtype=np.float64)
+        model.train(covariates=empty_covariates, treatments=[], responses=[])
 
     storage.save_model(_SEED_VERSION, serialize_model(model))
     logger.info("Seeded initial model %s", _SEED_VERSION)

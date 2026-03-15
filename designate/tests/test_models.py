@@ -127,19 +127,19 @@ class TestFixedProbabilityModel:
 
     def test_train_is_noop(self):
         m = FixedProbabilityModel(treatments=["A", "B"])
-        m.train(covariates={}, treatments=["A", "B"])
+        m.train(covariates=np.empty((2, 0)), treatments=["A", "B"])
         assert m.treatment_probs == pytest.approx({"A": 0.5, "B": 0.5})
 
     def test_compute_probs(self):
         m = FixedProbabilityModel(treatments=["A", "B"])
-        probs = m.compute_treatment_probs({})
+        probs = m.compute_treatment_probs(np.array([]))
         assert sum(probs.values()) == pytest.approx(1.0)
         assert probs["A"] == pytest.approx(0.5)
 
     def test_compute_probs_returns_copy(self):
         m = FixedProbabilityModel(treatments=["A", "B"])
-        p1 = m.compute_treatment_probs({})
-        p2 = m.compute_treatment_probs({})
+        p1 = m.compute_treatment_probs(np.array([]))
+        p2 = m.compute_treatment_probs(np.array([]))
         assert p1 is not p2
 
     def test_metadata(self):
@@ -157,7 +157,7 @@ class TestFixedProbabilityModel:
     def test_partial_fit_raises(self):
         m = FixedProbabilityModel(treatments=["A", "B"])
         with pytest.raises(NotImplementedError):
-            m.partial_fit({}, "A", 1)
+            m.partial_fit(np.array([]), "A", 1)
 
 
 # ── DoubleThompsonSamplingModel ──
@@ -171,12 +171,12 @@ class TestDoubleThompsonSamplingModel:
     def test_train_requires_responses(self):
         m = DoubleThompsonSamplingModel(seed=42)
         with pytest.raises(ValueError, match="requires response data"):
-            m.train(covariates={}, treatments=["A", "B"])
+            m.train(covariates=np.empty((2, 0)), treatments=["A", "B"])
 
     def test_train_sets_state(self):
         m = DoubleThompsonSamplingModel(seed=42)
         m.train(
-            covariates={},
+            covariates=np.empty((4, 0)),
             treatments=["A", "B", "A", "B"],
             responses=[1, 0, 1, 0],
         )
@@ -187,22 +187,22 @@ class TestDoubleThompsonSamplingModel:
     def test_compute_probs_sums_to_one(self):
         m = DoubleThompsonSamplingModel(seed=42)
         m.train(
-            covariates={},
+            covariates=np.empty((4, 0)),
             treatments=["A", "B", "A", "B"],
             responses=[1, 0, 1, 0],
         )
-        probs = m.compute_treatment_probs({})
+        probs = m.compute_treatment_probs(np.array([]))
         assert sum(probs.values()) == pytest.approx(1.0, abs=1e-10)
 
     def test_compute_probs_untrained_raises(self):
         m = DoubleThompsonSamplingModel(seed=42)
         with pytest.raises(ValueError, match="trained"):
-            m.compute_treatment_probs({})
+            m.compute_treatment_probs(np.array([]))
 
     def test_pairwise_probabilities(self):
         m = DoubleThompsonSamplingModel(seed=42)
         m.train(
-            covariates={},
+            covariates=np.empty((4, 0)),
             treatments=["A", "B", "A", "B"],
             responses=[1, 0, 1, 0],
         )
@@ -214,7 +214,7 @@ class TestDoubleThompsonSamplingModel:
     def test_metadata_after_training(self):
         m = DoubleThompsonSamplingModel(alpha=0.5, n_mc=500, seed=42)
         m.train(
-            covariates={},
+            covariates=np.empty((4, 0)),
             treatments=["A", "B", "A", "B"],
             responses=[1, 0, 1, 0],
         )
@@ -227,7 +227,7 @@ class TestDoubleThompsonSamplingModel:
     def test_to_dict_from_dict_roundtrip(self):
         m = DoubleThompsonSamplingModel(seed=42)
         m.train(
-            covariates={},
+            covariates=np.empty((4, 0)),
             treatments=["A", "B", "A", "B"],
             responses=[1, 0, 1, 0],
         )
@@ -240,7 +240,7 @@ class TestDoubleThompsonSamplingModel:
 
     def test_partial_fit(self):
         m = DoubleThompsonSamplingModel(seed=42)
-        m.partial_fit({}, "A,B", response=1)
+        m.partial_fit(np.array([]), "A,B", response=1)
         assert m.is_trained()
         assert m.K == 2
         assert m.t == 1
@@ -248,22 +248,22 @@ class TestDoubleThompsonSamplingModel:
     def test_partial_fit_requires_response(self):
         m = DoubleThompsonSamplingModel(seed=42)
         with pytest.raises(ValueError, match="requires a response"):
-            m.partial_fit({}, "A,B")
+            m.partial_fit(np.array([]), "A,B")
 
     def test_partial_fit_bad_format(self):
         m = DoubleThompsonSamplingModel(seed=42)
         with pytest.raises(ValueError, match="comma-separated pair"):
-            m.partial_fit({}, "A", response=1)
+            m.partial_fit(np.array([]), "A", response=1)
 
     def test_three_treatments(self):
         m = DoubleThompsonSamplingModel(seed=42)
         m.train(
-            covariates={},
+            covariates=np.empty((6, 0)),
             treatments=["A", "B", "B", "C", "A", "C"],
             responses=[1, 0, 1, 0, 1, 0],
         )
         assert m.K == 3
-        probs = m.compute_treatment_probs({})
+        probs = m.compute_treatment_probs(np.array([]))
         assert len(probs) == 3
         assert sum(probs.values()) == pytest.approx(1.0, abs=1e-10)
 
@@ -323,8 +323,12 @@ class TestBaseModelInterface:
         m = cls(**kwargs)
         # Some models need training first
         if not m.is_trained():
-            with contextlib.suppress(ValueError, TypeError):
-                m.train(covariates={}, treatments=["A", "B"], responses=[1, 0])
+            with contextlib.suppress(ValueError, TypeError, AttributeError):
+                m.train(
+                    covariates=np.array([[1.0, 2.0], [3.0, 4.0]]),
+                    treatments=["A", "B"],
+                    responses=[1, 0],
+                )
         d = m.to_dict()
         assert "version" in d
         assert "class" in d
@@ -356,7 +360,7 @@ class TestBWDModel:
 
     def test_assign_treatment_binary(self):
         m = BWDModel(treatment_labels=["A", "B"], D=3, seed=42)
-        t = m.assign_treatment({"x1": 0.5, "x2": -0.3, "x3": 1.0})
+        t = m.assign_treatment(np.array([0.5, -0.3, 1.0]))
         assert isinstance(t, DiscreteAssignment)
         assert t.label in ("A", "B")
 
@@ -367,7 +371,7 @@ class TestBWDModel:
             q=[0.33, 0.33, 0.34],
             seed=42,
         )
-        t = m.assign_treatment({"x1": 0.5, "x2": -0.3})
+        t = m.assign_treatment(np.array([0.5, -0.3]))
         assert isinstance(t, DiscreteAssignment)
         assert t.label in ("A", "B", "C")
 
@@ -375,27 +379,27 @@ class TestBWDModel:
         m = BWDModel(treatment_labels=["A", "B"], D=2, seed=42)
         results = set()
         for i in range(20):
-            results.add(_label(m.assign_treatment({"x1": float(i), "x2": float(-i)})))
+            results.add(_label(m.assign_treatment(np.array([float(i), float(-i)]))))
         assert results == {"A", "B"}
 
     def test_compute_treatment_probs_returns_valid(self):
         m = BWDModel(treatment_labels=["A", "B"], D=2, seed=42)
-        probs = m.compute_treatment_probs({"x1": 0.5, "x2": -0.3})
+        probs = m.compute_treatment_probs(np.array([0.5, -0.3]))
         assert set(probs.keys()) == {"A", "B"}
         assert sum(probs.values()) == pytest.approx(1.0)
         assert all(0 <= p <= 1 for p in probs.values())
 
     def test_compute_treatment_probs_is_readonly(self):
         m = BWDModel(treatment_labels=["A", "B"], D=2, seed=42)
-        p1 = m.compute_treatment_probs({"x1": 0.5, "x2": -0.3})
-        p2 = m.compute_treatment_probs({"x1": 0.5, "x2": -0.3})
+        p1 = m.compute_treatment_probs(np.array([0.5, -0.3]))
+        p2 = m.compute_treatment_probs(np.array([0.5, -0.3]))
         assert p1 == p2
 
     def test_to_dict_from_dict_roundtrip(self):
         m = BWDModel(treatment_labels=["A", "B"], D=2, seed=42)
         # Make some assignments to build state
         for i in range(5):
-            m.assign_treatment({"x1": float(i), "x2": float(-i)})
+            m.assign_treatment(np.array([float(i), float(-i)]))
 
         d = m.to_dict()
         m2 = BWDModel.from_dict(d)
@@ -406,8 +410,8 @@ class TestBWDModel:
         assert m2.metadata.n_training_samples == m.metadata.n_training_samples
 
         # Both should produce the same next assignment (deterministic via seed)
-        t1 = m.assign_treatment({"x1": 10.0, "x2": -10.0})
-        t2 = m2.assign_treatment({"x1": 10.0, "x2": -10.0})
+        t1 = m.assign_treatment(np.array([10.0, -10.0]))
+        t2 = m2.assign_treatment(np.array([10.0, -10.0]))
         assert t1 == t2
 
     def test_to_dict_structure(self):
@@ -433,7 +437,7 @@ class TestBWDModel:
     def test_partial_fit_is_noop(self):
         m = BWDModel(treatment_labels=["A", "B"], D=2, seed=42)
         # Should not raise
-        m.partial_fit({"x1": 0.5, "x2": -0.3}, "A")
+        m.partial_fit(np.array([0.5, -0.3]), "A")
 
     def test_model_from_dict_dispatch(self):
         m = BWDModel(treatment_labels=["A", "B"], D=2, seed=42)
@@ -444,7 +448,7 @@ class TestBWDModel:
     def test_auto_expansion(self):
         m = BWDModel(treatment_labels=["A", "B"], D=2, seed=42)
         for i in range(50):
-            assert _label(m.assign_treatment({"x1": float(i % 5), "x2": float(-(i % 5))})) in (
+            assert _label(m.assign_treatment(np.array([float(i % 5), float(-(i % 5))]))) in (
                 "A",
                 "B",
             )
@@ -456,7 +460,7 @@ class TestBWDModel:
             q=[0.33, 0.33, 0.34],
             seed=42,
         )
-        probs = m.compute_treatment_probs({"x1": 0.5, "x2": -0.3})
+        probs = m.compute_treatment_probs(np.array([0.5, -0.3]))
         assert set(probs.keys()) == {"A", "B", "C"}
         assert sum(probs.values()) == pytest.approx(1.0)
 
@@ -468,13 +472,13 @@ class TestBWDModel:
             seed=123,
         )
         for i in range(10):
-            m.assign_treatment({"x1": float(i), "x2": float(-i)})
+            m.assign_treatment(np.array([float(i), float(-i)]))
 
         d = m.to_dict()
         m2 = BWDModel.from_dict(d)
 
-        t1 = m.assign_treatment({"x1": 5.0, "x2": -5.0})
-        t2 = m2.assign_treatment({"x1": 5.0, "x2": -5.0})
+        t1 = m.assign_treatment(np.array([5.0, -5.0]))
+        t2 = m2.assign_treatment(np.array([5.0, -5.0]))
         assert t1 == t2
 
 
@@ -503,7 +507,7 @@ class TestBWDMultiTreatmentLeafAllocation:
         m = BWDModel(treatment_labels=labels, D=2, seed=42)
         seen = set()
         for i in range(200):
-            seen.add(_label(m.assign_treatment({"x1": float(i), "x2": float(-i)})))
+            seen.add(_label(m.assign_treatment(np.array([float(i), float(-i)]))))
         assert seen == set(labels)
 
     @pytest.mark.parametrize("K", [3, 4, 5, 6, 7, 8])
@@ -516,7 +520,7 @@ class TestBWDMultiTreatmentLeafAllocation:
 
         counts = {label: 0 for label in labels}
         for _i in range(N):
-            x = {"x1": rng.standard_normal(), "x2": rng.standard_normal()}
+            x = np.array([rng.standard_normal(), rng.standard_normal()])
             counts[_label(m.assign_treatment(x))] += 1
 
         for label in labels:
@@ -540,7 +544,7 @@ class TestBWDMultiTreatmentLeafAllocation:
 
         counts = {label: 0 for label in labels}
         for _i in range(N):
-            x = {"x1": rng.standard_normal(), "x2": rng.standard_normal()}
+            x = np.array([rng.standard_normal(), rng.standard_normal()])
             counts[_label(m.assign_treatment(x))] += 1
 
         for j, label in enumerate(labels):
@@ -571,11 +575,10 @@ class TestBWDCovariateBalance:
         for seed in range(n_seeds):
             rng = np.random.default_rng(seed + 1000)
             xs = rng.standard_normal((N, D))
-            covariates = [{"x1": x[0], "x2": x[1], "x3": x[2]} for x in xs]
 
             # BWD assignments
             m = BWDModel(treatment_labels=["A", "B"], D=D, q=q, seed=seed)
-            bwd_labels = [_label(m.assign_treatment(c)) for c in covariates]
+            bwd_labels = [_label(m.assign_treatment(xs[i])) for i in range(N)]
             bwd_t = np.array([1.0 if t == "B" else 0.0 for t in bwd_labels])
             bwd_imb = np.linalg.norm(xs.T @ bwd_t - q * xs.sum(axis=0))
             bwd_imbalances.append(bwd_imb)
@@ -601,7 +604,7 @@ class TestBWDCovariateBalance:
         m = BWDModel(treatment_labels=["A", "B"], D=D, q=q, seed=0)
         count_b = 0
         for _i in range(N):
-            x = {"x1": rng.standard_normal(), "x2": rng.standard_normal()}
+            x = np.array([rng.standard_normal(), rng.standard_normal()])
             if _label(m.assign_treatment(x)) == "B":
                 count_b += 1
         freq = count_b / N
@@ -618,8 +621,8 @@ class TestBWDCovariateBalance:
         m2 = BWDModel(treatment_labels=["A", "B"], D=D, seed=42)
 
         for _ in range(N):
-            x1 = {"x1": rng1.standard_normal(), "x2": rng1.standard_normal()}
-            x2 = {"x1": rng2.standard_normal(), "x2": rng2.standard_normal()}
+            x1 = np.array([rng1.standard_normal(), rng1.standard_normal()])
+            x2 = np.array([rng2.standard_normal(), rng2.standard_normal()])
             assert m1.assign_treatment(x1) == m2.assign_treatment(x2)
 
     def test_multi_treatment_pairwise_balance(self):
@@ -634,8 +637,8 @@ class TestBWDCovariateBalance:
         xs = []
         treatments = []
         for _ in range(N):
-            x = {"x1": rng.standard_normal(), "x2": rng.standard_normal()}
-            xs.append([x["x1"], x["x2"]])
+            x = np.array([rng.standard_normal(), rng.standard_normal()])
+            xs.append(x)
             treatments.append(_label(m.assign_treatment(x)))
 
         xs_arr = np.array(xs)
@@ -657,7 +660,7 @@ class TestBWDCovariateBalance:
         """Zero-valued covariates do not cause errors."""
         m = BWDModel(treatment_labels=["A", "B"], D=2, seed=42)
         for _ in range(20):
-            assert _label(m.assign_treatment({"x1": 0.0, "x2": 0.0})) in ("A", "B")
+            assert _label(m.assign_treatment(np.array([0.0, 0.0]))) in ("A", "B")
 
     def test_phi_zero_is_pure_random(self):
         """With phi=0, BWD reduces to pure Bernoulli randomisation."""
@@ -669,7 +672,7 @@ class TestBWDCovariateBalance:
         m = BWDModel(treatment_labels=["A", "B"], D=D, q=q, phi=0.0, seed=0)
         count_b = 0
         for _ in range(N):
-            x = {"x1": rng.standard_normal(), "x2": rng.standard_normal()}
+            x = np.array([rng.standard_normal(), rng.standard_normal()])
             if _label(m.assign_treatment(x)) == "B":
                 count_b += 1
         freq = count_b / N
@@ -688,17 +691,17 @@ class TestTsallisInfModel:
     def test_train_requires_responses(self):
         m = TsallisInfModel(seed=42)
         with pytest.raises(ValueError, match="requires response data"):
-            m.train(covariates={}, treatments=["A", "B"])
+            m.train(covariates=np.empty((2, 0)), treatments=["A", "B"])
 
     def test_train_length_mismatch_raises(self):
         m = TsallisInfModel(seed=42)
         with pytest.raises(ValueError, match="length mismatch"):
-            m.train(covariates={}, treatments=["A", "B"], responses=[1])
+            m.train(covariates=np.empty((2, 0)), treatments=["A", "B"], responses=[1])
 
     def test_train_sets_state(self):
         m = TsallisInfModel(seed=42)
         m.train(
-            covariates={},
+            covariates=np.empty((4, 0)),
             treatments=["A", "B", "A", "B"],
             responses=[1, 0, 1, 0],
         )
@@ -710,44 +713,44 @@ class TestTsallisInfModel:
     def test_compute_probs_sums_to_one(self):
         m = TsallisInfModel(seed=42)
         m.train(
-            covariates={},
+            covariates=np.empty((4, 0)),
             treatments=["A", "B", "A", "B"],
             responses=[1, 0, 1, 0],
         )
-        probs = m.compute_treatment_probs({})
+        probs = m.compute_treatment_probs(np.array([]))
         assert sum(probs.values()) == pytest.approx(1.0, abs=1e-10)
 
     def test_compute_probs_untrained_raises(self):
         m = TsallisInfModel(treatment_labels=["A", "B"], seed=42)
         with pytest.raises(ValueError, match="trained"):
-            m.compute_treatment_probs({})
+            m.compute_treatment_probs(np.array([]))
 
     def test_compute_probs_all_positive(self):
         """Tsallis-INF provides implicit exploration: all probs > 0."""
         m = TsallisInfModel(treatment_labels=["A", "B"], seed=42)
         # Give A very good outcomes, B very bad
         for _ in range(20):
-            m.partial_fit({}, "A", response=1.0)
-            m.partial_fit({}, "B", response=0.0)
-        probs = m.compute_treatment_probs({})
+            m.partial_fit(np.array([]), "A", response=1.0)
+            m.partial_fit(np.array([]), "B", response=0.0)
+        probs = m.compute_treatment_probs(np.array([]))
         assert all(p > 0 for p in probs.values())
 
     def test_outcome_mode_reward(self):
         """In reward mode, arm with higher reward should get higher probability."""
         m = TsallisInfModel(treatment_labels=["A", "B"], outcome_mode="reward", seed=42)
         for _ in range(20):
-            m.partial_fit({}, "A", response=0.9)
-            m.partial_fit({}, "B", response=0.1)
-        probs = m.compute_treatment_probs({})
+            m.partial_fit(np.array([]), "A", response=0.9)
+            m.partial_fit(np.array([]), "B", response=0.1)
+        probs = m.compute_treatment_probs(np.array([]))
         assert probs["A"] > probs["B"]
 
     def test_outcome_mode_loss(self):
         """In loss mode, arm with lower loss should get higher probability."""
         m = TsallisInfModel(treatment_labels=["A", "B"], outcome_mode="loss", seed=42)
         for _ in range(20):
-            m.partial_fit({}, "A", response=0.1)
-            m.partial_fit({}, "B", response=0.9)
-        probs = m.compute_treatment_probs({})
+            m.partial_fit(np.array([]), "A", response=0.1)
+            m.partial_fit(np.array([]), "B", response=0.9)
+        probs = m.compute_treatment_probs(np.array([]))
         assert probs["A"] > probs["B"]
 
     def test_outcome_mode_invalid_raises(self):
@@ -757,7 +760,7 @@ class TestTsallisInfModel:
     def test_metadata_after_training(self):
         m = TsallisInfModel(seed=42)
         m.train(
-            covariates={},
+            covariates=np.empty((4, 0)),
             treatments=["A", "B", "A", "B"],
             responses=[1, 0, 1, 0],
         )
@@ -770,7 +773,7 @@ class TestTsallisInfModel:
     def test_to_dict_from_dict_roundtrip(self):
         m = TsallisInfModel(seed=42)
         m.train(
-            covariates={},
+            covariates=np.empty((4, 0)),
             treatments=["A", "B", "A", "B"],
             responses=[1, 0, 1, 0],
         )
@@ -783,7 +786,7 @@ class TestTsallisInfModel:
 
     def test_to_dict_structure(self):
         m = TsallisInfModel(treatment_labels=["A", "B"], seed=42)
-        m.partial_fit({}, "A", response=0.5)
+        m.partial_fit(np.array([]), "A", response=0.5)
         d = m.to_dict()
         assert d["version"] == "1.0"
         assert d["class"] == "TsallisInfModel"
@@ -795,14 +798,14 @@ class TestTsallisInfModel:
         """After roundtrip, both instances produce identical probabilities."""
         m = TsallisInfModel(treatment_labels=["A", "B"], seed=42)
         for _ in range(10):
-            m.partial_fit({}, "A", response=0.8)
-            m.partial_fit({}, "B", response=0.3)
+            m.partial_fit(np.array([]), "A", response=0.8)
+            m.partial_fit(np.array([]), "B", response=0.3)
 
         d = m.to_dict()
         m2 = TsallisInfModel.from_dict(d)
 
-        p1 = m.compute_treatment_probs({})
-        p2 = m2.compute_treatment_probs({})
+        p1 = m.compute_treatment_probs(np.array([]))
+        p2 = m2.compute_treatment_probs(np.array([]))
         assert p1 == pytest.approx(p2)
 
     def test_from_dict_wrong_class_raises(self):
@@ -811,44 +814,44 @@ class TestTsallisInfModel:
 
     def test_partial_fit(self):
         m = TsallisInfModel(treatment_labels=["A", "B"], seed=42)
-        m.partial_fit({}, "A", response=1.0)
+        m.partial_fit(np.array([]), "A", response=1.0)
         assert m.is_trained()
         assert m.t == 1
 
     def test_partial_fit_requires_response(self):
         m = TsallisInfModel(treatment_labels=["A", "B"], seed=42)
         with pytest.raises(ValueError, match="requires a response"):
-            m.partial_fit({}, "A")
+            m.partial_fit(np.array([]), "A")
 
     def test_partial_fit_discovers_new_arm(self):
         m = TsallisInfModel(treatment_labels=["A", "B"], seed=42)
-        m.partial_fit({}, "A", response=0.5)
-        m.partial_fit({}, "C", response=0.5)  # new arm
+        m.partial_fit(np.array([]), "A", response=0.5)
+        m.partial_fit(np.array([]), "C", response=0.5)  # new arm
         assert "C" in m.treatment_labels
         assert "C" in m.cumulative_losses
 
     def test_three_treatments(self):
         m = TsallisInfModel(seed=42)
         m.train(
-            covariates={},
+            covariates=np.empty((6, 0)),
             treatments=["A", "B", "C", "A", "B", "C"],
             responses=[1, 0.5, 0, 1, 0.5, 0],
         )
         assert len(m.treatment_labels) == 3
-        probs = m.compute_treatment_probs({})
+        probs = m.compute_treatment_probs(np.array([]))
         assert len(probs) == 3
         assert sum(probs.values()) == pytest.approx(1.0, abs=1e-10)
 
     def test_assign_treatment(self):
         m = TsallisInfModel(treatment_labels=["A", "B"], seed=42)
-        m.partial_fit({}, "A", response=0.5)
-        result = m.assign_treatment({})
+        m.partial_fit(np.array([]), "A", response=0.5)
+        result = m.assign_treatment(np.array([]))
         assert isinstance(result, DiscreteAssignment)
         assert result.label in ("A", "B")
 
     def test_model_from_dict_dispatch(self):
         m = TsallisInfModel(treatment_labels=["A", "B"], seed=42)
-        m.partial_fit({}, "A", response=0.5)
+        m.partial_fit(np.array([]), "A", response=0.5)
         d = m.to_dict()
         restored = model_from_dict(d)
         assert isinstance(restored, TsallisInfModel)
@@ -857,10 +860,10 @@ class TestTsallisInfModel:
         """Before any asymmetric feedback, probabilities are uniform."""
         m = TsallisInfModel(treatment_labels=["A", "B", "C"], seed=42)
         # One round of equal feedback per arm
-        m.partial_fit({}, "A", response=0.5)
-        m.partial_fit({}, "B", response=0.5)
-        m.partial_fit({}, "C", response=0.5)
-        probs = m.compute_treatment_probs({})
+        m.partial_fit(np.array([]), "A", response=0.5)
+        m.partial_fit(np.array([]), "B", response=0.5)
+        m.partial_fit(np.array([]), "C", response=0.5)
+        probs = m.compute_treatment_probs(np.array([]))
         # All arms got the same loss, but due to importance weighting, the
         # cumulative losses differ slightly.  Still, probs should be roughly uniform.
         for p in probs.values():
@@ -877,7 +880,7 @@ class TestTsallisInfModel:
         )
         # A gets max reward (10), B gets min reward (0)
         for _ in range(20):
-            m.partial_fit({}, "A", response=10.0)
-            m.partial_fit({}, "B", response=0.0)
-        probs = m.compute_treatment_probs({})
+            m.partial_fit(np.array([]), "A", response=10.0)
+            m.partial_fit(np.array([]), "B", response=0.0)
+        probs = m.compute_treatment_probs(np.array([]))
         assert probs["A"] > probs["B"]

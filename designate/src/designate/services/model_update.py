@@ -11,6 +11,11 @@ from designate.db.base import DatabaseBackend, Predicate
 from designate.models import get_model_class
 from designate.models.base import UpdateSemantics
 from designate.models.serialization import deserialize_model, serialize_model
+from designate.preprocessing import (
+    covariates_batch_to_array,
+    covariates_to_array,
+    get_feature_order,
+)
 from designate.storage.base import StorageBackend
 from designate.types import TrainingData
 
@@ -39,6 +44,7 @@ class ModelUpdateService:
         self._config = config
         self._db = db
         self._storage = storage
+        self._feature_order: list[str] = get_feature_order(config)
 
     def train(self) -> str:
         """Full retrain: query training data, train model, save to storage.
@@ -93,7 +99,7 @@ class ModelUpdateService:
             msg = "No training data available"
             raise RuntimeError(msg)
 
-        covariates, treatments, responses = _prepare_training_data(rows)
+        covariates, treatments, responses = _prepare_training_data(rows, self._feature_order)
 
         model = model_cls(**self._config.model.hyperparameters)
         model.train(covariates=covariates, treatments=treatments, responses=responses)
@@ -183,9 +189,9 @@ class ModelUpdateService:
         # Try incremental update via partial_fit
         try:
             for row in rows:
-                processed = row["processed_data"]
+                covariates_array = covariates_to_array(row["processed_data"], self._feature_order)
                 model.partial_fit(
-                    covariates=processed,
+                    covariates=covariates_array,
                     treatment=row.get("treatment", "unknown"),
                     response=row.get("response"),
                 )
@@ -218,25 +224,21 @@ class ModelUpdateService:
 
 def _prepare_training_data(
     rows: list[dict[str, Any]],
+    feature_order: list[str],
 ) -> TrainingData:
     """Convert query rows into the format expected by model.train().
+
+    Covariates are returned as a 2-D numpy array of shape ``(N, D)`` using
+    the canonical *feature_order* for column ordering.
 
     Returns ``responses=None`` when the rows do not contain a ``response``
     field (e.g. assignment-time models that train without outcome data).
     """
-    covariates: dict[str, list[float]] = {}
-    treatments: list[str] = []
-    responses: list[float] = []
+    processed_dicts = [row["processed_data"] for row in rows]
+    covariates = covariates_batch_to_array(processed_dicts, feature_order)
+
+    treatments: list[str] = [row["treatment"] for row in rows]
     has_responses = bool(rows) and "response" in rows[0]
+    responses: list[float] | None = [row["response"] for row in rows] if has_responses else None
 
-    for row in rows:
-        processed = row["processed_data"]
-
-        for key, value in processed.items():
-            covariates.setdefault(key, []).append(value)
-
-        treatments.append(row["treatment"])
-        if has_responses:
-            responses.append(row["response"])
-
-    return TrainingData(covariates, treatments, responses if has_responses else None)
+    return TrainingData(covariates, treatments, responses)

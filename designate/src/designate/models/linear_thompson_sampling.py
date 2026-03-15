@@ -70,7 +70,6 @@ class LinearThompsonSamplingModel(BaseModel):
         outcome_max: float = 1.0,
         n_mc: int = 1000,
         seed: int | None = None,
-        feature_names: list[str] | None = None,
     ):
         super().__init__()
         self.D = D
@@ -84,7 +83,6 @@ class LinearThompsonSamplingModel(BaseModel):
         self._rng = np.random.default_rng(seed)
 
         self.treatment_labels: list[str] = treatment_labels or []
-        self.feature_names: list[str] | None = list(feature_names) if feature_names else None
         self._B: dict[str, np.ndarray] = {}
         self._f: dict[str, np.ndarray] = {}
         self._L: dict[str, np.ndarray] = {}  # cached Cholesky: L Lᵀ = B
@@ -131,34 +129,10 @@ class LinearThompsonSamplingModel(BaseModel):
                 self._f[arm] = np.zeros(d)
                 self._L[arm] = sqrt_lam * np.eye(d)
 
-    def _covariates_to_array(self, covariates: Covariates) -> np.ndarray:
-        """Convert a covariate dict to a numpy array with consistent ordering.
-
-        On the first call, captures ``feature_names`` from the dict keys
-        (sorted) and infers ``D`` if it was not provided at construction.
-        """
-        if self.feature_names is None:
-            self.feature_names = sorted(covariates.keys())
-            if self.D is None:
-                self.D = len(self.feature_names)
-            elif len(self.feature_names) != self.D:
-                msg = (
-                    f"Expected {self.D} covariates but got "
-                    f"{len(self.feature_names)}: {self.feature_names}"
-                )
-                raise ValueError(msg)
-        else:
-            incoming = set(covariates.keys())
-            expected = set(self.feature_names)
-            if incoming != expected:
-                msg = (
-                    f"Covariate keys mismatch: expected {sorted(expected)}, got {sorted(incoming)}"
-                )
-                raise ValueError(msg)
-
-        x = np.array([covariates[k] for k in self.feature_names], dtype=float)
+    def _expand_x(self, x: np.ndarray) -> np.ndarray:
+        """Optionally prepend intercept to the covariate vector."""
         if self.intercept:
-            x = np.concatenate(([1.0], x))
+            return np.concatenate(([1.0], x))
         return x
 
     def _rescale(self, y: float) -> float:
@@ -173,7 +147,6 @@ class LinearThompsonSamplingModel(BaseModel):
         self.metadata.model_type = "LinearThompsonSampling"
         self.metadata.trained_at = datetime.now(UTC)
         self.metadata.n_features = self.D
-        self.metadata.feature_names = self.feature_names
         self.metadata.hyperparameters = {
             "alpha": self.alpha,
             "lam": self.lam,
@@ -193,7 +166,13 @@ class LinearThompsonSamplingModel(BaseModel):
         responses: list[float] | None = None,
         **kwargs: Any,
     ) -> None:
-        """Batch-train by replaying observations sequentially via ``partial_fit``."""
+        """Batch-train by replaying observations sequentially via ``partial_fit``.
+
+        Args:
+            covariates: 2-D float array of shape ``(N, D)``.
+            treatments: Treatment label per participant.
+            responses: Outcome per participant (required).
+        """
         if responses is None:
             msg = "LinearThompsonSamplingModel requires response data for training"
             raise ValueError(msg)
@@ -209,8 +188,11 @@ class LinearThompsonSamplingModel(BaseModel):
             else:
                 self.treatment_labels = labels
 
+        # Infer D from array shape if not set
+        if self.D is None and covariates.size > 0:
+            self.D = covariates.shape[1]
+
         # Reset state
-        self.feature_names = None
         self._B = {}
         self._f = {}
         self._L = {}
@@ -218,12 +200,9 @@ class LinearThompsonSamplingModel(BaseModel):
         if self.D is not None:
             self._init_arms(self.treatment_labels)
 
-        # Build per-participant covariate dicts from the batch format
         n = len(treatments)
-        feature_keys = sorted(covariates.keys())
         for i in range(n):
-            cov_i = {k: covariates[k][i] for k in feature_keys}
-            self.partial_fit(cov_i, treatments[i], responses[i])
+            self.partial_fit(covariates[i], treatments[i], responses[i])
 
         self._update_metadata(n)
         self._is_trained = True
@@ -240,7 +219,12 @@ class LinearThompsonSamplingModel(BaseModel):
             raise ValueError(msg)
 
         treatment = str(treatment)
-        x = self._covariates_to_array(covariates)
+
+        # Infer D from array shape if not set
+        if self.D is None:
+            self.D = len(covariates)
+
+        x = self._expand_x(covariates)
 
         # Auto-init arms if needed
         if not self.treatment_labels:
@@ -283,7 +267,7 @@ class LinearThompsonSamplingModel(BaseModel):
         if K == 1:
             return {self.treatment_labels[0]: 1.0}
 
-        x = self._covariates_to_array(processed_covariates)
+        x = self._expand_x(processed_covariates)
         d = len(x)
 
         # Pre-compute posterior mean μ̂_a = B_a⁻¹ f_a  via cached Cholesky L_a.
@@ -342,7 +326,6 @@ class LinearThompsonSamplingModel(BaseModel):
             "state": {
                 "B": {arm: self._B[arm].tolist() for arm in self.treatment_labels},
                 "f": {arm: self._f[arm].tolist() for arm in self.treatment_labels},
-                "feature_names": self.feature_names,
                 "t": self.t,
                 "is_trained": self._is_trained,
                 "n_training_samples": self.metadata.n_training_samples,
@@ -371,7 +354,6 @@ class LinearThompsonSamplingModel(BaseModel):
         )
 
         state = data["state"]
-        instance.feature_names = state["feature_names"]
         instance.t = state["t"]
         instance._is_trained = state["is_trained"]
         instance._B = {arm: np.array(v) for arm, v in state["B"].items()}
@@ -384,7 +366,6 @@ class LinearThompsonSamplingModel(BaseModel):
         instance.metadata.treatment_labels = instance.treatment_labels
         instance.metadata.model_type = "LinearThompsonSampling"
         instance.metadata.n_features = instance.D
-        instance.metadata.feature_names = instance.feature_names
         instance.metadata.hyperparameters = {
             "alpha": instance.alpha,
             "lam": instance.lam,
