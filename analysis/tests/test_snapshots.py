@@ -43,7 +43,7 @@ def _make_mock_dolt():
     # Configure the psycopg mock that postgres.py actually references.  When
     # another test module (test_db_dolt.py) imports first, postgres.py's
     # module-level psycopg is bound to *that* module's mock, not ours.
-    _pg_mod.psycopg.connect.return_value = mock_conn
+    _pg_mod.psycopg.connect.return_value = mock_conn  # type: ignore[union-attribute]
 
     backend = DoltBackend(
         "host=localhost dbname=test",
