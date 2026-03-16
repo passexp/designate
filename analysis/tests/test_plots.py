@@ -27,7 +27,9 @@ class TestPlotStateTimeline:
 
         ax = plot_state_timeline(df)
 
-        legend_labels = [t.get_text() for t in ax.get_legend().get_texts()]
+        legend = ax.get_legend()
+        assert legend is not None
+        legend_labels = [t.get_text() for t in legend.get_texts()]
         assert "A" in legend_labels
         assert "B" in legend_labels
 
