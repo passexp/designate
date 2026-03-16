@@ -186,6 +186,8 @@ class Pipeline(Normalizer):
             Winsorizer,
         )
         from .hashing import FeatureHasher
+        from .onehot import OneHotEncoder
+        from .ordinal import OrdinalEncoder
 
         class_map = {
             "MinMaxScaler": MinMaxScaler,
@@ -194,6 +196,8 @@ class Pipeline(Normalizer):
             "Winsorizer": Winsorizer,
             "QuantileTransformer": QuantileTransformer,
             "FeatureHasher": FeatureHasher,
+            "OneHotEncoder": OneHotEncoder,
+            "OrdinalEncoder": OrdinalEncoder,
             "Pipeline": cls,
         }
 

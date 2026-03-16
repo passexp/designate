@@ -80,15 +80,70 @@ covariates:
 
 **Use when:** The variable is heavily skewed or has a non-standard distribution. Quantile transformation produces approximately uniform or Gaussian marginals.
 
+## Categorical Encoding
+
+Categorical covariates are encoded into numeric features using one of three strategies, all backed by encoders in [onorm](https://passexp.github.io/onorm/). Choose based on whether categories are known in advance and their cardinality.
+
+| Encoding | Config key | onorm class | Best for |
+|----------|-----------|-------------|----------|
+| One-Hot | `onehot` | `OneHotEncoder` | Known categories, low cardinality (< ~20) |
+| Ordinal | `ordinal` | `OrdinalEncoder` | Known categories with natural ordering |
+| Hashing | `hashing` | `FeatureHasher` | Unknown/open-ended categories, high cardinality |
+
+### One-Hot Encoding
+
+Creates a binary column for each allowed value. Requires `allowed_values` to be specified.
+
+```yaml
+covariates:
+  region:
+    type: categorical
+    validation:
+      allowed_values: [north, south, east, west]
+    encoding: onehot
+```
+
+**Use when:** Categories are known in advance and few. Produces exact, interpretable binary features. Each category gets its own column (e.g., `region_north`, `region_south`, ...).
+
+### Ordinal Encoding
+
+Maps each category to its position index in `allowed_values`. Compact single-column output.
+
+```yaml
+covariates:
+  severity:
+    type: categorical
+    validation:
+      allowed_values: [mild, moderate, severe]
+    encoding: ordinal
+```
+
+**Use when:** Categories have a natural order (e.g., severity levels, education levels). The ordering in `allowed_values` determines the numeric mapping: mild → 0, moderate → 1, severe → 2.
+
+### Hashing Encoding
+
+Maps category values to a fixed-size numeric vector using the [hashing trick](https://en.wikipedia.org/wiki/Feature_hashing). No `allowed_values` required — works with any string value.
+
+```yaml
+covariates:
+  user_segment:
+    type: categorical
+    encoding: hashing
+    hashing:
+      n_features_out: 64    # output dimensionality (default 32)
+```
+
+**Use when:** Categories are open-ended or high-cardinality (e.g., user IDs, browser types, free-text tags). The output dimensionality is fixed regardless of how many distinct categories appear. Trade-off: hash collisions can occur, and individual features are not directly interpretable.
+
 ## Which Normalizers Apply Where
 
-Normalization is only available for `numeric` and `integer` covariates. Categorical and boolean covariates are not normalized (categorical covariates can be encoded via `onehot` or `ordinal` encoding instead).
+Normalization is available for `numeric` and `integer` covariates. Categorical covariates use encoding instead of normalization, and boolean covariates are converted to 0/1 floats.
 
 | Covariate type | Normalization | Encoding |
 |----------------|:------------:|:--------:|
 | `numeric` | Yes | No |
 | `integer` | Yes | No |
-| `categorical` | No | `onehot`, `ordinal` |
+| `categorical` | No | `onehot`, `ordinal`, `hashing` |
 | `boolean` | No | No |
 
 ## Normalization and BWD

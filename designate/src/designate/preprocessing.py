@@ -12,13 +12,23 @@ from designate.config.schema import (
     CovariateType,
     Encoding,
     ExperimentConfig,
+    HashingConfig,
     MinMaxStep,
     Normalization,
     QuantileStep,
     StandardStep,
     WinsorizeStep,
 )
-from onorm import MinMaxScaler, Pipeline, QuantileTransformer, StandardScaler, Winsorizer
+from onorm import (
+    FeatureHasher,
+    MinMaxScaler,
+    OneHotEncoder,
+    OrdinalEncoder,
+    Pipeline,
+    QuantileTransformer,
+    StandardScaler,
+    Winsorizer,
+)
 
 __all__ = [
     "build_normalizers",
@@ -244,7 +254,7 @@ def _encode_categorical(
     value: Any,
     cov_cfg: CovariateConfig,
 ) -> dict[str, float]:
-    """One-hot or ordinal encode a categorical covariate."""
+    """One-hot, ordinal, or hashing encode a categorical covariate."""
     value_str = str(value)
 
     # Validate against allowed values if specified
@@ -263,6 +273,9 @@ def _encode_categorical(
 
     encoding = cov_cfg.encoding or Encoding.ONEHOT
 
+    if encoding == Encoding.HASHING:
+        return _encode_hashing(name, value_str, cov_cfg)
+
     if encoding == Encoding.ONEHOT:
         if cov_cfg.validation is None:
             msg = (
@@ -276,9 +289,11 @@ def _encode_categorical(
             msg = f"Expected CategoricalValidation for categorical covariate {name!r}"
             raise ValueError(msg)
 
-        return {
-            f"{name}_{cat}": float(value_str == cat) for cat in cov_cfg.validation.allowed_values
-        }
+        allowed = cov_cfg.validation.allowed_values
+        idx = allowed.index(value_str)
+        encoder = OneHotEncoder(n_categories=len(allowed))
+        encoded = encoder.transform(np.array([float(idx)]))
+        return {f"{name}_{cat}": encoded[i] for i, cat in enumerate(allowed)}
 
     # ordinal
     if cov_cfg.validation is None or not hasattr(cov_cfg.validation, "allowed_values"):
@@ -289,7 +304,31 @@ def _encode_categorical(
     if not isinstance(cov_cfg.validation, CategoricalValidation):
         msg = f"Expected CategoricalValidation for categorical covariate {name!r}"
         raise ValueError(msg)
-    return {name: float(cov_cfg.validation.allowed_values.index(value_str))}
+    allowed = cov_cfg.validation.allowed_values
+    idx = allowed.index(value_str)
+    encoder = OrdinalEncoder(n_categories=len(allowed))
+    encoded = encoder.transform(np.array([float(idx)]))
+    return {name: encoded[0]}
+
+
+def _encode_hashing(
+    name: str,
+    value_str: str,
+    cov_cfg: CovariateConfig,
+) -> dict[str, float]:
+    """Hash-encode a categorical covariate using FeatureHasher.
+
+    Uses a deterministic hash of the string value to produce a fixed-size
+    numeric vector.  No ``allowed_values`` are required.
+    """
+    hashing_cfg = cov_cfg.hashing or HashingConfig()
+    n_out = hashing_cfg.n_features_out
+
+    # Use Python's deterministic hash to map string → integer, then hash via FeatureHasher
+    cat_int = int.from_bytes(value_str.encode("utf-8"), "big") % (2**31)
+    hasher = FeatureHasher(n_dim=1, n_features_out=n_out, categorical=[0])
+    hashed = hasher.transform(np.array([float(cat_int)]))
+    return {f"{name}_hash_{i}": hashed[i] for i in range(n_out)}
 
 
 # ── Feature ordering & dict→array conversion ─────────────────────────
@@ -313,6 +352,10 @@ def get_feature_order(config: ExperimentConfig) -> list[str]:
     for name, cov_cfg in config.covariates.items():
         if cov_cfg.type == CovariateType.CATEGORICAL:
             encoding = cov_cfg.encoding or Encoding.ONEHOT
+            if encoding == Encoding.HASHING:
+                hashing_cfg = cov_cfg.hashing or HashingConfig()
+                names.extend(f"{name}_hash_{i}" for i in range(hashing_cfg.n_features_out))
+                continue
             if encoding == Encoding.ONEHOT and cov_cfg.validation is not None:
                 from designate.config.schema import CategoricalValidation
 

@@ -44,6 +44,7 @@ class Encoding(StrEnum):
 
     ONEHOT = "onehot"
     ORDINAL = "ordinal"
+    HASHING = "hashing"
 
 
 class TreatmentStructure(StrEnum):
@@ -143,6 +144,17 @@ class NormalizationConfig(BaseModel):
         return self
 
 
+class HashingConfig(BaseModel):
+    """Configuration for feature hashing encoding.
+
+    Controls the output dimensionality of the hashing encoder.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    n_features_out: int = Field(default=32, ge=1)
+
+
 class CovariateConfig(BaseModel):
     """Configuration for a single covariate."""
 
@@ -152,6 +164,7 @@ class CovariateConfig(BaseModel):
     validation: NumericValidation | CategoricalValidation | None = None
     normalization: NormalizationConfig | None = None
     encoding: Encoding | None = None
+    hashing: HashingConfig | None = None
 
     @model_validator(mode="after")
     def check_validation_type(self) -> CovariateConfig:
@@ -174,6 +187,9 @@ class CovariateConfig(BaseModel):
             CovariateType.INTEGER,
         ):
             msg = f"Normalization only applies to numeric/integer covariates, got type={self.type}"
+            raise ValueError(msg)
+        if self.hashing is not None and self.encoding != Encoding.HASHING:
+            msg = "hashing config is only valid with encoding='hashing'"
             raise ValueError(msg)
         return self
 
