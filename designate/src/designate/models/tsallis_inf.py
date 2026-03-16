@@ -204,7 +204,7 @@ class TsallisInfModel(BaseModel):
         self.t = 0
 
         for t, r in zip(treatments, responses, strict=True):
-            self.partial_fit(covariates={}, treatment=t, response=r)
+            self.partial_fit(covariates=np.empty(0), treatment=t, response=r)
 
         self._update_metadata(len(treatments))
         self._is_trained = True

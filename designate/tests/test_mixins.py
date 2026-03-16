@@ -11,7 +11,10 @@ from designate.models import model_from_dict, register_model
 from designate.models.base import BaseModel
 from designate.models.mixins import BootstrapTSMixin, EpsGreedyMixin, JoblibMixin
 from designate.models.serialization import deserialize_model, peek_envelope, serialize_model
-from designate.types import DiscreteAssignment
+from designate.types import Covariates, CovariatesBatch, DiscreteAssignment, Response
+
+_EMPTY_COV = np.empty(0)
+"""Empty 1-D covariate array for covariate-free model tests."""
 
 joblib = pytest.importorskip("joblib")
 
@@ -29,10 +32,16 @@ class _ScoreOnlyModel(EpsGreedyMixin, BaseModel):
         self._scores: dict[str, float] = {t: 0.0 for t in treatment_labels}
         self._is_trained = True
 
-    def score_treatments(self, processed_covariates: dict[str, Any]) -> dict[str, float]:
+    def score_treatments(self, processed_covariates: Covariates) -> dict[str, float]:
         return dict(self._scores)
 
-    def train(self, covariates, treatments, responses=None, **kwargs):
+    def train(
+        self,
+        covariates: CovariatesBatch,
+        treatments: list[str],
+        responses: list[float] | None = None,
+        **kwargs: Any,
+    ) -> None:
         self._is_trained = True
 
     def to_dict(self) -> dict[str, Any]:
@@ -71,10 +80,16 @@ class _JoblibOnlyModel(JoblibMixin, BaseModel):
         self._inner = probs or {t: 1.0 / n for t in self._treatment_labels}
         self._is_trained = True
 
-    def compute_treatment_probs(self, processed_covariates: dict[str, Any]) -> dict[str, float]:
+    def compute_treatment_probs(self, processed_covariates: Covariates) -> dict[str, float]:
         return dict(self._inner)
 
-    def train(self, covariates, treatments, responses=None, **kwargs):
+    def train(
+        self,
+        covariates: CovariatesBatch,
+        treatments: list[str],
+        responses: list[float] | None = None,
+        **kwargs: Any,
+    ) -> None:
         raise NotImplementedError("Pre-trained model")
 
     def get_config(self) -> dict[str, Any]:
@@ -98,10 +113,16 @@ class _ComposedModel(JoblibMixin, EpsGreedyMixin, BaseModel):
         # Simple linear weights per treatment — the "model"
         self._weights: dict[str, float] = {t: 0.0 for t in self._treatment_labels}
 
-    def score_treatments(self, processed_covariates: dict[str, Any]) -> dict[str, float]:
+    def score_treatments(self, processed_covariates: Covariates) -> dict[str, float]:
         return dict(self._weights)
 
-    def train(self, covariates, treatments, responses=None, **kwargs):
+    def train(
+        self,
+        covariates: CovariatesBatch,
+        treatments: list[str],
+        responses: list[float] | None = None,
+        **kwargs: Any,
+    ) -> None:
         if responses is None:
             raise ValueError("requires responses")
         for t, r in zip(treatments, responses, strict=True):
@@ -128,11 +149,17 @@ class _CustomStateModel(JoblibMixin, BaseModel):
         self._data: list[float] = []
         self._is_trained = True
 
-    def compute_treatment_probs(self, processed_covariates: dict[str, Any]) -> dict[str, float]:
+    def compute_treatment_probs(self, processed_covariates: Covariates) -> dict[str, float]:
         n = len(self._treatment_labels)
         return {t: 1.0 / n for t in self._treatment_labels}
 
-    def train(self, covariates, treatments, responses=None, **kwargs):
+    def train(
+        self,
+        covariates: CovariatesBatch,
+        treatments: list[str],
+        responses: list[float] | None = None,
+        **kwargs: Any,
+    ) -> None:
         pass
 
     def get_config(self) -> dict[str, Any]:
@@ -189,9 +216,7 @@ class _BootstrapBetaModel(BootstrapTSMixin, BaseModel):
             {t: self.prior_beta for t in self.treatment_labels} for _ in range(self.n_replicas)
         ]
 
-    def score_replica(
-        self, processed_covariates: dict[str, Any], replica_idx: int
-    ) -> dict[str, float]:
+    def score_replica(self, processed_covariates: Covariates, replica_idx: int) -> dict[str, float]:
         alphas = self._alphas[replica_idx]
         betas = self._betas[replica_idx]
         return {t: alphas[t] / (alphas[t] + betas[t]) for t in self.treatment_labels}
@@ -199,11 +224,13 @@ class _BootstrapBetaModel(BootstrapTSMixin, BaseModel):
     def update_replica(
         self,
         replica_idx: int,
-        covariates: dict[str, Any],
+        covariates: Covariates,
         treatment: str,
-        response: Any,
+        response: Response,
         weight: float,
     ) -> None:
+        if response is None:
+            return
         r = self._rescale(float(response))
         r = max(0.0, min(1.0, r))
         self._alphas[replica_idx][treatment] += weight * r
@@ -257,7 +284,7 @@ class TestEpsGreedyMixin:
         m = _ScoreOnlyModel(treatment_labels=["A", "B", "C"], epsilon=0.3)
         m._scores = {"A": 1.0, "B": 5.0, "C": 2.0}
 
-        probs = m.compute_treatment_probs({})
+        probs = m.compute_treatment_probs(_EMPTY_COV)
 
         assert probs["B"] == pytest.approx(0.7 + 0.3 / 3)  # (1-eps) + eps/K
         assert probs["A"] == pytest.approx(0.3 / 3)
@@ -268,7 +295,7 @@ class TestEpsGreedyMixin:
         m = _ScoreOnlyModel(treatment_labels=["A", "B"], epsilon=0.0)
         m._scores = {"A": 3.0, "B": 1.0}
 
-        probs = m.compute_treatment_probs({})
+        probs = m.compute_treatment_probs(_EMPTY_COV)
 
         assert probs["A"] == pytest.approx(1.0)
         assert probs["B"] == pytest.approx(0.0)
@@ -277,7 +304,7 @@ class TestEpsGreedyMixin:
         m = _ScoreOnlyModel(treatment_labels=["A", "B", "C"], epsilon=1.0)
         m._scores = {"A": 100.0, "B": 0.0, "C": 0.0}
 
-        probs = m.compute_treatment_probs({})
+        probs = m.compute_treatment_probs(_EMPTY_COV)
 
         # epsilon=1 → all arms get eps/K = 1/3, best also gets 1-eps=0
         for p in probs.values():
@@ -287,7 +314,7 @@ class TestEpsGreedyMixin:
         m = _ScoreOnlyModel(treatment_labels=["A", "B"], epsilon=0.2)
         m._scores = {"A": 10.0, "B": 10.0}
 
-        probs = m.compute_treatment_probs({})
+        probs = m.compute_treatment_probs(_EMPTY_COV)
 
         # With tied scores, max() picks the first one — but both get explored
         assert sum(probs.values()) == pytest.approx(1.0)
@@ -297,7 +324,7 @@ class TestEpsGreedyMixin:
         m = _ScoreOnlyModel(treatment_labels=["A", "B", "C", "D"], epsilon=0.4)
         m._scores = {"A": 0.1, "B": 0.9, "C": 0.5, "D": 0.3}
 
-        probs = m.compute_treatment_probs({})
+        probs = m.compute_treatment_probs(_EMPTY_COV)
         assert sum(probs.values()) == pytest.approx(1.0)
 
     def test_empty_scores_raises(self):
@@ -305,13 +332,13 @@ class TestEpsGreedyMixin:
         m._scores = {}  # Force empty
 
         with pytest.raises(ValueError, match="empty"):
-            m.compute_treatment_probs({})
+            m.compute_treatment_probs(_EMPTY_COV)
 
     def test_assign_treatment_returns_discrete(self):
         m = _ScoreOnlyModel(treatment_labels=["A", "B"], epsilon=0.5)
         m._scores = {"A": 1.0, "B": 0.0}
 
-        result = m.assign_treatment({})
+        result = m.assign_treatment(_EMPTY_COV)
         assert isinstance(result, DiscreteAssignment)
         assert result.label in ("A", "B")
 
@@ -326,28 +353,28 @@ class TestBootstrapTSMixin:
         # compute_treatment_probs itself doesn't check _is_trained (BaseModel does
         # via assign_treatment), but we verify the mixin still produces valid output
         # even when priors are uniform.
-        probs = m.compute_treatment_probs({})
+        probs = m.compute_treatment_probs(_EMPTY_COV)
         assert sum(probs.values()) == pytest.approx(1.0)
 
     def test_probs_sum_to_one(self):
         m = _BootstrapBetaModel(treatment_labels=["A", "B", "C"], seed=42)
         m.train(
-            covariates={},
+            covariates=np.empty((5, 0)),
             treatments=["A", "B", "C", "A", "B"],
             responses=[1.0, 0.5, 0.2, 0.8, 0.6],
         )
-        probs = m.compute_treatment_probs({})
+        probs = m.compute_treatment_probs(_EMPTY_COV)
         assert sum(probs.values()) == pytest.approx(1.0)
         assert set(probs.keys()) == {"A", "B", "C"}
 
     def test_all_arms_present_in_probs(self):
         m = _BootstrapBetaModel(treatment_labels=["A", "B", "C"], seed=7)
         m.train(
-            covariates={},
+            covariates=np.empty((3, 0)),
             treatments=["A", "A", "A"],
             responses=[1.0, 1.0, 1.0],
         )
-        probs = m.compute_treatment_probs({})
+        probs = m.compute_treatment_probs(_EMPTY_COV)
         # All arms must appear, even those never observed (they keep priors)
         assert set(probs.keys()) == {"A", "B", "C"}
 
@@ -356,11 +383,11 @@ class TestBootstrapTSMixin:
         m = _BootstrapBetaModel(treatment_labels=["A", "B"], n_replicas=200, seed=1)
         # A always gets reward 1.0, B always gets 0.0
         m.train(
-            covariates={},
+            covariates=np.empty((40, 0)),
             treatments=["A", "B"] * 20,
             responses=[1.0, 0.0] * 20,
         )
-        probs = m.compute_treatment_probs({})
+        probs = m.compute_treatment_probs(_EMPTY_COV)
         assert probs["A"] > probs["B"]
         assert probs["A"] > 0.8  # Should be dominant
 
@@ -368,7 +395,7 @@ class TestBootstrapTSMixin:
         m = _BootstrapBetaModel(treatment_labels=["A", "B"], n_replicas=10, seed=0)
         assert m.metadata.n_training_samples == 0
 
-        m.partial_fit({}, "A", 1.0)
+        m.partial_fit(_EMPTY_COV, "A", 1.0)
         assert m.metadata.n_training_samples == 1
         assert m._is_trained
 
@@ -379,7 +406,7 @@ class TestBootstrapTSMixin:
     def test_partial_fit_gamma_weights_differ_across_replicas(self):
         """Each replica should receive a different Gamma(1,1) weight."""
         m = _BootstrapBetaModel(treatment_labels=["A", "B"], n_replicas=50, seed=99)
-        m.partial_fit({}, "A", 1.0)
+        m.partial_fit(_EMPTY_COV, "A", 1.0)
 
         # The alpha increments should differ across replicas (not all identical)
         increments = [m._alphas[b]["A"] - m.prior_alpha for b in range(50)]
@@ -388,11 +415,11 @@ class TestBootstrapTSMixin:
     def test_train_resets_and_replays(self):
         m = _BootstrapBetaModel(treatment_labels=["A", "B"], n_replicas=10, seed=5)
         # First train
-        m.train(covariates={}, treatments=["A", "B"], responses=[1.0, 0.0])
+        m.train(covariates=np.empty((2, 0)), treatments=["A", "B"], responses=[1.0, 0.0])
         first_alphas = [dict(a) for a in m._alphas]
 
         # Second train should reset and produce different state
-        m.train(covariates={}, treatments=["B", "A"], responses=[1.0, 0.0])
+        m.train(covariates=np.empty((2, 0)), treatments=["B", "A"], responses=[1.0, 0.0])
         second_alphas = [dict(a) for a in m._alphas]
 
         # The states should differ (different data order + gamma weights)
@@ -401,18 +428,18 @@ class TestBootstrapTSMixin:
     def test_train_requires_responses(self):
         m = _BootstrapBetaModel(treatment_labels=["A", "B"], seed=0)
         with pytest.raises(ValueError, match="response"):
-            m.train(covariates={}, treatments=["A", "B"], responses=None)
+            m.train(covariates=np.empty((2, 0)), treatments=["A", "B"], responses=None)
 
     def test_train_length_mismatch_raises(self):
         m = _BootstrapBetaModel(treatment_labels=["A", "B"], seed=0)
         with pytest.raises(ValueError, match="mismatch"):
-            m.train(covariates={}, treatments=["A", "B"], responses=[1.0])
+            m.train(covariates=np.empty((2, 0)), treatments=["A", "B"], responses=[1.0])
 
     def test_train_with_covariates_passes_through(self):
         """Covariates in batch format are extracted per-observation."""
         m = _BootstrapBetaModel(treatment_labels=["A", "B"], seed=0)
         m.train(
-            covariates={"age": [25, 30], "score": [0.8, 0.6]},
+            covariates=np.array([[25, 0.8], [30, 0.6]]),
             treatments=["A", "B"],
             responses=[1.0, 0.5],
         )
@@ -422,7 +449,7 @@ class TestBootstrapTSMixin:
     def test_n_training_samples_correct_after_train(self):
         m = _BootstrapBetaModel(treatment_labels=["A", "B"], seed=0)
         m.train(
-            covariates={},
+            covariates=np.empty((5, 0)),
             treatments=["A", "B", "A", "B", "A"],
             responses=[1.0, 0.5, 0.8, 0.2, 0.9],
         )
@@ -434,11 +461,11 @@ class TestBootstrapTSMixin:
         def make_and_train(seed):
             m = _BootstrapBetaModel(treatment_labels=["A", "B"], n_replicas=20, seed=seed)
             m.train(
-                covariates={},
+                covariates=np.empty((3, 0)),
                 treatments=["A", "B", "A"],
                 responses=[1.0, 0.5, 0.8],
             )
-            return m.compute_treatment_probs({})
+            return m.compute_treatment_probs(_EMPTY_COV)
 
         probs1 = make_and_train(42)
         probs2 = make_and_train(42)
@@ -450,7 +477,7 @@ class TestBootstrapTSMixin:
         def make_and_train(seed):
             m = _BootstrapBetaModel(treatment_labels=["A", "B"], n_replicas=20, seed=seed)
             m.train(
-                covariates={},
+                covariates=np.empty((3, 0)),
                 treatments=["A", "B", "A"],
                 responses=[1.0, 0.5, 0.8],
             )
@@ -463,11 +490,11 @@ class TestBootstrapTSMixin:
     def test_serialization_roundtrip(self):
         m = _BootstrapBetaModel(treatment_labels=["A", "B"], n_replicas=20, seed=42)
         m.train(
-            covariates={},
+            covariates=np.empty((4, 0)),
             treatments=["A", "B", "A", "B"],
             responses=[1.0, 0.3, 0.9, 0.1],
         )
-        probs_before = m.compute_treatment_probs({})
+        probs_before = m.compute_treatment_probs(_EMPTY_COV)
 
         d = m.to_dict()
         # Verify JSON-serializable
@@ -475,7 +502,7 @@ class TestBootstrapTSMixin:
         d_restored = json.loads(json_str)
 
         restored = _BootstrapBetaModel.from_dict(d_restored)
-        probs_after = restored.compute_treatment_probs({})
+        probs_after = restored.compute_treatment_probs(_EMPTY_COV)
 
         assert probs_before == pytest.approx(probs_after)
         assert restored._is_trained
@@ -485,11 +512,11 @@ class TestBootstrapTSMixin:
     def test_assign_treatment_returns_discrete(self):
         m = _BootstrapBetaModel(treatment_labels=["A", "B"], seed=0)
         m.train(
-            covariates={},
+            covariates=np.empty((2, 0)),
             treatments=["A", "B"],
             responses=[1.0, 0.5],
         )
-        result = m.assign_treatment({})
+        result = m.assign_treatment(_EMPTY_COV)
         assert isinstance(result, DiscreteAssignment)
         assert result.label in ("A", "B")
 
@@ -497,11 +524,11 @@ class TestBootstrapTSMixin:
         """Edge case: n_replicas=1 should still work."""
         m = _BootstrapBetaModel(treatment_labels=["A", "B"], n_replicas=1, seed=0)
         m.train(
-            covariates={},
+            covariates=np.empty((2, 0)),
             treatments=["A", "B"],
             responses=[1.0, 0.0],
         )
-        probs = m.compute_treatment_probs({})
+        probs = m.compute_treatment_probs(_EMPTY_COV)
         assert sum(probs.values()) == pytest.approx(1.0)
         assert set(probs.keys()) == {"A", "B"}
 
@@ -510,11 +537,11 @@ class TestBootstrapTSMixin:
         arms = [f"arm_{i}" for i in range(10)]
         m = _BootstrapBetaModel(treatment_labels=arms, n_replicas=30, seed=0)
         m.train(
-            covariates={},
+            covariates=np.empty((50, 0)),
             treatments=arms * 5,
             responses=[float(i % 3) / 2.0 for i in range(50)],
         )
-        probs = m.compute_treatment_probs({})
+        probs = m.compute_treatment_probs(_EMPTY_COV)
         assert sum(probs.values()) == pytest.approx(1.0)
         assert set(probs.keys()) == set(arms)
 
@@ -536,11 +563,11 @@ class TestBootstrapTSMixin:
 
         m = _BareBootstrap()
         with pytest.raises(NotImplementedError, match="score_replica"):
-            m.compute_treatment_probs({})
+            m.compute_treatment_probs(_EMPTY_COV)
         with pytest.raises(NotImplementedError, match="update_replica"):
-            m.partial_fit({}, "A", 1.0)
+            m.partial_fit(_EMPTY_COV, "A", 1.0)
         with pytest.raises(NotImplementedError, match="init_replicas"):
-            m.train({}, ["A"], [1.0])
+            m.train(np.empty((1, 0)), ["A"], [1.0])
 
 
 # ── JoblibMixin tests ──
@@ -566,7 +593,7 @@ class TestJoblibMixin:
         d = original.to_dict()
         restored = _JoblibOnlyModel.from_dict(d)
 
-        assert restored.compute_treatment_probs({}) == probs
+        assert restored.compute_treatment_probs(_EMPTY_COV) == probs
         assert restored.is_trained()
 
     def test_metadata_preserved(self):
@@ -623,7 +650,7 @@ class TestComposedModel:
         m = _ComposedModel(treatment_labels=["A", "B"], epsilon=0.2)
         m._weights = {"A": 10.0, "B": 1.0}
 
-        probs = m.compute_treatment_probs({})
+        probs = m.compute_treatment_probs(_EMPTY_COV)
 
         assert probs["A"] > probs["B"]
         assert sum(probs.values()) == pytest.approx(1.0)
@@ -651,12 +678,14 @@ class TestComposedModel:
         assert restored.metadata.n_training_samples == 10
 
         # Same treatment probs
-        assert m.compute_treatment_probs({}) == pytest.approx(restored.compute_treatment_probs({}))
+        probs_m = m.compute_treatment_probs(_EMPTY_COV)
+        probs_r = restored.compute_treatment_probs(_EMPTY_COV)
+        assert probs_m == pytest.approx(probs_r)
 
     def test_train_then_roundtrip(self):
         m = _ComposedModel(treatment_labels=["A", "B"], epsilon=0.1)
         m.train(
-            covariates={},
+            covariates=np.empty((3, 0)),
             treatments=["A", "B", "A"],
             responses=[1.0, 0.5, 0.8],
         )
@@ -691,7 +720,7 @@ class TestEnvelopeIntegration:
 
         restored = deserialize_model(data)
         assert isinstance(restored, _JoblibOnlyModel)
-        assert restored.compute_treatment_probs({}) == {"X": 0.7, "Y": 0.3}
+        assert restored.compute_treatment_probs(_EMPTY_COV) == {"X": 0.7, "Y": 0.3}
 
     def test_serialize_deserialize_composed(self):
         m = _ComposedModel(treatment_labels=["A", "B"], epsilon=0.15)
