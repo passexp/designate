@@ -102,7 +102,7 @@ def test_compute_probs_untrained_raises():
 def test_dominant_arm_gets_higher_prob():
     rng = np.random.default_rng(0)
     treatments = ["A", "B"] * 100
-    responses = [int(t == "A" or rng.random() < 0.1) for t in treatments]
+    responses = [float(t == "A" or rng.random() < 0.1) for t in treatments]
 
     m = ThompsonSamplingModel(treatment_labels=["A", "B"], seed=0)
     m.train(covariates=np.empty((0, 0)), treatments=treatments, responses=responses)
@@ -115,7 +115,7 @@ def test_dominant_arm_gets_higher_prob():
 
 def test_to_dict_from_dict_roundtrip():
     m = ThompsonSamplingModel(treatment_labels=["A", "B"], seed=42)
-    m.train(covariates=np.empty((0, 0)), treatments=["A", "B"] * 5, responses=[1, 0] * 5)
+    m.train(covariates=np.empty((0, 0)), treatments=["A", "B"] * 5, responses=[1.0, 0.0] * 5)
 
     d = m.to_dict()
     m2 = ThompsonSamplingModel.from_dict(d)
