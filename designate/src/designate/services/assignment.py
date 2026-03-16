@@ -16,6 +16,8 @@ from designate.models.serialization import deserialize_model
 from designate.preprocessing import (
     build_normalizers,
     build_pipeline,
+    covariates_to_array,
+    get_feature_order,
     get_normalizable_names,
     preprocess_covariates,
 )
@@ -75,6 +77,7 @@ class AssignmentService:
         self._model: BaseModel | None = None
         self._model_version: str | None = None
         self._normalizable_names: list[str] = get_normalizable_names(config)
+        self._feature_order: list[str] = get_feature_order(config)
         self._lock = threading.Lock()
 
         # Try a single multi-dimensional pipeline first (all covariates share
@@ -208,7 +211,8 @@ class AssignmentService:
             # Assign treatment — models that couple assignment with state
             # update (BWD) override assign_treatment directly; bandit models
             # use the default compute_treatment_probs → random.choices path.
-            result = self._model.assign_treatment(processed)
+            covariates_array = covariates_to_array(processed, self._feature_order)
+            result = self._model.assign_treatment(covariates_array)
             assignment_probs = self._model.last_assignment_probs
 
             # Extract the storable label from the typed result
@@ -284,7 +288,8 @@ class AssignmentService:
         if self._model is None:
             msg = "No model loaded — call load_model() first"
             raise RuntimeError(msg)
-        return self._model.compute_treatment_probs(processed_covariates)
+        covariates_array = covariates_to_array(processed_covariates, self._feature_order)
+        return self._model.compute_treatment_probs(covariates_array)
 
     @property
     def model_version(self) -> str | None:

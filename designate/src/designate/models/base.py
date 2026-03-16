@@ -103,8 +103,8 @@ class BaseModel(ABC):
         """Train the model on historical data (batch).
 
         Args:
-            covariates: Dictionary mapping feature names to lists of values.
-                       Each list should have the same length as treatments.
+            covariates: 2-D float array of shape ``(N, D)`` where *N* is the
+                number of participants and *D* is the feature dimension.
             treatments: List of assigned treatments for each participant.
             responses: Optional list of participant responses.
             **kwargs: Additional model-specific training parameters.
@@ -125,7 +125,7 @@ class BaseModel(ABC):
         default, which raises ``NotImplementedError``.
 
         Args:
-            covariates: Covariate values for one participant.
+            covariates: 1-D float array of shape ``(D,)`` for one participant.
             treatment: The treatment that was assigned.
             response: The observed outcome (may be ``None`` for models
                 that don't use responses).
@@ -139,7 +139,7 @@ class BaseModel(ABC):
         """Compute treatment assignment probabilities for a single participant.
 
         Args:
-            processed_covariates: Dictionary of preprocessed covariate values.
+            processed_covariates: 1-D float array of shape ``(D,)``.
 
         Returns:
             Dictionary mapping treatment labels to probabilities summing to 1.0.
@@ -159,7 +159,7 @@ class BaseModel(ABC):
         dict that was used for sampling.
 
         Args:
-            covariates: Preprocessed (and normalized) covariate values.
+            covariates: 1-D float array of shape ``(D,)``.
 
         Returns:
             A typed assignment result (e.g. ``DiscreteAssignment``).
