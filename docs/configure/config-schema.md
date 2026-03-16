@@ -46,7 +46,7 @@ Each covariate has a name (the dict key) and a type that determines which valida
 |------|-------------|-----------|---------------|----------|
 | `numeric` | Continuous float | `min`, `max` | Yes | No |
 | `integer` | Discrete int | `min`, `max` | Yes | No |
-| `categorical` | Finite set of strings | `allowed_values` | No | `onehot`, `ordinal` |
+| `categorical` | Finite set of strings | `allowed_values` | No | `onehot`, `ordinal`, `hashing` |
 | `boolean` | True/false | None | No | No |
 
 ### Numeric / Integer Validation
@@ -73,9 +73,26 @@ covariates:
     encoding: onehot
 ```
 
-`encoding` requires `allowed_values` to be present. Options:
-- `onehot` — one-hot encode into binary columns
-- `ordinal` — integer encode in order of `allowed_values`
+Encoding options:
+
+| Encoding | Requires `allowed_values` | Output columns | Description |
+|----------|:------------------------:|:--------------:|-------------|
+| `onehot` | Yes | One per category | Binary columns via `OneHotEncoder` |
+| `ordinal` | Yes | 1 | Integer index via `OrdinalEncoder` |
+| `hashing` | No | `n_features_out` | Fixed-size vector via `FeatureHasher` |
+
+For `hashing` encoding, an optional `hashing` block can specify the output dimensionality:
+
+```yaml
+covariates:
+  browser:
+    type: categorical
+    encoding: hashing
+    hashing:
+      n_features_out: 64    # default 32
+```
+
+All encoding uses [onorm](https://passexp.github.io/onorm/) encoders internally. See [Normalization](../design/normalization.md) for guidance on choosing an encoding strategy.
 
 ### Normalization
 
