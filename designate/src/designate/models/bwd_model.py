@@ -375,7 +375,7 @@ class BWDModel(BaseModel):
             treatments: Treatment label per participant.
             responses: Ignored (BWD does not use outcomes).
         """
-        if covariates.size == 0:
+        if covariates.shape[0] == 0:
             return
         n = covariates.shape[0]
 

@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING
 
 import pandas as pd
+
+if TYPE_CHECKING:
+    import matplotlib.axes
 
 __all__ = ["plot_state_timeline"]
 
 
 def plot_state_timeline(
     timeline: pd.DataFrame,
-    ax: Any = None,
-) -> Any:
+    ax: matplotlib.axes.Axes | None = None,
+) -> matplotlib.axes.Axes:
     """Stacked area chart showing treatment distribution over Dolt commits.
 
     X-axis: commit timestamps (actual database state changes).

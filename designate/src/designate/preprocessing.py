@@ -20,6 +20,16 @@ from designate.config.schema import (
 )
 from onorm import MinMaxScaler, Pipeline, QuantileTransformer, StandardScaler, Winsorizer
 
+__all__ = [
+    "build_normalizers",
+    "build_pipeline",
+    "covariates_batch_to_array",
+    "covariates_to_array",
+    "get_feature_order",
+    "get_normalizable_names",
+    "preprocess_covariates",
+]
+
 _NORMALIZER_MAP: dict[Normalization, type[Normalizer]] = {
     Normalization.STANDARD: StandardScaler,
     Normalization.MINMAX: MinMaxScaler,
@@ -346,10 +356,9 @@ def covariates_batch_to_array(
     Returns:
         2-D float64 array of shape ``(N, D)``.
     """
-    n = len(rows)
-    d = len(feature_order)
-    result = np.zeros((n, d), dtype=np.float64)
-    for i, row in enumerate(rows):
-        for j, name in enumerate(feature_order):
-            result[i, j] = row.get(name, 0.0)
-    return result
+    if not rows:
+        return np.zeros((0, len(feature_order)), dtype=np.float64)
+    return np.array(
+        [[row.get(name, 0.0) for name in feature_order] for row in rows],
+        dtype=np.float64,
+    )
