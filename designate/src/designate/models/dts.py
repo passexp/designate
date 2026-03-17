@@ -159,7 +159,10 @@ class DoubleThompsonSamplingModel(BaseModel):
         self.losses = new_losses
 
     def compute_treatment_probs(self, processed_covariates: Covariates) -> dict[str, float]:
-        """Compute treatment selection probabilities."""
+        """Compute treatment selection probabilities (pure query).
+
+        Advances ``_rng`` state but does not mutate win/loss matrices.
+        """
         if not self._is_trained:
             raise ValueError("Model must be trained first")
 

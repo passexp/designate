@@ -61,11 +61,11 @@ class EpsGreedyMixin:
         raise NotImplementedError("Subclass must implement score_treatments()")
 
     def compute_treatment_probs(self, processed_covariates: Covariates) -> dict[str, float]:
-        """Epsilon-greedy policy over :meth:`score_treatments`.
+        """Epsilon-greedy policy over :meth:`score_treatments` (pure query).
 
         With probability ``1 - epsilon`` the best-scoring treatment is
         selected; with probability ``epsilon`` a treatment is chosen
-        uniformly at random.
+        uniformly at random.  Does not mutate model state.
         """
         scores = self.score_treatments(processed_covariates)
         if not scores:
@@ -158,13 +158,14 @@ class BootstrapTSMixin:
     # -- Mixin-provided methods -------------------------------------------
 
     def compute_treatment_probs(self, processed_covariates: Covariates) -> dict[str, float]:
-        """Count the fraction of replicas for which each arm is best.
+        """Count the fraction of replicas for which each arm is best (pure query).
 
         For each of the *B* replicas, the arm with the highest
         :meth:`score_replica` value is declared the winner.  The returned
         probabilities are the fraction of replicas won by each arm,
         ensuring all arms appear in the output (possibly with probability
-        zero).
+        zero).  Advances ``_rng`` state but does not mutate replica
+        parameters.
         """
         # Draw a single random permutation of replicas so that ties are
         # broken by replica ordering (arbitrary but deterministic per call).
