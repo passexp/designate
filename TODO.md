@@ -1,9 +1,5 @@
 # Architecture Cohesion TODOs
 
-## 4. Extract shared assignment pipeline
-
-`analysis/src/analysis/replay.py`'s `run_replication()` re-implements the same normalize → encode → assign pipeline that `AssignmentService.assign()` performs (~100 lines of duplicated logic). If the assignment pipeline in designate-core changes, the replay engine could silently diverge from production behavior. Extract the core preprocess → normalize → assign pipeline from `AssignmentService` into a pure function that both the service and replay engine can call.
-
 ## 6. Document service thread-safety contracts
 
 `AssignmentService` uses a `threading.Lock()` internally, `AsyncOrchestrator` uses `asyncio.Lock()` externally, and `MonitorService`/`ModelUpdateService` rely on the caller for concurrency control. The concurrency contract is implicit — someone instantiating services outside the orchestrator wouldn't know which are thread-safe. Document thread-safety guarantees per service class, or make all services explicitly non-thread-safe with the orchestrator owning all locking.
