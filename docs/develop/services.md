@@ -146,10 +146,16 @@ MonitorService(
     config: ExperimentConfig,
     db: DatabaseBackend,
     *,
-    batch_size: int = 50,
-    retrain_threshold: int = 500,
+    batch_size: int | None = None,
+    retrain_threshold: int | None = None,
 )
 ```
+
+Threshold resolution (highest priority first):
+
+1. Explicit keyword arguments (used by the runner to forward env-var overrides).
+2. Values from `config.monitoring`, if the experiment config includes a `monitoring` section.
+3. Built-in defaults (batch_size=50, retrain_threshold=500).
 
 ### Threshold Logic
 

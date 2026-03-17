@@ -39,6 +39,10 @@ model:
 balancer:                  # optional
   type: string             # balancer type
   params: {}               # balancer-specific parameters
+
+monitoring:                  # optional
+  batch_size: int            # default 50
+  retrain_threshold: int     # default 500
 ```
 
 ## Covariates
@@ -315,6 +319,25 @@ balancer:
   type: string       # Balancer type
   params: {}         # Balancer-specific parameters
 ```
+
+## Monitoring
+
+Optional. Configures the training trigger thresholds used by `MonitorService`. When present, these values are used instead of the built-in defaults. Environment variables (`BATCH_SIZE`, `RETRAIN_THRESHOLD`) override these when explicitly set.
+
+```yaml
+monitoring:
+  batch_size: 25
+  retrain_threshold: 200
+```
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `batch_size` | int | `50` | Number of new responses that triggers a batch update |
+| `retrain_threshold` | int | `500` | Number of new responses that triggers a full retrain |
+
+`retrain_threshold` must be strictly greater than `batch_size`.
+
+This allows different experiments sharing a runner to have different thresholds, and lets you version-control training thresholds alongside the experiment definition.
 
 ## Complete Examples
 

@@ -28,3 +28,9 @@ model:
     treatments:
       - control
       - treatment
+
+# Optional: version-control training thresholds with the experiment.
+# Environment variables BATCH_SIZE / RETRAIN_THRESHOLD override these.
+# monitoring:
+#   batch_size: 50
+#   retrain_threshold: 500
