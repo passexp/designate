@@ -252,10 +252,11 @@ class LinearThompsonSamplingModel(BaseModel):
         self._is_trained = True
 
     def compute_treatment_probs(self, processed_covariates: Covariates) -> dict[str, float]:
-        """Return treatment probabilities via Monte Carlo Thompson Sampling.
+        """Return treatment probabilities via Monte Carlo Thompson Sampling (pure query).
 
         For each MC sample, draw θ̃_a from the posterior of each arm and
-        award a win to the arm with highest xᵀ θ̃_a.
+        award a win to the arm with highest xᵀ θ̃_a.  Advances ``_rng``
+        state but does not mutate posterior parameters.
         """
         if not self._is_trained:
             msg = "Model must be trained first"

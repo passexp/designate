@@ -402,12 +402,16 @@ class BWDModel(BaseModel):
         return {self.treatment_labels[i]: probs[i] for i in range(len(self.treatment_labels))}
 
     def assign_treatment(self, covariates: Covariates) -> AssignmentResult:
-        """Walk the tree atomically, letting each walker decide and update.
+        """Walk the tree atomically, letting each walker decide and update (**mutates state**).
 
         Each internal-node walker independently samples its direction and
         advances its own RNG, matching the BWD algorithm in Arbour et al.
         (2022).  This ensures walk updates are consistent with the
         stochastic decisions each walker actually made.
+
+        Because ``BWDModel`` uses ``ASSIGNMENT_TIME`` semantics, the walk
+        state update is inseparable from the assignment decision and happens
+        here rather than in ``partial_fit``.
 
         After assignment, ``last_assignment_probs`` holds the probability
         dict computed before the walk advanced.

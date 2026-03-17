@@ -6,10 +6,35 @@ All backends share a common `DatabaseBackend` base class and auto-create tables 
 
 Source files:
 
+- `designate/src/designate/db/__init__.py` — `connect_db` factory, lazy imports
 - `designate/src/designate/db/base.py` — abstract base, `Dialect`, predicates
 - `designate/src/designate/db/sqlite.py` — SQLite implementation
 - `designate/src/designate/db/postgres.py` — PostgreSQL implementation
 - `designate/src/designate/db/dolt.py` — DoltgreSQL implementation (extends PostgresBackend)
+
+## Connecting to a Database
+
+Use `connect_db` to create a backend from a connection URL. It dispatches to the correct backend based on the URL scheme:
+
+```python
+from designate.db import connect_db
+
+# SQLite (local dev / testing)
+db = connect_db("sqlite:///path/to/experiment.db")
+db = connect_db("sqlite://")  # in-memory
+
+# PostgreSQL (production)
+db = connect_db("postgresql://user:pass@host:5432/designate")
+
+# DoltgreSQL (production with versioning)
+db = connect_db("dolt://user:pass@host:5432/designate")
+```
+
+| URL scheme | Backend | Notes |
+|------------|---------|-------|
+| `sqlite://` | `SQLiteBackend` | Empty path gives `:memory:` |
+| `postgresql://` or `postgres://` | `PostgresBackend` | Standard Postgres |
+| `dolt://` | `DoltBackend` | Prefix replaced with `postgresql://` for psycopg |
 
 ## Tables
 

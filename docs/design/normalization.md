@@ -177,6 +177,20 @@ model:
 
 All normalizers maintain only running statistics (mean, variance, min, max, TDigest sketches) — they never store raw data. This means memory usage is constant regardless of the number of participants processed. Normalizer state is JSON-serializable for storage and model versioning.
 
+## Deserializing Normalizers
+
+All normalizers serialize to JSON via `to_dict()` and can be restored with `from_dict()`. The `normalizer_from_dict` factory dispatches deserialization by class name, so you don't need to know the concrete type in advance:
+
+```python
+from onorm import normalizer_from_dict
+
+# Restore any normalizer from its serialized dict
+data = {"class": "StandardScaler", "config": {...}, "state": {...}}
+scaler = normalizer_from_dict(data)
+```
+
+This factory recognizes all built-in normalizers (StandardScaler, MinMaxScaler, Winsorizer, QuantileTransformer, MultivariateNormalizer, FeatureHasher, OneHotEncoder, OrdinalEncoder) and Pipeline. It is the recommended way to deserialize normalizers from storage or model artifacts.
+
 ## Further Reading
 
 - [onorm documentation](https://passexp.github.io/onorm/) — Full API reference, benchmarks, and advanced usage (Pipeline, MultivariateNormalizer)

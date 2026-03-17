@@ -22,27 +22,9 @@ from designate.storage.filesystem import FilesystemStorage
 from onorm.normalization_base import Normalizer
 
 from onorm import Pipeline
+from onorm import normalizer_from_dict as _onorm_normalizer_from_dict
 
 logger = logging.getLogger(__name__)
-
-_NORMALIZER_CLASS_MAP: dict[str, type[Normalizer]] = {}
-
-
-def _ensure_normalizer_map() -> None:
-    """Lazily populate the normalizer class map."""
-    if _NORMALIZER_CLASS_MAP:
-        return
-    from onorm import MinMaxScaler, QuantileTransformer, StandardScaler, Winsorizer
-
-    _NORMALIZER_CLASS_MAP.update(
-        {
-            "StandardScaler": StandardScaler,
-            "MinMaxScaler": MinMaxScaler,
-            "Winsorizer": Winsorizer,
-            "QuantileTransformer": QuantileTransformer,
-            "Pipeline": Pipeline,
-        }
-    )
 
 
 @dataclass
@@ -218,7 +200,6 @@ def load_normalizer(
     Returns:
         A ``Pipeline`` or dict of per-covariate normalizers.
     """
-    _ensure_normalizer_map()
     if version is None:
         version = storage.get_latest_version()
         if version is None:
@@ -227,19 +208,11 @@ def load_normalizer(
     blob = storage.load_normalizer(version).decode()
     parsed = json.loads(blob)
     if "normalizers" in parsed:
-        return {name: _normalizer_from_dict(state) for name, state in parsed["normalizers"].items()}
+        return {
+            name: _onorm_normalizer_from_dict(state)
+            for name, state in parsed["normalizers"].items()
+        }
     return Pipeline.from_json(blob)
-
-
-def _normalizer_from_dict(data: dict[str, Any]) -> Normalizer:
-    """Deserialize a normalizer from a dict, dispatching by class name."""
-    _ensure_normalizer_map()
-    cls_name = data.get("class", "")
-    cls = _NORMALIZER_CLASS_MAP.get(cls_name)
-    if cls is None:
-        msg = f"Unknown normalizer class: {cls_name}"
-        raise ValueError(msg)
-    return cls.from_dict(data)
 
 
 def list_versions(storage: StorageBackend) -> list[str]:
