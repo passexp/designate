@@ -70,7 +70,7 @@ Synchronous assignment — submits covariates and returns the treatment in a sin
 
 ### GET `/assign-treatment/{id}`
 
-Wait for a pending assignment to complete and return it. Supports a `timeout` query parameter (seconds).
+Wait for a pending assignment to complete and return it. Supports a `timeout` query parameter (seconds, default 30.0, max 300).
 
 **Example:**
 
@@ -87,6 +87,14 @@ curl "http://localhost:8000/assign-treatment/user-001?timeout=30"
   "model_version": "v20260217T120000"
 }
 ```
+
+**Error responses:**
+
+| Status | Condition |
+|--------|-----------|
+| `404 Not Found` | Participant was never submitted |
+| `408 Request Timeout` | Assignment did not complete within the timeout |
+| `503 Service Unavailable` | Background assignment failed |
 
 ---
 
@@ -123,9 +131,12 @@ Record a participant's outcome.
 ```json
 {
   "participant_id": "user-001",
-  "response": 73.5
+  "response": 73.5,
+  "response_time": "2026-03-17T12:00:00Z"
 }
 ```
+
+The `response_time` field is optional (ISO 8601 datetime). If omitted, it defaults to the current UTC time.
 
 **Response:** `204 No Content`
 

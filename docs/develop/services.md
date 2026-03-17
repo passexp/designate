@@ -1,6 +1,6 @@
 # Service Layer
 
-The three core services in designate-core are **synchronous, stateless orchestrators** that coordinate models, storage, and the database. The runner wraps them in an async layer for deployment.
+The three core services in designate-core are **synchronous orchestrators** that coordinate models, storage, and the database. `MonitorService` is stateless; `AssignmentService` and `ModelUpdateService` hold mutable state (model, normalizers) protected by locks. The runner wraps them in an async layer for deployment.
 
 Source files:
 
@@ -29,10 +29,10 @@ On init, the service builds an onorm normalizer pipeline (or per-covariate norma
 
 ```mermaid
 flowchart TD
-    A[Raw covariates] --> B{Duplicate check}
+    A[Raw covariates] --> D[Preprocess: validate + encode]
+    D --> B{Duplicate check}
     B -->|Existing| C[Return prior assignment]
-    B -->|New| D[Preprocess: validate + encode]
-    D --> E{Normalizers configured?}
+    B -->|New| E{Normalizers configured?}
     E -->|Pipeline| F[partial_fit_transform via Pipeline]
     E -->|Per-covariate| G[partial_fit_transform per normalizer]
     E -->|None| H[Skip normalization]
@@ -43,13 +43,25 @@ flowchart TD
     J --> K[Return AssignmentResult]
 ```
 
+Note: Preprocessing runs **before** the lock is acquired (it is a pure function with no shared state). The duplicate check, normalization, assignment, and persistence all run **inside** the lock to ensure the read→assign→persist sequence is atomic.
+
 Key details:
 
 - **Duplicate rejection**: If a `participant_id` already has a treatment in the database, the existing assignment is returned without re-running the model.
 - **Preprocessing** (`preprocess_covariates`): Validates covariate types against the config schema, applies categorical encoding (one-hot or ordinal), and coerces values to their declared types. This is a pure function with no shared state.
 - **Normalization**: Updates the normalizer's running statistics and transforms in one call (`partial_fit_transform`). This means the normalizer learns incrementally from each participant.
 - **Assignment**: Calls `model.assign_treatment(processed_covariates)`. Most models use the default implementation (compute probabilities, then sample), but models like BWD override this entirely.
-- **Persistence**: Writes `raw_data`, `processed_data`, `treatment`, and `model_version` to the database.
+- **Persistence**: Writes `raw_data`, `processed_data`, `treatment`, `model_version`, and (when available) `assignment_probs` to the database.
+
+### Read-Only Prediction
+
+`predict(processed_covariates) → dict[str, float]`:
+
+Computes treatment probabilities without assigning, mutating model state, or writing to the database. The `processed_covariates` argument should be the output of `preprocess_covariates` (already validated and encoded). Raises `RuntimeError` if no model is loaded.
+
+### Properties
+
+- `model_version → str | None`: The version string of the currently loaded model, or `None` if no model is loaded.
 
 ### Model Loading
 
@@ -91,7 +103,7 @@ Common steps:
 
 1. Generates a new version from the current UTC time.
 2. Queries training data (see above for semantics-dependent behavior).
-3. Prepares training data: pivots rows into the `covariates: dict[str, list]`, `treatments: list[str]`, `responses: list` format expected by `model.train()`.
+3. Prepares training data: returns a `TrainingData` namedtuple with `covariates` as a 2-D numpy array of shape `(N, D)`, `treatments: list[str]`, and `responses: list[float] | None`.
 4. Instantiates a fresh model from the config (`get_model_class` + hyperparameters).
 5. Calls `model.train(covariates, treatments, responses)`.
 6. Serializes and saves to storage.
@@ -141,7 +153,7 @@ MonitorService(
 
 ### Threshold Logic
 
-`check_thresholds() → MonitorAction`:
+`check_thresholds() → MonitorAction` (import: `from designate.services import MonitorAction`):
 
 1. Gets the latest checkpoint timestamp from the database.
 2. Counts participants with responses since that checkpoint (or all responses if no checkpoint exists).

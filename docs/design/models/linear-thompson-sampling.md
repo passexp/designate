@@ -76,6 +76,7 @@ exp = Experiment(
 Or using the model directly:
 
 ```python
+import numpy as np
 from designate.models.linear_thompson_sampling import LinearThompsonSamplingModel
 
 model = LinearThompsonSamplingModel(
@@ -89,14 +90,14 @@ model = LinearThompsonSamplingModel(
 
 # Online update
 model.partial_fit(
-    covariates={"age": 0.3, "engagement": 0.8, "tenure": -0.5},
+    covariates=np.array([0.3, 0.8, -0.5]),
     treatment="treatment",
     response=0.75,
 )
 
 # Assignment
-probs = model.compute_treatment_probs({"age": 0.1, "engagement": 0.5, "tenure": 0.2})
-result = model.assign_treatment({"age": 0.1, "engagement": 0.5, "tenure": 0.2})
+probs = model.compute_treatment_probs(np.array([0.1, 0.5, 0.2]))
+result = model.assign_treatment(np.array([0.1, 0.5, 0.2]))
 ```
 
 ## Hyperparameters

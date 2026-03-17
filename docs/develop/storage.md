@@ -49,6 +49,10 @@ version = f"v{version_time.strftime('%Y%m%dT%H%M%S%f')}"
 
 ### FilesystemStorage
 
+```python
+FilesystemStorage(root_dir: str | Path)
+```
+
 Stores artifacts as files in versioned subdirectories:
 
 ```

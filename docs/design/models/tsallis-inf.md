@@ -47,6 +47,7 @@ model:
 Tsallis-INF is available through direct model instantiation or config-driven setup. It does not have a high-level `Experiment()` spec (unlike Thompson Sampling or BWD), because its hyperparameters (`outcome_mode`, `outcome_min`, `outcome_max`) don't map to the `ModelSpec` union.
 
 ```python
+import numpy as np
 from designate.models.tsallis_inf import TsallisInfModel
 
 model = TsallisInfModel(
@@ -58,15 +59,15 @@ model = TsallisInfModel(
 )
 
 # Train on initial data before querying probabilities
-model.train(covariates={}, treatments=["strategy_a"], responses=[75.0])
+model.train(covariates=np.empty((1, 0)), treatments=["strategy_a"], responses=[75.0])
 
 # Assignment (requires training first)
-probs = model.compute_treatment_probs({})
-result = model.assign_treatment({})
+probs = model.compute_treatment_probs(np.empty(0))
+result = model.assign_treatment(np.empty(0))
 
 # Online update
 model.partial_fit(
-    covariates={},
+    covariates=np.empty(0),
     treatment="strategy_a",
     response=75.0,
 )
