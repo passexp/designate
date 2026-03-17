@@ -122,28 +122,16 @@ def connect_db(url: str) -> DatabaseBackend:
     Returns:
         A connected ``DatabaseBackend`` instance.
     """
-    if url.startswith("sqlite"):
-        from designate.db.sqlite import SQLiteBackend
+    from designate.db import connect_db as _connect_db
 
-        # Strip sqlite:// or sqlite:/// prefix
-        path = url.split("://", 1)[1].lstrip("/")
-        path = ":memory:" if not path else "/" + path
-        return SQLiteBackend(path)
-
-    if url.startswith("dolt://"):
-        from designate.db.dolt import DoltBackend
-
-        parsed = urlparse(url.replace("dolt://", "postgresql://", 1))
+    if url.startswith(("postgresql://", "postgres://", "dolt://")):
+        parsed = urlparse(url)
         if parsed.password:
             logger.warning(
                 "Database password detected in connection URL. "
                 "Consider using environment variables or a .pgpass file instead."
             )
-        return DoltBackend(url.replace("dolt://", "postgresql://", 1))
-
-    from designate.db.postgres import PostgresBackend
-
-    return PostgresBackend(url)
+    return _connect_db(url)
 
 
 def connect_storage(path: str) -> FilesystemStorage:

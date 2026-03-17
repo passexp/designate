@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from designate.config import load_config
-from designate.db import DatabaseBackend, SQLiteBackend
+from designate.db import DatabaseBackend, connect_db
 from designate.storage import FilesystemStorage
 from designate.types import DiscreteAssignment
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -105,26 +105,16 @@ async def lifespan(app: FastAPI):
     logging.basicConfig(level=runtime.log_level)
 
     experiment = load_config(runtime.config_path)
-    db: DatabaseBackend
     url = runtime.database_url
+    db: DatabaseBackend = connect_db(url)
     if url.startswith("dolt://"):
         from urllib.parse import urlparse
 
-        from designate.db import DoltBackend
-
-        conninfo = url.replace("dolt://", "postgresql://", 1)
-        db = DoltBackend(conninfo)
-        if not urlparse(conninfo).password:
+        if not urlparse(url.replace("dolt://", "postgresql://", 1)).password:
             logger.warning(
                 "DoltgreSQL connection has no password. "
                 "Set DOLT_PASSWORD in .env for production deployments."
             )
-    elif url.startswith("postgresql://") or url.startswith("postgres://"):
-        from designate.db import PostgresBackend
-
-        db = PostgresBackend(url)
-    else:
-        db = SQLiteBackend(url.removeprefix("sqlite:///"))
     storage = FilesystemStorage(runtime.storage_path)
 
     orch = AsyncOrchestrator(runtime, experiment, db, storage)

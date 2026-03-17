@@ -1,9 +1,5 @@
 # Architecture Cohesion TODOs
 
-## 1. Centralize database backend factory
-
-Database backend instantiation logic (URL scheme parsing for `dolt://`, `postgresql://`, `sqlite:///`) is duplicated in `runner/src/runner/main.py` and `analysis/src/analysis/data.py`. A shared `connect_db(url) -> DatabaseBackend` factory should live in `designate.db` so both consumers use a single code path. Adding a new backend currently requires updating two places.
-
 ## 2. Consolidate normalizer deserialization
 
 Normalizer restoration from serialized state exists in three places: `onorm.Pipeline.from_dict()` (its own class map), `designate.services.assignment._normalizer_from_dict()` (another class map), and `designate.preprocessing` (builder functions). onorm should export a single `normalizer_from_dict(data) -> Normalizer` factory so consumers don't maintain their own class registries. Adding a new normalizer to onorm currently requires updating maps in multiple packages.
