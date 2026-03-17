@@ -63,6 +63,18 @@ Defaults to `OUTCOME_TIME`. Models that update state during assignment (like BWD
 
 The `ModelUpdateService` uses this to determine query ordering, filtering, and update strategy. The replay engine uses it to decide whether to feed outcomes during replication.
 
+#### Mutation Contracts
+
+Each method group has a specific purity contract that subclasses must respect:
+
+| Method | Contract | Details |
+|--------|----------|---------|
+| `compute_treatment_probs` | **Pure query** | Must not mutate learned parameters, counters, or walk states. Advancing a `numpy.random.Generator` for Monte Carlo sampling is acceptable since it does not alter the model's statistical state. |
+| `assign_treatment` | **May mutate** (ASSIGNMENT_TIME only) | `ASSIGNMENT_TIME` models (e.g. `BWDModel`) update internal state as an inseparable part of the assignment step. `STATIC` and `OUTCOME_TIME` models use the default implementation, which only sets `last_assignment_probs`. |
+| `partial_fit` | **Mutates** (OUTCOME_TIME only) | `OUTCOME_TIME` models update posteriors or loss accumulators when an outcome is observed. `ASSIGNMENT_TIME` models should no-op here. `STATIC` models raise `NotImplementedError`. |
+
+These contracts ensure that read-only operations (probability inspection, monitoring) never have side effects, while state-changing operations happen through the correct method for each model type.
+
 ### Metadata
 
 Every model carries a `ModelMetadata` dataclass:
