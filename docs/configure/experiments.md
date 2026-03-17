@@ -6,7 +6,7 @@ For the full field-by-field schema, see the [Config Schema Reference](config-sch
 
 ## Config Structure
 
-Every config has four required sections and one optional one:
+Every config has four required sections and two optional ones:
 
 ```yaml
 experiment:       # Required — name and description
@@ -14,6 +14,7 @@ covariates:       # Required — participant features
 treatments:       # Required — treatment arm labels (min 2)
 model:            # Required — assignment model type and hyperparameters
 outcome:          # Optional — response variable type and bounds
+balancer:         # Optional — covariate-adaptive balancer type and params
 ```
 
 ---

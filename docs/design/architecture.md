@@ -17,8 +17,10 @@ designate/                    # Workspace root
 
 ```
 runner   → designate-core → onorm
-analysis → designate-core
+analysis → designate-core → onorm
 ```
+
+Note: `analysis` also directly imports from `onorm` (e.g., `Pipeline`, `Normalizer` types used in `load_normalizer` return values).
 
 The runner depends on designate-core, which depends on onorm. Balancing Walk Design (BWD) is implemented natively in designate-core — there is no external BWD dependency.
 
@@ -69,6 +71,8 @@ Models implement the `BaseModel` interface. See [Choosing a Model](models/index.
 | `ThompsonSamplingModel` | `thompson_sampling` | Bayesian bandit with Beta-Bernoulli posteriors |
 | `DoubleThompsonSamplingModel` | `double_thompson_sampling` | Dueling bandits variant of Thompson sampling |
 | `BWDModel` | `bwd` | Covariate-adaptive assignment via Balancing Walk Design |
+| `TsallisInfModel` | `tsallis_inf` | Adversarial bandit with Tsallis-1/2 entropy regularization |
+| `LinearThompsonSamplingModel` | `linear_thompson_sampling` | Contextual bandit with per-arm Bayesian linear regression |
 
 Custom models can be registered via `register_model(ModelType("name"), MyModelClass)`.
 
@@ -91,6 +95,7 @@ The three core services in designate-core orchestrate the assignment pipeline:
 
 - `SQLiteBackend` — Thread-safe via per-thread connections; stores JSON as TEXT, timestamps as ISO strings
 - `PostgresBackend` — Uses psycopg v3; JSONB columns, native TIMESTAMPTZ, autocommit mode
+- `DoltBackend` — Extends PostgresBackend for DoltgreSQL with Git-style versioning, time-travel queries, and auto-commit on checkpoint
 
 Both backends share a common `DatabaseBackend` base class with a `Dialect` system that abstracts differences in placeholders (`?` vs `%s`), JSON handling (TEXT vs JSONB), and datetime serialization.
 

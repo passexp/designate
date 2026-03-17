@@ -8,11 +8,14 @@ accessing model state.
 
 ### Database
 
-`connect_db` creates a database backend from a connection URL. SQLite and
-PostgreSQL URLs are supported.
+`connect_db` creates a database backend from a connection URL. SQLite,
+PostgreSQL, and DoltgreSQL (`dolt://`) URLs are supported.
 
 ```python
 from analysis.data import connect_db
+
+# DoltgreSQL (production with time-travel)
+db = connect_db("dolt://designate:secret@localhost:5432/designate")
 
 # PostgreSQL (typical when connecting to a running experiment)
 db = connect_db("postgresql://designate:secret@localhost:5432/designate")
@@ -60,6 +63,7 @@ A structured dataclass carrying covariates, outcomes, and timestamps:
 | `responses` | `list[Any]` | Outcomes (`None` if not yet observed) |
 | `created_at` | `list[str \| None]` | Assignment timestamps (ISO 8601 UTC) |
 | `response_time` | `list[str \| None]` | Outcome timestamps (ISO 8601 UTC) |
+| `extra` | `dict[str, list[Any]]` | Additional columns requested via `extra_columns` |
 
 For ad-hoc pandas analysis:
 

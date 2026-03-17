@@ -43,7 +43,7 @@ class BaseModel(ABC):
 
 **`partial_fit(covariates, treatment, response=None)`** — Online learning entry point for a single observation. Covariates are a 1-D `np.ndarray`. The default raises `NotImplementedError`. Models that are naturally online (Thompson Sampling, BWD) should override this. `ModelUpdateService` catches `NotImplementedError` and falls back to full retrain automatically.
 
-**`assign_treatment(covariates) → AssignmentResult`** — The default implementation calls `compute_treatment_probs` and samples from the distribution. Models where assignment is inseparable from state update (e.g., BWD's random walk) should override this and raise `NotImplementedError` from `compute_treatment_probs` instead.
+**`assign_treatment(covariates) → AssignmentResult`** — The default implementation calls `compute_treatment_probs` and samples from the distribution. Models where assignment is inseparable from state update (e.g., BWD's random walk) should override `assign_treatment` to combine sampling with state update. BWD also provides a read-only `compute_treatment_probs` for inspection without mutating walk state.
 
 ### Class Variables
 
@@ -132,8 +132,9 @@ The `peek_envelope(data)` function reads envelope metadata (`format_version`, `f
 | `FixedProbabilityModel` | Never | No | Probability sampling | Static probabilities, no learning |
 | `ThompsonSamplingModel` | Outcome time | Yes (`partial_fit`) | Probability sampling | Beta-Bernoulli posteriors, adapts to outcomes |
 | `DoubleThompsonSamplingModel` | Outcome time | Yes (`partial_fit`) | Probability sampling | Pairwise Beta posteriors for dueling bandits |
-| `BWDModel` | Assignment time | Yes (`partial_fit`) | Custom `assign_treatment` | Covariate-adaptive balance via random walk |
+| `BWDModel` | Assignment time | Via `assign_treatment` (`partial_fit` is no-op) | Custom `assign_treatment` | Covariate-adaptive balance via random walk |
 | `TsallisInfModel` | Outcome time | Yes (`partial_fit`) | Probability sampling | Tsallis-INF for adversarial bandits |
+| `LinearThompsonSamplingModel` | Outcome time | Yes (`partial_fit`) | Probability sampling | Per-arm Bayesian linear regression, contextual bandits |
 
 ## Adding a New Model
 
