@@ -1,4 +1,4 @@
-"""Tests for database backends (SQLiteBackend)."""
+"""Tests for database backends (SQLiteBackend) and connect_db factory."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
 
 import pytest
+from designate.db import connect_db
 from designate.db.base import Predicate
 from designate.db.sqlite import SQLiteBackend
 
@@ -181,4 +182,24 @@ def test_concurrent_upserts():
                 fut.result()  # raises if worker raised
 
         assert backend.count_participants() == n_workers * n_per_worker
+        backend.close()
+
+
+# ── connect_db factory ──
+
+
+def test_connect_db_sqlite_memory():
+    """sqlite:// with no path creates an in-memory database."""
+    backend = connect_db("sqlite://")
+    assert isinstance(backend, SQLiteBackend)
+    assert backend.health_check()
+    backend.close()
+
+
+def test_connect_db_sqlite_file():
+    """sqlite:///path creates a file-backed database."""
+    with tempfile.NamedTemporaryFile(suffix=".db") as f:
+        backend = connect_db(f"sqlite:///{f.name}")
+        assert isinstance(backend, SQLiteBackend)
+        assert backend.health_check()
         backend.close()
