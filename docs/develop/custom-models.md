@@ -125,7 +125,9 @@ register_model("rf_eps_greedy", RFEpsGreedy)  # type: ignore[arg-type]
 | `score_treatments` | Return `dict[str, float]` of predicted outcomes per treatment (higher = better) |
 | `get_config` | Return JSON dict of constructor kwargs for skeleton reconstruction |
 
-If your model updates state inside `assign_treatment()` rather than `partial_fit()`, set `update_semantics = UpdateSemantics.ASSIGNMENT_TIME`. If it never updates, set `STATIC`. The default `OUTCOME_TIME` is correct for models that learn from responses via `partial_fit()`. See [Update Semantics](models.md#update-semantics) for details.
+If your model updates state inside `assign_treatment()` rather than `partial_fit()`, set `update_semantics = UpdateSemantics.ASSIGNMENT_TIME`. If it never updates, set `STATIC`. The default `OUTCOME_TIME` is correct for models that learn from responses via `partial_fit()`.
+
+Regardless of update semantics, `compute_treatment_probs` must remain a **pure query** — it must not mutate learned parameters or counters. State changes should only happen in `assign_treatment` (for `ASSIGNMENT_TIME` models) or `partial_fit` (for `OUTCOME_TIME` models). See [Update Semantics](models.md#update-semantics) and [Mutation Contracts](models.md#mutation-contracts) for details.
 
 ## Example: Beta-Bernoulli with Bootstrap Thompson Sampling
 
