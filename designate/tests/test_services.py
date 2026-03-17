@@ -12,6 +12,7 @@ from designate.config.schema import (
     ExperimentConfig,
     ExperimentMetadata,
     ModelConfig,
+    MonitoringConfig,
     Normalization,
     NormalizationConfig,
     TreatmentConfig,
@@ -181,6 +182,51 @@ class TestMonitorService:
 
         svc = MonitorService(config, db, batch_size=5, retrain_threshold=20)
         assert svc.check_thresholds() == MonitorAction.NONE
+
+    def test_reads_thresholds_from_config_monitoring(self, db):
+        """When config.monitoring is set and no kwargs, use config values."""
+        cfg = ExperimentConfig(
+            experiment=ExperimentMetadata(name="test"),
+            covariates={"age": CovariateConfig(type=CovariateType.NUMERIC)},
+            treatments=TreatmentConfig(labels=["A", "B"]),
+            model=ModelConfig(
+                type=ModelType.FIXED_PROBABILITY, hyperparameters={"treatments": ["A", "B"]}
+            ),
+            monitoring=MonitoringConfig(batch_size=3, retrain_threshold=10),
+        )
+        for i in range(3):
+            db.upsert_participant(
+                f"p{i}",
+                {"response": "yes", "response_time": datetime(2026, 1, 1, tzinfo=UTC).isoformat()},
+            )
+        svc = MonitorService(cfg, db)
+        assert svc.check_thresholds() == MonitorAction.BATCH_UPDATE
+
+    def test_kwargs_override_config_monitoring(self, db):
+        """Explicit kwargs take precedence over config.monitoring."""
+        cfg = ExperimentConfig(
+            experiment=ExperimentMetadata(name="test"),
+            covariates={"age": CovariateConfig(type=CovariateType.NUMERIC)},
+            treatments=TreatmentConfig(labels=["A", "B"]),
+            model=ModelConfig(
+                type=ModelType.FIXED_PROBABILITY, hyperparameters={"treatments": ["A", "B"]}
+            ),
+            monitoring=MonitoringConfig(batch_size=3, retrain_threshold=10),
+        )
+        for i in range(5):
+            db.upsert_participant(
+                f"p{i}",
+                {"response": "yes", "response_time": datetime(2026, 1, 1, tzinfo=UTC).isoformat()},
+            )
+        # Config says batch_size=3 (would trigger), but kwarg overrides to 10
+        svc = MonitorService(cfg, db, batch_size=10, retrain_threshold=100)
+        assert svc.check_thresholds() == MonitorAction.NONE
+
+    def test_defaults_when_no_monitoring_config(self, config, db):
+        """Without config.monitoring or kwargs, built-in defaults apply."""
+        svc = MonitorService(config, db)
+        assert svc._batch_size == 50
+        assert svc._retrain_threshold == 500
 
 
 @pytest.fixture()

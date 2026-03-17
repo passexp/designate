@@ -267,6 +267,28 @@ class ExperimentMetadata(BaseModel):
     description: str = ""
 
 
+class MonitoringConfig(BaseModel):
+    """Training trigger thresholds for the monitor service.
+
+    When present in the experiment config, these values are used as defaults
+    by ``MonitorService``.  Environment variables (``BATCH_SIZE``,
+    ``RETRAIN_THRESHOLD``) in the runner override these when explicitly set.
+    """
+
+    batch_size: int = Field(default=50, ge=1)
+    retrain_threshold: int = Field(default=500, ge=1)
+
+    @model_validator(mode="after")
+    def check_retrain_gt_batch(self) -> MonitoringConfig:
+        if self.retrain_threshold <= self.batch_size:
+            msg = (
+                f"retrain_threshold ({self.retrain_threshold}) "
+                f"must be > batch_size ({self.batch_size})"
+            )
+            raise ValueError(msg)
+        return self
+
+
 class ExperimentConfig(BaseModel):
     """Root experiment configuration."""
 
@@ -276,3 +298,4 @@ class ExperimentConfig(BaseModel):
     outcome: OutcomeConfig | None = None
     model: ModelConfig
     balancer: BalancerConfig | None = None
+    monitoring: MonitoringConfig | None = None
