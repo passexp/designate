@@ -1,6 +1,16 @@
 # Service Layer
 
-The three core services in designate-core are **synchronous orchestrators** that coordinate models, storage, and the database. `MonitorService` is stateless; `AssignmentService` and `ModelUpdateService` hold mutable state (model, normalizers) protected by locks. The runner wraps them in an async layer for deployment.
+The three core services in designate-core are **synchronous orchestrators** that coordinate models, storage, and the database. The runner wraps them in an async layer (`AsyncOrchestrator`) for deployment.
+
+### Thread-safety contracts
+
+| Service | Thread-safe? | Mechanism |
+|---------|-------------|-----------|
+| `AssignmentService` | **Yes** | Internal `threading.Lock` protects all mutable state (model, pipeline, normalizers). The read → assign → persist sequence is atomic. |
+| `MonitorService` | **Yes** | Stateless after construction — all attributes are effectively immutable. |
+| `ModelUpdateService` | **No** | Caller must synchronize. The `AsyncOrchestrator` serializes calls behind an `asyncio.Lock`. |
+
+If you use these services **outside** the `AsyncOrchestrator`, `AssignmentService` and `MonitorService` are safe to call from multiple threads with no additional synchronization. `ModelUpdateService` requires external locking to prevent concurrent training.
 
 Source files:
 
