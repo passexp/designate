@@ -56,6 +56,7 @@ exp = Experiment(
 Or using the model directly:
 
 ```python
+import numpy as np
 from designate.models.bwd_model import BWDModel
 
 model = BWDModel(
@@ -66,17 +67,19 @@ model = BWDModel(
     phi=1.0,       # balance-randomization tradeoff (1=full balance)
 )
 
-treatment = model.assign_treatment({"age": 0.3, "income": -0.5})
+treatment = model.assign_treatment(np.array([0.3, -0.5]))
 ```
 
 ## Hyperparameters
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
+| `D` | int | *required* | Covariate dimension before intercept expansion |
 | `delta` | float | 0.05 | Probability-of-failure bound. Lower values tighten the balance guarantee |
 | `q` | float | 0.5 | Target marginal probability for each arm (0.5 = equal allocation) |
 | `intercept` | bool | True | Add an intercept term to the covariate vector |
 | `phi` | float | 1.0 | Robustness parameter. 1.0 = full balance, 0.0 = pure random |
+| `seed` | int | None | Random seed for reproducibility |
 | `initial_N` | int | 128 | Initial horizon for the walk (auto-expands by doubling) |
 
 !!! note "Horizon and theoretical guarantees"

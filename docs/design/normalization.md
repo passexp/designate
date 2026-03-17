@@ -54,7 +54,7 @@ covariates:
 
 ## Winsorizer
 
-Clips values at quantile bounds estimated online via TDigest, then rescales.
+Clips values at quantile bounds estimated online via TDigest.
 
 ```yaml
 covariates:

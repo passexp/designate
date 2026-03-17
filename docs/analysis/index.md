@@ -28,12 +28,13 @@ pip install designate-analysis[plotting]
 ## Quick Example
 
 ```python
+import os
 from analysis.data import connect_db, connect_storage, load_participants
 from analysis.replay import replay
 from designate.config import load_config
 
-# Connect to experiment infrastructure (use dolt:// for DoltgreSQL)
-db = connect_db("dolt://postgres:password@localhost:5432/designate")
+# Connect to experiment infrastructure (set DATABASE_URL in env, e.g. dolt://...)
+db = connect_db(os.environ["DATABASE_URL"])
 storage = connect_storage("/data/model_storage")
 
 # Load data
@@ -78,3 +79,7 @@ See [Analysis Deployment](deployment.md) for the full setup guide.
   and tracking experiment evolution over Dolt commits
 - [Deployment](deployment.md) — running JupyterLab alongside a deployed
   experiment
+- [Environment Reporting](environ.md) — `session_info()` for reproducibility
+  snapshots (Python, package versions, database info)
+- [Plotting Utilities](plots.md) — visualization functions for Dolt time-travel
+  analysis

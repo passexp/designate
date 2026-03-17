@@ -7,6 +7,7 @@ license = "Apache-2.0"
 requires-python = ">=3.12"
 dependencies = [
     "designate-core[postgres,yaml]",
+    "onorm>=0.3",
     "pandas>=2.0",
     "numpy>=1.22",
     "jupyterlab>=4.0",
@@ -24,3 +25,4 @@ packages = ["src/analysis"]
 
 [tool.uv.sources]
 designate-core = { workspace = true }
+onorm = { workspace = true }
