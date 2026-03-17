@@ -27,6 +27,13 @@ class MonitorService:
     compares counts to thresholds, and returns a ``MonitorAction``.  It never
     starts background tasks, polls, or triggers side effects.
 
+    Thread-safety
+    -------------
+    **Thread-safe (stateless).**  After construction all instance attributes are
+    effectively immutable (configuration thresholds and a database reference used
+    only for read-only queries).  Multiple threads or async tasks may call
+    ``check_thresholds()`` concurrently without synchronization.
+
     Threshold resolution order (highest priority first):
 
     1. Explicit keyword arguments (used by the runner to forward env-var overrides).
