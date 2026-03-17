@@ -66,6 +66,7 @@ class PendingAssignments:
     def __init__(self) -> None:
         self._events: dict[str, asyncio.Event] = {}
         self._errors: dict[str, str] = {}
+        self._tasks: set[asyncio.Task[None]] = set()
 
     def register(self, participant_id: str) -> None:
         self._events[participant_id] = asyncio.Event()
@@ -87,6 +88,11 @@ class PendingAssignments:
         finally:
             self._events.pop(participant_id, None)
         return self._errors.pop(participant_id, None)
+
+    def add_task(self, task: asyncio.Task[None]) -> None:
+        """Hold a strong reference to a background task to prevent GC on Python 3.12+."""
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
 
     def has(self, participant_id: str) -> bool:
         return participant_id in self._events
@@ -191,9 +197,10 @@ async def submit_covariates(request: SubmitCovariatesRequest, raw: Request) -> A
     pending = _get_pending(raw)
 
     pending.register(request.participant_id)
-    asyncio.create_task(
+    task = asyncio.create_task(
         _background_assign(orch, metrics, pending, request.participant_id, request.covariates)
     )
+    pending.add_task(task)
     return AcceptedResponse(participant_id=request.participant_id)
 
 
