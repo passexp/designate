@@ -126,8 +126,8 @@ class QuantileTransformer(Normalizer):
         -------
         np.ndarray
             Transformed array where each value is mapped to its CDF value.
-            If output_distribution='uniform': values in [0, 1]
-            If output_distribution='normal': values are standard normal
+            If target_distribution='uniform': values in [0, 1]
+            If target_distribution='normal': values are standard normal
 
         Notes
         -----
