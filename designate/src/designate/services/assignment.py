@@ -24,26 +24,7 @@ from designate.preprocessing import (
 )
 from designate.storage.base import StorageBackend
 from designate.types import AssignmentResult, DiscreteAssignment
-from onorm import MinMaxScaler, Pipeline, QuantileTransformer, StandardScaler, Winsorizer
-
-_NORMALIZER_CLASS_MAP: dict[str, type[Normalizer]] = {
-    "StandardScaler": StandardScaler,
-    "MinMaxScaler": MinMaxScaler,
-    "Winsorizer": Winsorizer,
-    "QuantileTransformer": QuantileTransformer,
-    "Pipeline": Pipeline,
-}
-
-
-def _normalizer_from_dict(data: dict[str, Any]) -> Normalizer:
-    """Deserialize a normalizer from a dict, dispatching by class name."""
-    cls_name = data.get("class", "")
-    cls = _NORMALIZER_CLASS_MAP.get(cls_name)
-    if cls is None:
-        msg = f"Unknown normalizer class: {cls_name}"
-        raise ValueError(msg)
-    return cls.from_dict(data)
-
+from onorm import Pipeline, normalizer_from_dict
 
 logger = logging.getLogger(__name__)
 
@@ -135,7 +116,7 @@ class AssignmentService:
                 parsed = json.loads(blob)
                 if "normalizers" in parsed:
                     normalizers = {
-                        name: _normalizer_from_dict(state)
+                        name: normalizer_from_dict(state)
                         for name, state in parsed["normalizers"].items()
                     }
                     pipeline = None

@@ -1,9 +1,5 @@
 # Architecture Cohesion TODOs
 
-## 2. Consolidate normalizer deserialization
-
-Normalizer restoration from serialized state exists in three places: `onorm.Pipeline.from_dict()` (its own class map), `designate.services.assignment._normalizer_from_dict()` (another class map), and `designate.preprocessing` (builder functions). onorm should export a single `normalizer_from_dict(data) -> Normalizer` factory so consumers don't maintain their own class registries. Adding a new normalizer to onorm currently requires updating maps in multiple packages.
-
 ## 3. Move monitor thresholds into ExperimentConfig
 
 `batch_size` and `retrain_threshold` are environment variables in runner's `RuntimeConfig`, not part of `ExperimentConfig`. Users can't version-control training thresholds alongside their experiment definition, and different experiments sharing a runner can't have different thresholds. Add an optional `training` or `monitoring` section to `ExperimentConfig`, with environment variables as overrides.
