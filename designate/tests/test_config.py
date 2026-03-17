@@ -150,8 +150,10 @@ def test_normalization_standard_step_params():
 
 
 def test_normalization_quantile_step_params():
+    from onorm.quantile import TargetDistribution
+
     nc = NormalizationConfig(
-        method=QuantileStep(name="quantile", target_distribution="normal")
+        method=QuantileStep(name="quantile", target_distribution=TargetDistribution.NORMAL)
     )
     assert isinstance(nc.method, QuantileStep)
     assert nc.method.target_distribution == "normal"
