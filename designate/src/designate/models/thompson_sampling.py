@@ -143,10 +143,11 @@ class ThompsonSamplingModel(BaseModel):
         self._is_trained = True
 
     def compute_treatment_probs(self, processed_covariates: Covariates) -> dict[str, float]:
-        """Sample from Beta posteriors and return probabilities.
+        """Sample from Beta posteriors and return probabilities (pure query).
 
         The probability for each arm is estimated as the fraction of Monte
         Carlo draws in which that arm had the highest sampled value.
+        Advances ``_rng`` state but does not mutate posteriors.
         """
         if not self._is_trained:
             msg = "Model must be trained first"

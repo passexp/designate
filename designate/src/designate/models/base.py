@@ -76,6 +76,27 @@ class BaseModel(ABC):
 
     Subclasses must declare which treatment structures they support via
     the ``supported_structures`` class variable.
+
+    Mutation semantics
+    ------------------
+    Each model declares its ``update_semantics`` to indicate *when* its
+    learned state changes.  The three method groups have different purity
+    contracts:
+
+    * **``compute_treatment_probs``** — **pure query**.  Must not mutate
+      learned parameters or counters.  Advancing a ``numpy.random.Generator``
+      for Monte Carlo sampling is acceptable because it does not alter the
+      model's statistical state, but no treatment counts, posterior
+      parameters, or walk states may change.
+    * **``assign_treatment``** — **may mutate** for ``ASSIGNMENT_TIME``
+      models (e.g. ``BWDModel``), which update internal state as an
+      inseparable part of the assignment step.  ``STATIC`` and
+      ``OUTCOME_TIME`` models use the default implementation, which only
+      sets ``last_assignment_probs``.
+    * **``partial_fit``** — **mutates** for ``OUTCOME_TIME`` models, which
+      update posteriors or loss accumulators when an outcome is observed.
+      ``ASSIGNMENT_TIME`` models should no-op here.  ``STATIC`` models
+      raise ``NotImplementedError``.
     """
 
     supported_structures: ClassVar[frozenset[str]] = frozenset({"discrete"})
@@ -117,12 +138,13 @@ class BaseModel(ABC):
         treatment: str,
         response: Response = None,
     ) -> None:
-        """Update model state with a single observation.
+        """Update model state with a single observation (**mutates state**).
 
-        This is the online-learning entry point.  Models that are naturally
-        online (Thompson Sampling, DTS, BWD) should override this method.
-        Models that cannot support incremental updates should leave the
-        default, which raises ``NotImplementedError``.
+        This is the online-learning entry point used by ``OUTCOME_TIME``
+        models to incorporate observed outcomes.  ``ASSIGNMENT_TIME`` models
+        should override with a no-op (their state updates happen inside
+        ``assign_treatment`` instead).  ``STATIC`` models should leave
+        the default, which raises ``NotImplementedError``.
 
         Args:
             covariates: 1-D float array of shape ``(D,)`` for one participant.
@@ -136,7 +158,12 @@ class BaseModel(ABC):
 
     @abstractmethod
     def compute_treatment_probs(self, processed_covariates: Covariates) -> dict[str, float]:
-        """Compute treatment assignment probabilities for a single participant.
+        """Compute treatment assignment probabilities (**pure query**).
+
+        This method must not mutate learned parameters, counters, or walk
+        states.  Advancing a ``numpy.random.Generator`` for Monte Carlo
+        sampling is acceptable.  Callers may invoke this method repeatedly
+        for inspection or logging without affecting future assignments.
 
         Args:
             processed_covariates: 1-D float array of shape ``(D,)``.
@@ -147,13 +174,16 @@ class BaseModel(ABC):
         pass
 
     def assign_treatment(self, covariates: Covariates) -> AssignmentResult:
-        """Assign a treatment for a single participant.
+        """Assign a treatment for a single participant (**may mutate state**).
 
         The default implementation calls ``compute_treatment_probs`` and
-        samples from the resulting distribution.  Models where assignment
-        is inseparable from state update (e.g. BWD) should override this
-        method and raise ``NotImplementedError`` from
-        ``compute_treatment_probs`` instead.
+        samples from the resulting distribution.  It only mutates
+        ``last_assignment_probs``.
+
+        ``ASSIGNMENT_TIME`` models (e.g. ``BWDModel``) **must** override
+        this method to perform their state update atomically with the
+        assignment decision — their learned parameters change here rather
+        than in ``partial_fit``.
 
         After assignment, ``last_assignment_probs`` holds the probability
         dict that was used for sampling.

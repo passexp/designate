@@ -4,14 +4,17 @@ Designate includes six assignment models. Use this guide to pick the right one f
 
 ## Comparison
 
-| Model | Updates at | Adapts to outcomes? | Uses covariates? | Best for |
-|-------|-----------|:-------------------:|:----------------:|----------|
-| [Fixed Probability](fixed-probability.md) | Never | No | No | Standard A/B tests, straightforward inference |
-| [Thompson Sampling](thompson-sampling.md) | Outcome time | Yes | No | Minimizing regret, quickly finding the best arm |
-| [Double Thompson Sampling](double-thompson-sampling.md) | Outcome time | Yes | No | Pairwise comparisons, relative preferences |
-| [Balancing Walk Design](bwd.md) | Assignment time | No | Yes | Covariate balance and improved precision (clinical trials) |
-| [Linear Thompson Sampling](linear-thompson-sampling.md) | Outcome time | Yes | Yes | Personalised treatment based on participant covariates |
-| [Tsallis-INF](tsallis-inf.md) | Outcome time | Yes | No | Non-stationary or adversarial environments |
+| Model | Updates at | Mutates in | Adapts to outcomes? | Uses covariates? | Best for |
+|-------|-----------|-----------|:-------------------:|:----------------:|----------|
+| [Fixed Probability](fixed-probability.md) | Never | — | No | No | Standard A/B tests, straightforward inference |
+| [Thompson Sampling](thompson-sampling.md) | Outcome time | `partial_fit` | Yes | No | Minimizing regret, quickly finding the best arm |
+| [Double Thompson Sampling](double-thompson-sampling.md) | Outcome time | `partial_fit` | Yes | No | Pairwise comparisons, relative preferences |
+| [Balancing Walk Design](bwd.md) | Assignment time | `assign_treatment` | No | Yes | Covariate balance and improved precision (clinical trials) |
+| [Linear Thompson Sampling](linear-thompson-sampling.md) | Outcome time | `partial_fit` | Yes | Yes | Personalised treatment based on participant covariates |
+| [Tsallis-INF](tsallis-inf.md) | Outcome time | `partial_fit` | Yes | No | Non-stationary or adversarial environments |
+
+!!! note "Mutation semantics"
+    `compute_treatment_probs` is always a **pure query** — it never mutates model state. State changes happen exclusively through the method listed in the "Mutates in" column. This means you can safely call `compute_treatment_probs` for monitoring or inspection without side effects. See [Mutation Contracts](../../develop/models.md#mutation-contracts) for details.
 
 ## How to Choose
 
