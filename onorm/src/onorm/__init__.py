@@ -9,6 +9,7 @@ from .ordinal import OrdinalEncoder as OrdinalEncoder
 from .pipeline import Pipeline as Pipeline
 from .quantile import QuantileTransformer as QuantileTransformer
 from .quantile import TargetDistribution as TargetDistribution
+from .registry import normalizer_from_dict as normalizer_from_dict
 from .standard import StandardScaler as StandardScaler
 from .winsorize import Winsorizer as Winsorizer
 
@@ -18,6 +19,7 @@ __all__ = [
     "MinMaxScaler",
     "MultivariateNormalizer",
     "Normalizer",
+    "normalizer_from_dict",
     "OneHotEncoder",
     "OrdinalEncoder",
     "Pipeline",
