@@ -177,38 +177,10 @@ class Pipeline(Normalizer):
         if data.get("class") != "Pipeline":
             raise ValueError(f"Cannot deserialize {data.get('class')} as Pipeline")
 
-        # Import normalizer classes (avoid circular imports)
-        from . import (
-            MinMaxScaler,
-            MultivariateNormalizer,
-            QuantileTransformer,
-            StandardScaler,
-            Winsorizer,
-        )
-        from .hashing import FeatureHasher
-        from .onehot import OneHotEncoder
-        from .ordinal import OrdinalEncoder
-
-        class_map = {
-            "MinMaxScaler": MinMaxScaler,
-            "StandardScaler": StandardScaler,
-            "MultivariateNormalizer": MultivariateNormalizer,
-            "Winsorizer": Winsorizer,
-            "QuantileTransformer": QuantileTransformer,
-            "FeatureHasher": FeatureHasher,
-            "OneHotEncoder": OneHotEncoder,
-            "OrdinalEncoder": OrdinalEncoder,
-            "Pipeline": cls,
-        }
+        from .registry import normalizer_from_dict
 
         state = data["state"]
-        normalizers = []
-        for norm_data in state["normalizers"]:
-            norm_class = class_map.get(norm_data["class"])
-            if norm_class is None:
-                raise ValueError(f"Unknown normalizer class: {norm_data['class']}")
-            normalizers.append(norm_class.from_dict(norm_data))
-
+        normalizers = [normalizer_from_dict(norm_data) for norm_data in state["normalizers"]]
         return cls(normalizers)
 
     def to_json(self) -> str:
