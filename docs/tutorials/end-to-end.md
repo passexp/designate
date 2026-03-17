@@ -160,12 +160,17 @@ Once the experiment has enough data, use the analysis package to estimate treatm
 from analysis.data import connect_db, load_participants
 from designate.config import load_config
 
-db = connect_db("sqlite:///designate.db")  # or your PostgreSQL URL
+db = connect_db("sqlite:///designate.db")  # or your DoltgreSQL/PostgreSQL URL
 participants = load_participants(db)
 config = load_config("experiment.yaml")
 ```
 
-If you ran the experiment using the Python API with defaults, the database is an in-memory SQLite. For a production experiment using the runner, point to your PostgreSQL instance.
+**Note:** The `Experiment` class uses an in-memory SQLite database by default,
+which is not accessible via `connect_db`. To analyze results after the fact,
+configure the experiment with a file-backed database (e.g.
+`sqlite:///designate.db`) or access the experiment object's database directly
+via `exp.db`. For a production experiment using the runner, point to your
+DoltgreSQL instance.
 
 ### Estimate Marginal Probabilities
 
