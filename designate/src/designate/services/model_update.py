@@ -29,6 +29,21 @@ class ModelUpdateService:
     ``train()`` or ``incremental_update()`` (e.g. in response to a
     ``MonitorAction``).
 
+    Thread-safety
+    -------------
+    **Not thread-safe — caller must synchronize.**  This service holds no
+    internal lock.  While its instance attributes are effectively immutable
+    after construction, ``train()`` and ``batch_update()`` perform
+    read-modify-write cycles against the database and storage backends that
+    are not atomic.  Concurrent calls could produce conflicting model
+    versions or corrupt checkpoint ordering.
+
+    In the standard deployment the ``AsyncOrchestrator`` in the runner
+    package serializes all training calls behind an ``asyncio.Lock``.
+    If you use ``ModelUpdateService`` outside the orchestrator, you must
+    provide your own locking to ensure at most one training operation
+    runs at a time.
+
     Args:
         config: Experiment configuration.
         db: Database backend for querying training data.
