@@ -11,8 +11,8 @@ The runner is configured entirely through environment variables. Set these in yo
 | `STORAGE_PATH` | string | `./model_storage` | Directory for serialized model artifacts |
 | `MONITOR_POLL_INTERVAL` | float | `30.0` | Seconds between threshold checks |
 | `MODEL_REFRESH_INTERVAL` | float | `30.0` | Seconds between model reload checks |
-| `BATCH_SIZE` | int | `50` | Number of responses that trigger a batch update |
-| `RETRAIN_THRESHOLD` | int | `500` | Number of responses that trigger a full retrain |
+| `BATCH_SIZE` | int | config or `50` | Number of responses that trigger a batch update |
+| `RETRAIN_THRESHOLD` | int | config or `500` | Number of responses that trigger a full retrain |
 | `MAX_WORKERS` | int | `4` | Thread pool size for async orchestrator |
 | `HOST` | string | `0.0.0.0` | Server bind address |
 | `PORT` | int | `8000` | Server bind port |
@@ -76,6 +76,8 @@ These control the model update schedule:
 - After `RETRAIN_THRESHOLD` total responses, the monitor triggers a full retrain from all data
 
 Set `RETRAIN_THRESHOLD` higher than `BATCH_SIZE`. For example, with defaults (50 / 500), the model gets 10 batch updates before a full retrain.
+
+**Priority:** These environment variables act as overrides. If the experiment config includes a `monitoring` section, those values are used by default. When the environment variables are explicitly set, they take precedence over the config file values. If neither is provided, the built-in defaults (50 / 500) apply.
 
 ## Recommended Production Values
 

@@ -22,7 +22,11 @@ class RuntimeConfig:
         monitor_poll_interval: Seconds between monitor threshold checks.
         model_refresh_interval: Seconds between model reload checks.
         batch_size: Number of new responses that triggers a batch update.
+            When ``None`` (env var not set), defers to the experiment config's
+            ``monitoring`` section or built-in defaults.
         retrain_threshold: Number of new responses that triggers a full retrain.
+            When ``None`` (env var not set), defers to the experiment config's
+            ``monitoring`` section or built-in defaults.
         max_workers: Maximum number of thread pool workers for the async
             orchestrator.  Must be >= 4 to avoid background loops starving
             assignment requests.
@@ -36,8 +40,8 @@ class RuntimeConfig:
     storage_path: str = "./model_storage"
     monitor_poll_interval: float = 30.0
     model_refresh_interval: float = 30.0
-    batch_size: int = 50
-    retrain_threshold: int = 500
+    batch_size: int | None = None
+    retrain_threshold: int | None = None
     max_workers: int = 4
     host: str = "0.0.0.0"  # noqa: S104
     port: int = 8000
@@ -75,8 +79,8 @@ class RuntimeConfig:
             model_refresh_interval=float(
                 env.get("MODEL_REFRESH_INTERVAL", cls.model_refresh_interval)
             ),
-            batch_size=int(env.get("BATCH_SIZE", cls.batch_size)),
-            retrain_threshold=int(env.get("RETRAIN_THRESHOLD", cls.retrain_threshold)),
+            batch_size=int(env["BATCH_SIZE"]) if "BATCH_SIZE" in env else None,
+            retrain_threshold=int(env["RETRAIN_THRESHOLD"]) if "RETRAIN_THRESHOLD" in env else None,
             max_workers=int(env.get("MAX_WORKERS", cls.max_workers)),
             host=env.get("HOST", cls.host),
             port=int(env.get("PORT", cls.port)),
