@@ -25,7 +25,7 @@ The replay engine handles different model types automatically based on their
 - **Assignment-time models** (BWD) update state during each assignment call.
   Shuffling arrival order produces different walk states, which is exactly
   what's needed to integrate out order dependence.
-- **Outcome-time models** (Thompson Sampling, DTS, Tsallis-INF) receive outcome
+- **Outcome-time models** (Thompson Sampling, DTS, Tsallis-INF, Linear Thompson Sampling) receive outcome
   feedback after each assignment within the replication ("immediate outcome"
   model). Different orderings produce different outcome histories, yielding
   order-independent marginal probabilities suitable for IPW.
