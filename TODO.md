@@ -1,9 +1,5 @@
 # Architecture Cohesion TODOs
 
-## 3. Move monitor thresholds into ExperimentConfig
-
-`batch_size` and `retrain_threshold` are environment variables in runner's `RuntimeConfig`, not part of `ExperimentConfig`. Users can't version-control training thresholds alongside their experiment definition, and different experiments sharing a runner can't have different thresholds. Add an optional `training` or `monitoring` section to `ExperimentConfig`, with environment variables as overrides.
-
 ## 4. Extract shared assignment pipeline
 
 `analysis/src/analysis/replay.py`'s `run_replication()` re-implements the same normalize → encode → assign pipeline that `AssignmentService.assign()` performs (~100 lines of duplicated logic). If the assignment pipeline in designate-core changes, the replay engine could silently diverge from production behavior. Extract the core preprocess → normalize → assign pipeline from `AssignmentService` into a pure function that both the service and replay engine can call.

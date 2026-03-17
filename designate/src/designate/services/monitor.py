@@ -16,6 +16,10 @@ class MonitorAction(enum.Enum):
     FULL_RETRAIN = "full_retrain"
 
 
+_DEFAULT_BATCH_SIZE = 50
+_DEFAULT_RETRAIN_THRESHOLD = 500
+
+
 class MonitorService:
     """Check response counts against configured thresholds.
 
@@ -23,11 +27,21 @@ class MonitorService:
     compares counts to thresholds, and returns a ``MonitorAction``.  It never
     starts background tasks, polls, or triggers side effects.
 
+    Threshold resolution order (highest priority first):
+
+    1. Explicit keyword arguments (used by the runner to forward env-var overrides).
+    2. Values from ``config.monitoring``, if the experiment config includes a
+       ``monitoring`` section.
+    3. Built-in defaults (batch_size=50, retrain_threshold=500).
+
     Args:
         config: Experiment configuration.
         db: Database backend for querying participant counts.
-        batch_size: Number of new responses that triggers a batch update.
-        retrain_threshold: Number of new responses that triggers a full retrain.
+        batch_size: Override for the batch-update threshold.  When ``None``,
+            the value is read from ``config.monitoring`` or the built-in default.
+        retrain_threshold: Override for the full-retrain threshold.  When
+            ``None``, the value is read from ``config.monitoring`` or the
+            built-in default.
     """
 
     def __init__(
@@ -35,13 +49,22 @@ class MonitorService:
         config: ExperimentConfig,
         db: DatabaseBackend,
         *,
-        batch_size: int = 50,
-        retrain_threshold: int = 500,
+        batch_size: int | None = None,
+        retrain_threshold: int | None = None,
     ) -> None:
         self._config = config
         self._db = db
-        self._batch_size = batch_size
-        self._retrain_threshold = retrain_threshold
+        monitoring = config.monitoring
+        self._batch_size = (
+            batch_size
+            if batch_size is not None
+            else (monitoring.batch_size if monitoring else _DEFAULT_BATCH_SIZE)
+        )
+        self._retrain_threshold = (
+            retrain_threshold
+            if retrain_threshold is not None
+            else (monitoring.retrain_threshold if monitoring else _DEFAULT_RETRAIN_THRESHOLD)
+        )
 
     def check_thresholds(self) -> MonitorAction:
         """Check how many new responses exist since the last checkpoint.

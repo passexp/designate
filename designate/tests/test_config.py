@@ -14,6 +14,7 @@ from designate.config.schema import (
     Encoding,
     ExperimentConfig,
     MinMaxStep,
+    MonitoringConfig,
     Normalization,
     NormalizationConfig,
     NumericValidation,
@@ -402,3 +403,56 @@ def test_load_invalid_config_json(tmp_path: Path):
     path.write_text(json.dumps({"experiment": {"name": "x"}}))
     with pytest.raises(ValidationError):
         load_config(path)
+
+
+# ── Monitoring config ──
+
+
+def test_monitoring_defaults():
+    mc = MonitoringConfig()
+    assert mc.batch_size == 50
+    assert mc.retrain_threshold == 500
+
+
+def test_monitoring_custom_values():
+    mc = MonitoringConfig(batch_size=10, retrain_threshold=100)
+    assert mc.batch_size == 10
+    assert mc.retrain_threshold == 100
+
+
+def test_monitoring_retrain_must_exceed_batch():
+    with pytest.raises(ValidationError, match="retrain_threshold.*must be > batch_size"):
+        MonitoringConfig(batch_size=100, retrain_threshold=100)
+
+
+def test_monitoring_retrain_less_than_batch_raises():
+    with pytest.raises(ValidationError, match="retrain_threshold.*must be > batch_size"):
+        MonitoringConfig(batch_size=100, retrain_threshold=50)
+
+
+def test_monitoring_batch_size_must_be_positive():
+    with pytest.raises(ValidationError):
+        MonitoringConfig(batch_size=0)
+
+
+def test_monitoring_optional_in_experiment_config():
+    data = _minimal_config()
+    config = ExperimentConfig.model_validate(data)
+    assert config.monitoring is None
+
+
+def test_monitoring_in_experiment_config():
+    data = _minimal_config(monitoring={"batch_size": 25, "retrain_threshold": 200})
+    config = ExperimentConfig.model_validate(data)
+    assert config.monitoring is not None
+    assert config.monitoring.batch_size == 25
+    assert config.monitoring.retrain_threshold == 200
+
+
+def test_monitoring_round_trip():
+    data = _minimal_config(monitoring={"batch_size": 10, "retrain_threshold": 100})
+    config = ExperimentConfig.model_validate(data)
+    dumped = config.model_dump()
+    config2 = ExperimentConfig.model_validate(dumped)
+    assert config2.monitoring is not None
+    assert config2.monitoring.batch_size == 10

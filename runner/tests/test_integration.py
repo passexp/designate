@@ -209,7 +209,7 @@ class TestConfigLoading:
         assert cfg.database_url == "sqlite:///designate.db"
         assert cfg.storage_path == "./model_storage"
         assert cfg.port == 8000
-        assert cfg.batch_size == 50
+        assert cfg.batch_size is None
 
     def test_from_env_overrides(self):
         """All settings can be overridden via env vars."""
