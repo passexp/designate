@@ -14,6 +14,7 @@ from designate.db.base import DatabaseBackend
 from designate.models.base import BaseModel
 from designate.models.serialization import deserialize_model
 from designate.preprocessing import (
+    build_encoders,
     build_normalizers,
     build_pipeline,
     covariates_to_array,
@@ -79,6 +80,9 @@ class AssignmentService:
         self._normalizable_names: list[str] = get_normalizable_names(config)
         self._feature_order: list[str] = get_feature_order(config)
         self._lock = threading.Lock()
+
+        # Build cached encoders for categorical covariates (stateless, no persistence needed)
+        self._encoders = build_encoders(config)
 
         # Try a single multi-dimensional pipeline first (all covariates share
         # one method).  If that fails, fall back to per-covariate normalizers.
@@ -181,7 +185,7 @@ class AssignmentService:
             raise RuntimeError(msg)
 
         # Preprocess (validate + encode) — pure function, no shared state
-        processed = preprocess_covariates(covariates, self._config)
+        processed = preprocess_covariates(covariates, self._config, encoders=self._encoders)
 
         # Lock protects the mutable Pipeline and Model state from
         # concurrent access when the runner dispatches assignments to

@@ -36,6 +36,7 @@ from designate.config.schema import (
     Encoding,
     ExperimentConfig,
     ExperimentMetadata,
+    HashingConfig,
     ModelConfig,
     Normalization,
     NormalizationConfig,
@@ -101,14 +102,28 @@ class Categorical:
     """Categorical covariate specification.
 
     Args:
-        values: Allowed category values.  ``None`` means any string accepted.
+        values: Allowed category values.  ``None`` means any string accepted
+            (requires ``encoding=Encoding.HASHING``).
         encoding: How to encode categories for the model.
+            - ``ONEHOT`` (default): One-hot encode into binary columns.
+              Requires ``values`` to be specified.
+            - ``ORDINAL``: Integer encode in order of ``values``.
+              Requires ``values`` to be specified.
+            - ``HASHING``: Feature hashing into fixed-size vector.
+              Works without ``values`` for open-ended categories.
+        n_features_out: Output dimensionality for hashing encoding.
+            Only used when ``encoding=Encoding.HASHING``.
         required: Whether this covariate is required.
     """
 
     values: tuple[str, ...] | None = None
     encoding: Encoding = Encoding.ONEHOT
+    n_features_out: int = 32
     required: bool = False
+
+    def __post_init__(self) -> None:
+        if self.n_features_out < 1:
+            raise ValueError(f"n_features_out must be >= 1, got {self.n_features_out}")
 
 
 @dataclass(frozen=True)
@@ -330,10 +345,14 @@ def _covariate_to_config(spec: CovariateSpec) -> CovariateConfig:
         validation = None
         if spec.values is not None:
             validation = CategoricalValidation(allowed_values=list(spec.values))
+        hashing = None
+        if spec.encoding == Encoding.HASHING:
+            hashing = HashingConfig(n_features_out=spec.n_features_out)
         return CovariateConfig(
             type=CovariateType.CATEGORICAL,
             validation=validation,
             encoding=spec.encoding,
+            hashing=hashing,
             required=spec.required,
         )
     # Boolean
@@ -557,6 +576,10 @@ class Experiment:
         self._update_svc = ModelUpdateService(self._config, self._db, self._storage)
         self._assignment_svc.load_model()
 
+        from designate.preprocessing import build_encoders
+
+        self._encoders = build_encoders(self._config)
+
     # ── Runner-parity methods ─────────────────────────────────────
 
     def assign(self, participant_id: str, covariates: dict[str, Any]) -> AssignmentResult:
@@ -654,7 +677,7 @@ class Experiment:
         """
         from designate.preprocessing import preprocess_covariates
 
-        processed = preprocess_covariates(covariates, self._config)
+        processed = preprocess_covariates(covariates, self._config, encoders=self._encoders)
         return self._assignment_svc.predict(processed)
 
     # ── Properties ────────────────────────────────────────────────

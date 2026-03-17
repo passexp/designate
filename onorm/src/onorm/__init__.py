@@ -4,6 +4,8 @@ from .hashing import FeatureHasher as FeatureHasher
 from .minmax import MinMaxScaler as MinMaxScaler
 from .mvnorm import MultivariateNormalizer as MultivariateNormalizer
 from .normalization_base import Normalizer as Normalizer
+from .onehot import OneHotEncoder as OneHotEncoder
+from .ordinal import OrdinalEncoder as OrdinalEncoder
 from .pipeline import Pipeline as Pipeline
 from .quantile import QuantileTransformer as QuantileTransformer
 from .quantile import TargetDistribution as TargetDistribution
@@ -16,6 +18,8 @@ __all__ = [
     "MinMaxScaler",
     "MultivariateNormalizer",
     "Normalizer",
+    "OneHotEncoder",
+    "OrdinalEncoder",
     "Pipeline",
     "TargetDistribution",
     "QuantileTransformer",

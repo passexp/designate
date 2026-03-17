@@ -58,6 +58,18 @@ class TestCovariateConstructors:
         assert c.values == ("A", "B", "C")
         assert c.encoding == Encoding.ORDINAL
 
+    def test_categorical_n_features_out_zero_raises(self):
+        with pytest.raises(ValueError, match="n_features_out must be >= 1"):
+            Categorical(encoding=Encoding.HASHING, n_features_out=0)
+
+    def test_categorical_n_features_out_negative_raises(self):
+        with pytest.raises(ValueError, match="n_features_out must be >= 1"):
+            Categorical(encoding=Encoding.HASHING, n_features_out=-1)
+
+    def test_categorical_hashing_valid(self):
+        c = Categorical(encoding=Encoding.HASHING, n_features_out=16)
+        assert c.n_features_out == 16
+
     def test_boolean_defaults(self):
         b = Boolean()
         assert b.required is False
