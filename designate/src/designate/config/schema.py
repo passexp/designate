@@ -5,7 +5,6 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Annotated, Any, Literal
 
-from onorm.quantile import TargetDistribution
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from designate.models import ModelType
@@ -114,7 +113,7 @@ class QuantileStep(BaseModel):
 
     name: Literal["quantile"]
     max_centroids: int = 1000
-    target_distribution: TargetDistribution = TargetDistribution.UNIFORM
+    target_distribution: Literal["uniform", "normal"] = "uniform"
 
 
 NormalizerStep = Annotated[
