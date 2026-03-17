@@ -41,6 +41,19 @@ class AssignmentService:
     The pipeline state is persisted alongside the model version in
     storage.
 
+    Thread-safety
+    -------------
+    **Thread-safe.**  All mutable state (model, pipeline, normalizers, and
+    model version) is protected by an internal ``threading.Lock``.
+
+    * ``assign()`` acquires the lock for the full read → assign → persist
+      sequence, so concurrent calls from a ``ThreadPoolExecutor`` are safe
+      and duplicate assignments are prevented.
+    * ``load_model()`` swaps model and normalizer state atomically under
+      the same lock, so in-flight assignments always see a consistent set.
+    * ``save_normalizer()`` and ``predict()`` are read-only with respect to
+      shared state and do not require external synchronization.
+
     Args:
         config: Experiment configuration.
         db: Database backend for persisting assignment results.
