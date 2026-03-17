@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 from designate.config.schema import ExperimentConfig
 from designate.preprocessing import (
+    build_encoders,
     build_normalizers,
     build_pipeline,
     get_normalizable_names,
@@ -246,3 +247,86 @@ def test_preprocess_missing_optional_skipped():
     cfg = _config()
     result = preprocess_covariates({}, cfg)
     assert result == {}
+
+
+# ── build_encoders ──
+
+
+def test_build_encoders_onehot():
+    from onorm import OneHotEncoder
+
+    cfg = _config(
+        covariates={
+            "color": {
+                "type": "categorical",
+                "encoding": "onehot",
+                "validation": {"allowed_values": ["red", "green", "blue"]},
+            },
+        }
+    )
+    encoders = build_encoders(cfg)
+    assert "color" in encoders
+    assert isinstance(encoders["color"], OneHotEncoder)
+
+
+def test_build_encoders_ordinal():
+    from onorm import OrdinalEncoder
+
+    cfg = _config(
+        covariates={
+            "size": {
+                "type": "categorical",
+                "encoding": "ordinal",
+                "validation": {"allowed_values": ["S", "M", "L"]},
+            },
+        }
+    )
+    encoders = build_encoders(cfg)
+    assert "size" in encoders
+    assert isinstance(encoders["size"], OrdinalEncoder)
+
+
+def test_build_encoders_hashing():
+    from onorm import FeatureHasher
+
+    cfg = _config(
+        covariates={
+            "tag": {
+                "type": "categorical",
+                "encoding": "hashing",
+                "hashing": {"n_features_out": 16},
+            },
+        }
+    )
+    encoders = build_encoders(cfg)
+    assert "tag" in encoders
+    assert isinstance(encoders["tag"], FeatureHasher)
+
+
+def test_build_encoders_skips_non_categorical():
+    cfg = _config()
+    encoders = build_encoders(cfg)
+    assert "age" not in encoders
+    assert "income" not in encoders
+    assert "active" not in encoders
+
+
+def test_preprocess_with_cached_encoders():
+    cfg = _config(
+        covariates={
+            "color": {
+                "type": "categorical",
+                "encoding": "onehot",
+                "validation": {"allowed_values": ["red", "green", "blue"]},
+            },
+            "size": {
+                "type": "categorical",
+                "encoding": "ordinal",
+                "validation": {"allowed_values": ["S", "M", "L"]},
+            },
+        }
+    )
+    encoders = build_encoders(cfg)
+    without = preprocess_covariates({"color": "red", "size": "M"}, cfg)
+    with_enc = preprocess_covariates({"color": "red", "size": "M"}, cfg, encoders=encoders)
+    assert without == with_enc

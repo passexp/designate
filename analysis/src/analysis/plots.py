@@ -31,7 +31,7 @@ def plot_state_timeline(
     Returns:
         The matplotlib Axes with the stacked area chart.
     """
-    import matplotlib.pyplot as plt  # type: ignore[import-not-found]
+    import matplotlib.pyplot as plt
 
     if ax is None:
         _, ax = plt.subplots(figsize=(12, 6))
