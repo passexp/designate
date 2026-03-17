@@ -121,6 +121,10 @@ class Categorical:
     n_features_out: int = 32
     required: bool = False
 
+    def __post_init__(self) -> None:
+        if self.n_features_out < 1:
+            raise ValueError(f"n_features_out must be >= 1, got {self.n_features_out}")
+
 
 @dataclass(frozen=True)
 class Boolean:
@@ -572,6 +576,10 @@ class Experiment:
         self._update_svc = ModelUpdateService(self._config, self._db, self._storage)
         self._assignment_svc.load_model()
 
+        from designate.preprocessing import build_encoders
+
+        self._encoders = build_encoders(self._config)
+
     # ── Runner-parity methods ─────────────────────────────────────
 
     def assign(self, participant_id: str, covariates: dict[str, Any]) -> AssignmentResult:
@@ -669,7 +677,7 @@ class Experiment:
         """
         from designate.preprocessing import preprocess_covariates
 
-        processed = preprocess_covariates(covariates, self._config)
+        processed = preprocess_covariates(covariates, self._config, encoders=self._encoders)
         return self._assignment_svc.predict(processed)
 
     # ── Properties ────────────────────────────────────────────────
