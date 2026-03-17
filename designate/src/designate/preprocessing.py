@@ -39,6 +39,7 @@ __all__ = [
     "covariates_to_array",
     "get_feature_order",
     "get_normalizable_names",
+    "normalize_covariates",
     "preprocess_covariates",
 ]
 
@@ -195,6 +196,40 @@ def build_pipeline(config: ExperimentConfig) -> Pipeline | None:
     method = methods.pop()
     cls = _NORMALIZER_MAP[Normalization(method)]
     return Pipeline([cls(n_dim=n_dim)])
+
+
+def normalize_covariates(
+    processed: dict[str, float],
+    pipeline: Pipeline | None,
+    normalizers: dict[str, Normalizer] | None,
+    normalizable_names: list[str],
+) -> None:
+    """Incrementally normalize processed covariates in place.
+
+    Applies ``partial_fit_transform`` using either a single multi-dimensional
+    ``Pipeline`` or per-covariate ``Normalizer`` instances.  This is the
+    shared normalization step used by both :class:`AssignmentService` and the
+    analysis replay engine.
+
+    Args:
+        processed: Mutable dict of preprocessed covariate values (modified
+            in place).
+        pipeline: A multi-dimensional normalizer pipeline, or ``None``.
+        normalizers: Per-covariate normalizer instances, or ``None``.
+        normalizable_names: Ordered covariate names eligible for
+            normalization.
+    """
+    if pipeline is not None and normalizable_names:
+        x = np.array([processed[name] for name in normalizable_names])
+        x_norm = pipeline.partial_fit_transform(x)
+        for i, name in enumerate(normalizable_names):
+            processed[name] = float(x_norm[i])
+    elif normalizers is not None:
+        for name, norm in normalizers.items():
+            if name in processed:
+                x = np.array([processed[name]])
+                x_norm = norm.partial_fit_transform(x)
+                processed[name] = float(x_norm[0])
 
 
 def get_normalizable_names(config: ExperimentConfig) -> list[str]:

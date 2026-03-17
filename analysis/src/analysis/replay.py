@@ -37,6 +37,7 @@ from designate.preprocessing import (
     covariates_to_array,
     get_feature_order,
     get_normalizable_names,
+    normalize_covariates,
     preprocess_covariates,
 )
 from designate.types import DiscreteAssignment
@@ -153,26 +154,6 @@ def _build_normalizer_state(
         return None, (normalizers if normalizers else None), normalizable_names
 
 
-def _normalize_in_place(
-    processed: dict[str, float],
-    pipeline: Pipeline | None,
-    normalizers: dict[str, Normalizer] | None,
-    normalizable_names: list[str],
-) -> None:
-    """Apply normalizer(s) to processed covariates, mutating in place."""
-    if pipeline is not None and normalizable_names:
-        x = np.array([processed[name] for name in normalizable_names])
-        x_norm = pipeline.partial_fit_transform(x)
-        for i, name in enumerate(normalizable_names):
-            processed[name] = float(x_norm[i])
-    elif normalizers is not None:
-        for name, norm in normalizers.items():
-            if name in processed:
-                x = np.array([processed[name]])
-                x_norm = norm.partial_fit_transform(x)
-                processed[name] = float(x_norm[0])
-
-
 def run_replication(
     config: ExperimentConfig,
     participants: ParticipantData,
@@ -214,7 +195,7 @@ def run_replication(
 
     for idx in order:
         processed = preprocess_covariates(participants.covariates[idx], config)
-        _normalize_in_place(processed, pipeline, normalizers, normalizable_names)
+        normalize_covariates(processed, pipeline, normalizers, normalizable_names)
         covariates_array = covariates_to_array(processed, feature_order)
 
         # Record probabilities BEFORE assignment mutates model state
