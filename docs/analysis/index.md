@@ -79,3 +79,7 @@ See [Analysis Deployment](deployment.md) for the full setup guide.
   and tracking experiment evolution over Dolt commits
 - [Deployment](deployment.md) — running JupyterLab alongside a deployed
   experiment
+- [Environment Reporting](environ.md) — `session_info()` for reproducibility
+  snapshots (Python, package versions, database info)
+- [Plotting Utilities](plots.md) — visualization functions for Dolt time-travel
+  analysis
