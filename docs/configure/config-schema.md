@@ -25,6 +25,7 @@ treatments:
   labels: [string, ...]    # discrete: required, min 2
   factors: {name: [...]}   # factorial: required
   range: [min, max]        # continuous: required
+  name: string             # continuous: default "treatment"
 
 outcome:                   # optional
   type: binary | continuous | ordinal
@@ -34,6 +35,10 @@ outcome:                   # optional
 model:
   type: string             # required
   hyperparameters: {}      # optional, type-dependent
+
+balancer:                  # optional
+  type: string             # balancer type
+  params: {}               # balancer-specific parameters
 ```
 
 ## Covariates
@@ -112,6 +117,47 @@ covariates:
 | `minmax` | Scale to [0, 1] based on observed range |
 | `winsorize` | Clip outliers at quantile bounds (TDigest-based) |
 | `quantile` | Map to uniform/normal via empirical CDF (TDigest-based) |
+
+### Parameterized Steps
+
+Instead of a string shorthand, you can pass a step object with parameters:
+
+```yaml
+covariates:
+  income:
+    type: numeric
+    normalization:
+      method:
+        name: winsorize
+        clip_q: [0.05, 0.95]
+        max_centroids: 500
+```
+
+Step parameters by type:
+
+| Step | Parameters |
+|------|-----------|
+| `standard` | `with_mean` (bool, default true), `with_std` (bool, default true), `ddof` (int, default 1) |
+| `minmax` | *(none)* |
+| `winsorize` | `clip_q` (tuple, default [0.0, 1.0]), `max_centroids` (int, default 1000) |
+| `quantile` | `max_centroids` (int, default 1000), `target_distribution` (`"uniform"` or `"normal"`, default `"uniform"`) |
+
+### Pipeline Chaining
+
+You can chain two or more steps into a pipeline:
+
+```yaml
+covariates:
+  income:
+    type: numeric
+    normalization:
+      method:
+        - name: winsorize
+          clip_q: [0.05, 0.95]
+        - standard
+```
+
+A pipeline must have at least 2 steps. Steps execute in order.
 
 ## Treatments
 
@@ -210,6 +256,64 @@ model:
     alpha: 0.5      # Confidence parameter (default 0.5)
     n_mc: 1000      # Monte Carlo samples (default 1000)
     seed: 42        # Optional random seed
+```
+
+### `bwd`
+
+Balancing Walk Design for covariate-adaptive treatment assignment. See [BWD](../design/models/bwd.md) for details.
+
+```yaml
+model:
+  type: bwd
+  hyperparameters:
+    D: 3              # Covariate dimension (required)
+    delta: 0.05       # Imbalance tolerance (default 0.05)
+    q: 0.5            # Target assignment probability (default 0.5)
+    intercept: true   # Add intercept term (default true)
+    phi: 1.0          # Balance-randomization tradeoff (default 1.0)
+    seed: 42          # Optional random seed
+    initial_N: 128    # Initial horizon (default 128)
+```
+
+### `tsallis_inf`
+
+Adversarial bandit using Tsallis-1/2 entropy regularization. See [Tsallis-INF](../design/models/tsallis-inf.md) for details.
+
+```yaml
+model:
+  type: tsallis_inf
+  hyperparameters:
+    outcome_mode: reward    # "reward" or "loss" (default "reward")
+    outcome_min: 0.0        # For rescaling outcomes (default 0.0)
+    outcome_max: 1.0        # For rescaling outcomes (default 1.0)
+    seed: 42                # Optional random seed
+```
+
+### `linear_thompson_sampling`
+
+Contextual bandit with per-arm Bayesian linear regression. See [Linear Thompson Sampling](../design/models/linear-thompson-sampling.md) for details.
+
+```yaml
+model:
+  type: linear_thompson_sampling
+  hyperparameters:
+    alpha: 1.0         # Exploration parameter (default 1.0)
+    lam: 1.0           # Ridge regularization (default 1.0)
+    intercept: true    # Add bias term (default true)
+    outcome_min: 0.0   # For rescaling outcomes (default 0.0)
+    outcome_max: 1.0   # For rescaling outcomes (default 1.0)
+    n_mc: 1000         # Monte Carlo samples (default 1000)
+    seed: 42           # Optional random seed
+```
+
+## Balancer
+
+Optional. Configures a covariate-adaptive balancer.
+
+```yaml
+balancer:
+  type: string       # Balancer type
+  params: {}         # Balancer-specific parameters
 ```
 
 ## Complete Examples

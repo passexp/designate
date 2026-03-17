@@ -2,7 +2,8 @@
 
 The analysis package includes a Docker Compose configuration that runs
 JupyterLab alongside a running designate experiment. It connects to the
-runner's PostgreSQL database and mounts its model storage volume read-only.
+runner's DoltgreSQL database (which speaks the PostgreSQL wire protocol) and
+mounts its model storage volume read-only.
 
 ## Prerequisites
 
@@ -33,7 +34,7 @@ Set these in `analysis/.env`:
 
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
-| `POSTGRES_PASSWORD` | Yes | — | Password for the runner's PostgreSQL instance. Must match `POSTGRES_PASSWORD` in `runner/.env` |
+| `POSTGRES_PASSWORD` | Yes | — | Password for the runner's DoltgreSQL instance. Must match `POSTGRES_PASSWORD` in `runner/.env` |
 | `JUPYTER_TOKEN` | Yes | — | Access token for JupyterLab (acts as a password) |
 | `JUPYTER_PORT` | No | `8888` | Port to expose JupyterLab on the host |
 
@@ -43,7 +44,10 @@ The analysis container connects to the runner's infrastructure without
 duplicating any services:
 
 - **Database access** — joins the runner's Docker network (`runner_default`) and
-  connects to PostgreSQL at `postgres:5432` using the shared password.
+  connects to DoltgreSQL at `postgres:5432` using the shared password. DoltgreSQL
+  speaks the PostgreSQL wire protocol, so standard PostgreSQL clients work
+  transparently. Use a `dolt://` URL scheme if you need snapshot/time-travel
+  features.
 - **Model storage** — mounts the runner's `runner_model_storage` volume at
   `/data/model_storage` in read-only mode. This gives access to all serialized
   model and normalizer snapshots.

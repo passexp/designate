@@ -22,9 +22,10 @@ existed when that commit was created — no interpolation, no guesswork.
 Connect to DoltgreSQL using a `dolt://` URL:
 
 ```python
+import os
 from analysis.data import connect_db
 
-db = connect_db("dolt://postgres:password@localhost:5432/designate")
+db = connect_db(os.environ["DATABASE_URL"])
 ```
 
 ## Point-in-Time Queries

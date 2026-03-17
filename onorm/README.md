@@ -25,6 +25,9 @@ pip install onorm
 - **Winsorizer**: Online outlier clipping using quantiles
 - **QuantileTransformer**: Transform features to uniform or normal distribution via marginal CDFs
 - **MultivariateNormalizer**: Online decorrelation and standardization
+- **OneHotEncoder**: Encode categorical features as binary vectors
+- **OrdinalEncoder**: Encode categorical features as integer indices
+- **FeatureHasher**: Fixed-size hashing trick for high-cardinality categoricals
 - **Pipeline**: Chain multiple normalizers sequentially
 
 All normalizers support:
@@ -154,10 +157,10 @@ from onorm import QuantileTransformer
 X_skewed = rng.lognormal(mean=0, sigma=1, size=(500, 3))
 
 # Create transformer to map to uniform distribution
-qt_uniform = QuantileTransformer(n_dim=3, output_distribution="uniform")
+qt_uniform = QuantileTransformer(n_dim=3, target_distribution="uniform")
 
 # Create transformer to map to normal distribution
-qt_normal = QuantileTransformer(n_dim=3, output_distribution="normal")
+qt_normal = QuantileTransformer(n_dim=3, target_distribution="normal")
 
 # Process stream
 X_uniform = []

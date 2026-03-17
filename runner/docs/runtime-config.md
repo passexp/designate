@@ -44,6 +44,13 @@ DATABASE_URL=sqlite:///designate.db
 DATABASE_URL=postgresql://user:password@host:5432/designate
 ```
 
+**DoltgreSQL** (production with versioning):
+```
+DATABASE_URL=dolt://user:password@doltgresql:5432/designate
+```
+
+The `dolt://` prefix is stripped and replaced with `postgresql://` for the psycopg driver, while the runner instantiates `DoltBackend` instead of `PostgresBackend`. Ensure `DOLT_PASSWORD` is set in the environment for DoltgreSQL connections.
+
 The Docker Compose setup overrides this to point at the bundled PostgreSQL service.
 
 ### `STORAGE_PATH`

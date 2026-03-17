@@ -185,11 +185,22 @@ The runner (and analysis package) strip the `dolt://` prefix and replace it with
 
 ### Versioning Methods
 
-`DoltBackend` adds three methods beyond the standard `DatabaseBackend` interface:
+`DoltBackend` adds five methods beyond the standard `DatabaseBackend` interface:
+
+**Versioning:**
 
 - **`dolt_commit(message)`** — Creates a Dolt commit snapshotting all current changes. Returns the commit hash.
 - **`dolt_log(limit=10)`** — Returns recent commit history as a list of dicts with `hash`, `committer`, `message`, and `date`.
 - **`dolt_diff(from_ref, to_ref, table="participants")`** — Returns row-level diffs between two refs (commit hashes, branches, or tags).
+
+**Time-travel queries:**
+
+- **`query_participants_as_of(ref, fields, *, order_by=None)`** — Query the participants table as it existed at a specific Dolt ref (commit hash, branch, tag, or relative ref like `"main~3"`). Returns a list of tuples.
+- **`count_participants_as_of(ref, group_by)`** — Count participants grouped by a field at a specific Dolt ref. Returns a list of `(value, count)` tuples.
+
+**Server info:**
+
+- **`server_version()`** — Returns a dict with `"dolt"` and `"postgres"` version strings.
 
 ### Auto-Commit on Checkpoint
 
