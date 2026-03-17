@@ -6,7 +6,6 @@ import logging
 import threading
 from typing import Any
 
-import numpy as np
 from onorm.normalization_base import Normalizer
 
 from designate.config.schema import ExperimentConfig
@@ -20,6 +19,7 @@ from designate.preprocessing import (
     covariates_to_array,
     get_feature_order,
     get_normalizable_names,
+    normalize_covariates,
     preprocess_covariates,
 )
 from designate.storage.base import StorageBackend
@@ -181,17 +181,9 @@ class AssignmentService:
                 return DiscreteAssignment(label=existing["treatment"])
 
             # Normalize if pipeline or per-covariate normalizers are configured
-            if self._pipeline is not None and self._normalizable_names:
-                x = np.array([processed[name] for name in self._normalizable_names])
-                x_norm = self._pipeline.partial_fit_transform(x)
-                for i, name in enumerate(self._normalizable_names):
-                    processed[name] = float(x_norm[i])
-            elif self._normalizers is not None:
-                for name, norm in self._normalizers.items():
-                    if name in processed:
-                        x = np.array([processed[name]])
-                        x_norm = norm.partial_fit_transform(x)
-                        processed[name] = float(x_norm[0])
+            normalize_covariates(
+                processed, self._pipeline, self._normalizers, self._normalizable_names
+            )
 
             # Assign treatment — models that couple assignment with state
             # update (BWD) override assign_treatment directly; bandit models
