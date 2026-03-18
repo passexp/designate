@@ -1,0 +1,25 @@
+name: Publish designate-runner
+
+on:
+  push:
+    tags: ["designate-runner-v*"]
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - run: uv build
+        working-directory: runner
+
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: runner/dist/

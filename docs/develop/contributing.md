@@ -52,6 +52,7 @@ uv run pytest
 uv run pytest designate/tests/
 uv run pytest onorm/tests/
 uv run pytest runner/tests/
+uv run pytest analysis/tests/
 ```
 
 ### Integration Tests
