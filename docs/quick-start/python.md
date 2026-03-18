@@ -94,7 +94,7 @@ print(exp.n_participants)
 
 Now that you can assign treatments, the natural next question is "how do I go from here to a complete experiment with valid conclusions?"
 
-- [End-to-End Tutorial](../tutorials/end-to-end.md) — Walk through the full lifecycle: assign, collect outcomes, retrain, analyze, and draw conclusions
+- [End-to-End Experiment](../examples/end-to-end.ipynb) — Walk through the full lifecycle: assign, collect outcomes, retrain, analyze, and draw conclusions
 - [Choosing a Model](../design/models/index.md) — Thompson Sampling is just one option — compare all six models
 - [Experiment API Example](../examples/experiment-api.ipynb) — Interactive notebook walkthrough with the high-level API
 - [Quick Start: Online (Runner)](runner.md) — Deploy as a web service instead of running in Python

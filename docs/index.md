@@ -121,7 +121,7 @@ That call normalized the covariates, chose a treatment, and recorded the assignm
 
 ## Quick Links
 
-- [End-to-End Tutorial](tutorials/end-to-end.md) — Complete experiment lifecycle from design to analysis
+- [End-to-End Experiment](examples/end-to-end.ipynb) — Complete experiment lifecycle from design to analysis
 - [Examples](examples/experiment-api.ipynb) — Interactive notebook walkthroughs
 - [Choosing a Model](design/models/index.md) — Compare assignment models
 - [Experiment Configuration](configure/experiments.md) — Annotated config examples
