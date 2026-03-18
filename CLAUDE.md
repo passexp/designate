@@ -54,12 +54,41 @@ Key paths:
 
 Core dependencies: numpy, scipy, fastdigest
 
-### runner
+### runner (PyPI: `designate-runner`)
 
-FastAPI deployment app that wires designate-core and onorm into a web service. Not published to PyPI.
+FastAPI deployment app that wires designate-core and onorm into a web service.
+
+Key imports:
+```python
+from runner.main import app
+from runner.config import Settings
+from runner.orchestration import Orchestrator
+from runner.metrics import MetricsCollector
+```
 
 Key paths:
 - `runner/src/runner/` — app entry point, config, metrics, middleware, and orchestration
+- `runner/tests/` — test suite
+
+### analysis (PyPI: `designate-analysis`)
+
+JupyterLab analysis environment for post-hoc experiment analysis. Connects to an experiment's database and model storage, loads participant data into pandas DataFrames, and runs Monte Carlo replays to estimate marginal treatment probabilities.
+
+Key imports:
+```python
+from analysis.data import connect_db, connect_storage, load_participants, load_model, load_normalizer
+from analysis.replay import replay, run_replication, ReplayResult
+from analysis.snapshots import load_participants_at, load_state_timeline, diff_between_versions
+from analysis.environ import session_info
+from analysis.plots import plot_state_timeline
+```
+
+Key paths:
+- `analysis/src/analysis/` — data extraction, replay engine, snapshots, environment reporting, plots
+- `analysis/tests/` — test suite
+- `analysis/notebooks/` — getting started notebook
+
+Core dependencies: designate-core, onorm, pandas, jupyterlab
 
 ## Tooling
 
@@ -104,7 +133,7 @@ bd list                     # All open issues
 ## Development Guidelines
 
 - Each package is independent with its own `pyproject.toml`
-- designate-core depends on onorm; runner depends on designate-core
+- designate-core depends on onorm; runner depends on designate-core; analysis depends on designate-core and onorm
 - Balancing Walk Design (BWD) is implemented natively in designate-core (`designate.models.bwd_model`), not as an external dependency
 - All normalizer and balancer state must be JSON-serializable for storage and model versioning
 - Timestamps are always UTC; version boundaries use `response_time < version_time`
@@ -115,5 +144,5 @@ bd list                     # All open issues
 
 - **Per-package CI:** Triggers on changes to each package directory (ruff check, format, ty, pytest)
 - **Workspace CI:** Runs on all PRs (full lint, format, type check, all tests)
-- **PyPI publishing:** Tag-triggered (`onorm-v*`, `designate-core-v*`) via trusted publishers
+- **PyPI publishing:** Tag-triggered (`onorm-v*`, `designate-core-v*`, `designate-runner-v*`, `designate-analysis-v*`) via trusted publishers
 - **Pre-commit:** ruff (check + format) and ty hooks configured in `.pre-commit-config.yaml`
