@@ -90,6 +90,14 @@ That call normalized the covariates, chose a treatment, and recorded the assignm
 
     [:octicons-arrow-right-24: Deployment](operate/deployment.md)
 
+-   :material-chart-box-outline:{ .lg .middle } __Post-hoc analysis__
+
+    ---
+
+    Load participant data, replay treatment assignments with shuffled orderings, and estimate marginal probabilities. Time-travel through experiment history with DoltgreSQL.
+
+    [:octicons-arrow-right-24: Analysis](analysis/index.md)
+
 </div>
 
 ## Get Started
@@ -118,5 +126,6 @@ That call normalized the covariates, chose a treatment, and recorded the assignm
 - [Choosing a Model](design/models/index.md) — Compare assignment models
 - [Experiment Configuration](configure/experiments.md) — Annotated config examples
 - [Deployment](operate/deployment.md) — Docker, PostgreSQL, production setup
+- [Analysis](analysis/index.md) — Post-hoc analysis, replay engine, and time-travel snapshots
 - [Architecture](design/architecture.md) — System design and data flow
 - [GitHub](https://github.com/passexp/designate)

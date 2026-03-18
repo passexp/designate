@@ -3,6 +3,8 @@
 [![CI](https://github.com/passexp/designate/actions/workflows/workspace.yml/badge.svg)](https://github.com/passexp/designate/actions/workflows/workspace.yml)
 [![PyPI - designate-core](https://img.shields.io/pypi/v/designate-core?label=designate-core)](https://pypi.org/project/designate-core/)
 [![PyPI - onorm](https://img.shields.io/pypi/v/onorm?label=onorm)](https://pypi.org/project/onorm/)
+[![PyPI - designate-runner](https://img.shields.io/pypi/v/designate-runner?label=designate-runner)](https://pypi.org/project/designate-runner/)
+[![PyPI - designate-analysis](https://img.shields.io/pypi/v/designate-analysis?label=designate-analysis)](https://pypi.org/project/designate-analysis/)
 [![Python](https://img.shields.io/pypi/pyversions/designate-core)](https://pypi.org/project/designate-core/)
 [![License](https://img.shields.io/pypi/l/designate-core)](https://pypi.org/project/designate-core/)
 [![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-000000.svg)](https://github.com/astral-sh/ruff)
@@ -25,7 +27,8 @@ Designate handles treatment assignment for experiments. Covariates are normalize
 designate/
 ├── designate/    # designate-core — models, services, storage, config
 ├── onorm/        # onorm — online normalization for streaming covariates
-└── runner/       # FastAPI deployment app (not published)
+├── runner/       # designate-runner — FastAPI deployment app
+└── analysis/     # designate-analysis — JupyterLab analysis environment
 ```
 
 ## Packages
@@ -34,7 +37,10 @@ designate/
 |---------|---------|-------------|
 | [designate-core](designate/) | `pip install designate-core` | Adaptive assignment models, services, storage backends, and experiment configuration |
 | [onorm](onorm/) | `pip install onorm` | Online normalization algorithms for streaming data (constant memory) |
-| [runner](runner/) | not published | FastAPI app that wires designate-core and onorm into a deployable web service |
+| [designate-runner](runner/) | `pip install designate-runner` | FastAPI app that wires designate-core and onorm into a deployable web service |
+| [designate-analysis](analysis/) | `pip install designate-analysis` | JupyterLab analysis environment for post-hoc experiment analysis |
+
+> **Recommended:** Clone the repository and use `uv sync` to install all packages together. This ensures cross-package version compatibility. Use `pip install` for standalone use of individual packages.
 
 ## Development
 
@@ -54,6 +60,7 @@ uv run ty check                 # Type check
 - [Architecture](docs/design/architecture.md) — System design, data flow, model lifecycle
 - [Experiment Configuration](docs/configure/experiments.md) — Configuration examples and reference
 - [API Reference](docs/operate/api-reference.md) — REST endpoints
+- [Analysis](docs/analysis/index.md) — Post-hoc analysis, replay engine, and time-travel snapshots
 
 ## License
 

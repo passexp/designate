@@ -39,6 +39,8 @@ nav:
       - Data Extraction: analysis/data.md
       - Replay Engine: analysis/replay.md
       - Time-Travel Snapshots: analysis/snapshots.md
+      - Session Info: analysis/environ.md
+      - Plots: analysis/plots.md
       - Deployment: analysis/deployment.md
   - Extend:
       - Custom Models: develop/custom-models.md

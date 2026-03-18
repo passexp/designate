@@ -7,6 +7,18 @@ Carlo replays to estimate marginal treatment probabilities.
 
 ## Install
 
+=== "Workspace (Recommended)"
+
+    Clone the repository and sync all packages together. This ensures
+    cross-package version compatibility between designate-core, onorm, and
+    analysis.
+
+    ```bash
+    git clone https://github.com/passexp/designate.git
+    cd designate
+    uv sync --all-packages
+    ```
+
 === "pip"
 
     ```bash
