@@ -8,9 +8,8 @@ nav:
   - Quick Start:
       - Python Library: quick-start/python.md
       - Online (Runner): quick-start/runner.md
-  - Tutorials:
-      - End-to-End Experiment: tutorials/end-to-end.md
   - Examples:
+      - End-to-End Experiment: examples/end-to-end.ipynb
       - Getting Started: examples/experiment-api.ipynb
       - Advanced — Services & Backends: examples/power-user.ipynb
       - Covariate-Balanced Assignment: examples/bwd-assignment.ipynb

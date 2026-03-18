@@ -71,7 +71,7 @@ Custom models can be registered via `register_model(ModelType("name"), MyModelCl
 
 Once you've chosen a model:
 
-- [End-to-End Tutorial](../../tutorials/end-to-end.md) — Walk through a complete experiment lifecycle from design to analysis
+- [End-to-End Experiment](../../examples/end-to-end.ipynb) — Walk through a complete experiment lifecycle from design to analysis
 - [Experiment Configuration](../../configure/experiments.md) — See annotated YAML config examples for each model type
 - [Normalization](../normalization.md) — Configure covariate preprocessing (especially important for BWD and Linear TS)
 - [Replay Engine](../../analysis/replay.md) — Understand how to compute valid treatment effect estimates for adaptive models

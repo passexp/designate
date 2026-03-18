@@ -15,7 +15,7 @@ jobs:
         with:
           enable-cache: true
 
-      - run: uv sync --all-packages --all-extras
+      - run: uv sync --all-packages --all-extras --group docs
 
       - run: uv run ruff check .
 
@@ -34,3 +34,6 @@ jobs:
 
       - name: Integration tests
         run: uv run pytest integration_tests/
+
+      - name: Build docs (executes notebooks)
+        run: uv run mkdocs build --strict
