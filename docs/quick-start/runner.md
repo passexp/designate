@@ -136,7 +136,7 @@ Returns `204 No Content` on success.
 
 You've assigned a treatment and recorded an outcome. Next, learn how the complete experiment lifecycle works — including model retraining and analysis:
 
-- [End-to-End Tutorial](../tutorials/end-to-end.md) — Complete experiment lifecycle from design to drawing conclusions
+- [End-to-End Experiment](../examples/end-to-end.ipynb) — Complete experiment lifecycle from design to drawing conclusions
 - [Choosing a Model](../design/models/index.md) — Compare assignment models (fixed_probability is just the simplest)
 - [Deployment](../operate/deployment.md) — Docker, PostgreSQL, and production setup
 - [API Reference](../operate/api-reference.md) — Full endpoint documentation
