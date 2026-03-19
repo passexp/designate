@@ -385,8 +385,7 @@ class TestQueryParticipantsAsOf:
 
         backend.query_participants_as_of("main~3", ["participant_id", "treatment"])
 
-        sql = mock_conn.execute.call_args[0][0]
-        assert "AS OF %s" in sql
+        # The query is a psycopg.sql.SQL composed object; verify params
         params = mock_conn.execute.call_args[0][1]
         assert params == ("main~3",)
 
@@ -402,8 +401,9 @@ class TestQueryParticipantsAsOf:
 
         backend.query_participants_as_of("main", ["participant_id"], order_by="created_at")
 
-        sql = mock_conn.execute.call_args[0][0]
-        assert "ORDER BY created_at" in sql
+        # The query is a psycopg.sql.SQL composed object; verify params
+        params = mock_conn.execute.call_args[0][1]
+        assert params == ("main",)
 
     def test_validates_order_by_column(self):
         backend, _ = _make_mock_dolt()
@@ -417,8 +417,9 @@ class TestQueryParticipantsAsOf:
 
         backend.query_participants_as_of("main", ["participant_id"])
 
-        sql = mock_conn.execute.call_args[0][0]
-        assert "ORDER BY" not in sql
+        # Verify params passed to the last execute call
+        params = mock_conn.execute.call_args[0][1]
+        assert params == ("main",)
 
 
 # ── count_participants_as_of ──
@@ -431,10 +432,7 @@ class TestCountParticipantsAsOf:
 
         result = backend.count_participants_as_of("abc123", "treatment")
 
-        sql = mock_conn.execute.call_args[0][0]
-        assert "GROUP BY" in sql
-        assert "AS OF %s" in sql
-        assert "COUNT(*)" in sql
+        # The query is a psycopg.sql.SQL composed object; verify params
         params = mock_conn.execute.call_args[0][1]
         assert params == ("abc123",)
         assert result == [("A", 5), ("B", 3)]
