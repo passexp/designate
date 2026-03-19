@@ -23,8 +23,25 @@ JUPYTER_TOKEN = "test-token"
 
 
 def _docker_env() -> dict[str, str]:
-    """Return environment for Docker commands."""
-    return {**os.environ}
+    """Return environment for Docker commands.
+
+    Negotiates the Docker API version so that a newer ``docker compose``
+    CLI (e.g. v5+, API 1.52) can talk to an older daemon (e.g. API 1.41).
+    """
+    env = {**os.environ}
+    if "DOCKER_API_VERSION" not in env:
+        try:
+            result = subprocess.run(
+                ["docker", "version", "--format", "{{.Server.APIVersion}}"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            if result.returncode == 0 and result.stdout.strip():
+                env["DOCKER_API_VERSION"] = result.stdout.strip()
+        except (FileNotFoundError, subprocess.TimeoutExpired):
+            pass
+    return env
 
 
 def _docker_available() -> bool:
