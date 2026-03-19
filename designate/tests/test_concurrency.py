@@ -68,6 +68,8 @@ def normalized_config() -> ExperimentConfig:
 def db(tmp_path: Path) -> Generator[SQLiteBackend]:
     # Use a file-based SQLite DB so all threads share the same database.
     # (In-memory DBs with threading.local create separate DBs per thread.)
+    # Note: Postgres concurrency tests should additionally verify that
+    # close() cleans up all per-thread connections (see PostgresBackend.close).
     backend = SQLiteBackend(str(tmp_path / "test.db"))
     yield backend
     backend.close()
@@ -150,6 +152,7 @@ class TestConcurrentModelSwap:
 
         errors: list[Exception] = []
         stop = threading.Event()
+        assign_counts: list[int] = []
 
         def assign_loop() -> None:
             i = 0
@@ -160,6 +163,7 @@ class TestConcurrentModelSwap:
                 except Exception as exc:
                     errors.append(exc)
                     break
+            assign_counts.append(i)
 
         def swap_models() -> None:
             for _ in range(5):
@@ -181,6 +185,10 @@ class TestConcurrentModelSwap:
             t.join(timeout=5)
 
         assert not errors, f"Concurrent model swap raised errors: {errors}"
+        total_assigns = sum(assign_counts)
+        assert total_assigns >= 4, (
+            f"Expected at least 4 successful assigns (one per thread), got {total_assigns}"
+        )
 
 
 class TestConcurrentPredict:

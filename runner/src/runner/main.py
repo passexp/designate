@@ -49,6 +49,7 @@ class TrainResponse(BaseModel):
 
 class AcceptedResponse(BaseModel):
     participant_id: str
+    status: str = "accepted"
 
 
 class HealthResponse(BaseModel):
@@ -192,7 +193,7 @@ async def submit_covariates(request: SubmitCovariatesRequest, raw: Request) -> A
 
     if not pending.register(request.participant_id):
         # Already in flight — don't spawn a duplicate background task.
-        return AcceptedResponse(participant_id=request.participant_id)
+        return AcceptedResponse(participant_id=request.participant_id, status="already_pending")
 
     task = asyncio.create_task(
         _background_assign(orch, metrics, pending, request.participant_id, request.covariates)
@@ -254,9 +255,10 @@ async def assign_treatment(
                 model_version=row.get("model_version"),
             )
 
-    # Final re-check: the background task may have completed between the
-    # initial DB check and the pending.has() check, in which case both
-    # paths above miss it.  Re-read the DB to close this race window.
+    # Race window: (1) initial DB check finds no row, (2) background task
+    # completes and signals the event, (3) pending.has() returns False
+    # because wait() already popped the event. Without this re-check,
+    # we'd 404 despite the assignment existing in the DB.
     row = db.get_participant(participant_id, ["treatment", "model_version"])
     if row is not None and row.get("treatment") is not None:
         return TreatmentResponse(
