@@ -97,22 +97,22 @@ class PostgresBackend(DatabaseBackend):
         with self._conn.transaction():
             self._conn.execute(_INIT_SQL)
 
-    def _init_connection(self) -> psycopg.Connection:  # type: ignore[type-arg]
+    def _init_connection(self) -> psycopg.Connection:
         """Create and initialise a connection for the current thread."""
         conn = psycopg.connect(self._conninfo, autocommit=self._autocommit)
         self._local.conn = conn
         return conn
 
     @property
-    def _conn(self) -> psycopg.Connection:  # type: ignore[type-arg]
+    def _conn(self) -> psycopg.Connection:
         """Return a per-thread connection, creating one if necessary."""
-        conn: psycopg.Connection | None = getattr(self._local, "conn", None)  # type: ignore[type-arg]
+        conn: psycopg.Connection | None = getattr(self._local, "conn", None)
         if conn is None or conn.closed:
             conn = self._init_connection()
         return conn
 
     @_conn.setter
-    def _conn(self, value: psycopg.Connection) -> None:  # type: ignore[type-arg]
+    def _conn(self, value: psycopg.Connection) -> None:
         self._local.conn = value
 
     def health_check(self) -> bool:
@@ -124,7 +124,7 @@ class PostgresBackend(DatabaseBackend):
 
     def close(self) -> None:
         """Close the per-thread connection."""
-        conn: psycopg.Connection | None = getattr(self._local, "conn", None)  # type: ignore[type-arg]
+        conn: psycopg.Connection | None = getattr(self._local, "conn", None)
         if conn is not None and not conn.closed:
             conn.close()
         self._local.conn = None
