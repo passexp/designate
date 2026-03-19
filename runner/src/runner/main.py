@@ -68,8 +68,12 @@ class PendingAssignments:
         self._errors: dict[str, str] = {}
         self._tasks: set[asyncio.Task[None]] = set()
 
-    def register(self, participant_id: str) -> None:
+    def register(self, participant_id: str) -> bool:
+        """Register a pending assignment. Returns False if already registered."""
+        if participant_id in self._events:
+            return False
         self._events[participant_id] = asyncio.Event()
+        return True
 
     def signal(self, participant_id: str, error: str | None = None) -> None:
         if error is not None:
@@ -186,7 +190,10 @@ async def submit_covariates(request: SubmitCovariatesRequest, raw: Request) -> A
     metrics = _get_metrics(raw)
     pending = _get_pending(raw)
 
-    pending.register(request.participant_id)
+    if not pending.register(request.participant_id):
+        # Already in flight — don't spawn a duplicate background task.
+        return AcceptedResponse(participant_id=request.participant_id)
+
     task = asyncio.create_task(
         _background_assign(orch, metrics, pending, request.participant_id, request.covariates)
     )
@@ -224,7 +231,7 @@ async def assign_treatment(
 
     # Already assigned — return immediately.
     row = db.get_participant(participant_id, ["treatment", "model_version"])
-    if row is not None:
+    if row is not None and row.get("treatment") is not None:
         return TreatmentResponse(
             participant_id=participant_id,
             treatment=row["treatment"],
@@ -240,12 +247,23 @@ async def assign_treatment(
         if error is not None:
             raise HTTPException(status_code=503, detail=error)
         row = db.get_participant(participant_id, ["treatment", "model_version"])
-        if row is not None:
+        if row is not None and row.get("treatment") is not None:
             return TreatmentResponse(
                 participant_id=participant_id,
                 treatment=row["treatment"],
                 model_version=row.get("model_version"),
             )
+
+    # Final re-check: the background task may have completed between the
+    # initial DB check and the pending.has() check, in which case both
+    # paths above miss it.  Re-read the DB to close this race window.
+    row = db.get_participant(participant_id, ["treatment", "model_version"])
+    if row is not None and row.get("treatment") is not None:
+        return TreatmentResponse(
+            participant_id=participant_id,
+            treatment=row["treatment"],
+            model_version=row.get("model_version"),
+        )
 
     raise HTTPException(status_code=404, detail=f"Participant {participant_id!r} not found")
 

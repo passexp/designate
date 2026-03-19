@@ -21,10 +21,15 @@ def _make_mock_postgres(*, autocommit: bool = True) -> tuple[DatabaseBackend, Ma
 
     Patches psycopg.connect so no real database is needed, then
     instantiates PostgresBackend which runs DDL via the mock.
+
+    After construction, the mock connection is stored in the backend's
+    thread-local storage, so subsequent property accesses return it
+    without calling psycopg.connect again.
     """
     mock_conn = MagicMock()
     mock_conn.transaction.return_value.__enter__ = MagicMock(return_value=None)
     mock_conn.transaction.return_value.__exit__ = MagicMock(return_value=False)
+    mock_conn.closed = False
 
     with patch.dict("sys.modules", {"psycopg": MagicMock()}):
         import importlib

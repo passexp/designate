@@ -1,6 +1,14 @@
-"""PostgreSQL database backend using psycopg (v3)."""
+"""PostgreSQL database backend using psycopg (v3).
+
+Thread-safety: each thread gets its own ``psycopg.Connection`` via
+``threading.local`` storage, mirroring the SQLite backend's approach.
+This avoids connection sharing across ``ThreadPoolExecutor`` workers
+and allows safe concurrent access.
+"""
 
 from __future__ import annotations
+
+import threading
 
 from designate.db.base import DatabaseBackend, Dialect
 
@@ -56,6 +64,16 @@ class PostgresBackend(DatabaseBackend):
     (``raw_data``, ``processed_data``, ``assignment_probs``) are
     transparently serialized / deserialized.
 
+    Thread-safety: each thread gets its own ``psycopg.Connection`` via
+    ``threading.local`` storage.  This avoids the single-connection
+    sharing problem that would cause query interleaving and connection
+    errors when the runner dispatches assignments to a
+    ``ThreadPoolExecutor``.
+
+    If you need connection pooling (e.g. for high-concurrency production
+    deployments with many threads), consider wrapping this backend with
+    ``psycopg_pool.ConnectionPool``.
+
     Args:
         conninfo: A PostgreSQL connection string (e.g.
             ``"host=localhost dbname=designate user=app"``).
@@ -67,12 +85,35 @@ class PostgresBackend(DatabaseBackend):
 
     def __init__(self, conninfo: str, *, autocommit: bool = True) -> None:
         self._autocommit = autocommit
-        self._conn = psycopg.connect(conninfo, autocommit=autocommit)
+        self._conninfo = conninfo
+        self._local = threading.local()
+
+        # Eagerly create the connection for the constructing thread so that
+        # callers can use the backend immediately (e.g. in tests).
+        self._init_connection()
         # Run DDL in an explicit transaction so that a failure in any
         # statement (e.g. index creation) rolls back the entire batch,
         # avoiding a partially-initialised database.
         with self._conn.transaction():
             self._conn.execute(_INIT_SQL)
+
+    def _init_connection(self) -> psycopg.Connection:  # type: ignore[type-arg]
+        """Create and initialise a connection for the current thread."""
+        conn = psycopg.connect(self._conninfo, autocommit=self._autocommit)
+        self._local.conn = conn
+        return conn
+
+    @property
+    def _conn(self) -> psycopg.Connection:  # type: ignore[type-arg]
+        """Return a per-thread connection, creating one if necessary."""
+        conn: psycopg.Connection | None = getattr(self._local, "conn", None)  # type: ignore[type-arg]
+        if conn is None or conn.closed:
+            conn = self._init_connection()
+        return conn
+
+    @_conn.setter
+    def _conn(self, value: psycopg.Connection) -> None:  # type: ignore[type-arg]
+        self._local.conn = value
 
     def health_check(self) -> bool:
         try:
@@ -80,6 +121,13 @@ class PostgresBackend(DatabaseBackend):
             return True
         except psycopg.Error:
             return False
+
+    def close(self) -> None:
+        """Close the per-thread connection."""
+        conn: psycopg.Connection | None = getattr(self._local, "conn", None)  # type: ignore[type-arg]
+        if conn is not None and not conn.closed:
+            conn.close()
+        self._local.conn = None
 
     def _commit(self) -> None:
         """No-op when autocommit is enabled."""
