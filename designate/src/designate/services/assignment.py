@@ -295,11 +295,12 @@ class AssignmentService:
         Raises:
             RuntimeError: If no model is loaded.
         """
+        # Safe outside lock: _model transitions None→model, never back to None.
         if self._model is None:
             msg = "No model loaded — call load_model() first"
             raise RuntimeError(msg)
+        covariates_array = covariates_to_array(processed_covariates, self._feature_order)
         with self._lock:
-            covariates_array = covariates_to_array(processed_covariates, self._feature_order)
             return self._model.compute_treatment_probs(covariates_array)
 
     @property

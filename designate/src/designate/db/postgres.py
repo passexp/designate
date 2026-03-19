@@ -87,6 +87,8 @@ class PostgresBackend(DatabaseBackend):
         self._autocommit = autocommit
         self._conninfo = conninfo
         self._local = threading.local()
+        self._all_conns: set[psycopg.Connection] = set()
+        self._all_conns_lock = threading.Lock()
 
         # Eagerly create the connection for the constructing thread so that
         # callers can use the backend immediately (e.g. in tests).
@@ -98,9 +100,15 @@ class PostgresBackend(DatabaseBackend):
             self._conn.execute(_INIT_SQL)
 
     def _init_connection(self) -> psycopg.Connection:
-        """Create and initialise a connection for the current thread."""
+        """Create and initialise a connection for the current thread.
+
+        DDL is only executed once by the constructing thread in ``__init__``.
+        Worker-thread connections assume tables already exist.
+        """
         conn = psycopg.connect(self._conninfo, autocommit=self._autocommit)
         self._local.conn = conn
+        with self._all_conns_lock:
+            self._all_conns.add(conn)
         return conn
 
     @property
@@ -108,6 +116,10 @@ class PostgresBackend(DatabaseBackend):
         """Return a per-thread connection, creating one if necessary."""
         conn: psycopg.Connection | None = getattr(self._local, "conn", None)
         if conn is None or conn.closed:
+            if conn is not None:
+                # Remove stale closed connection before creating a replacement
+                with self._all_conns_lock:
+                    self._all_conns.discard(conn)
             conn = self._init_connection()
         return conn
 
@@ -123,10 +135,18 @@ class PostgresBackend(DatabaseBackend):
             return False
 
     def close(self) -> None:
-        """Close the per-thread connection."""
-        conn: psycopg.Connection | None = getattr(self._local, "conn", None)
-        if conn is not None and not conn.closed:
-            conn.close()
+        """Close all per-thread connections.
+
+        Unlike the previous implementation that only closed the calling
+        thread's connection, this iterates every connection ever created
+        (tracked in ``_all_conns``) so worker-thread connections are not
+        leaked on shutdown.
+        """
+        with self._all_conns_lock:
+            for conn in self._all_conns:
+                if not conn.closed:
+                    conn.close()
+            self._all_conns.clear()
         self._local.conn = None
 
     def _commit(self) -> None:
