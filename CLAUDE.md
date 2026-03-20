@@ -20,7 +20,6 @@ designate/                    # Workspace root
 
 ## Tooling
 
-- **beads** (`bd ready`, `bd list`) for task management
 - **uv** — package/project management and virtual environments
 - **ruff** — linting and formatting
 - **ty** — type checking
