@@ -381,12 +381,15 @@ class TestBuildWhere:
 class TestQueryParticipantsAsOf:
     def test_generates_as_of_sql(self):
         backend, mock_conn = _make_mock_dolt()
+        _mock_psycopg.sql.reset_mock()
         mock_conn.execute.return_value.fetchall.return_value = []
 
         backend.query_participants_as_of("main~3", ["participant_id", "treatment"])
 
-        sql = mock_conn.execute.call_args[0][0]
-        assert "AS OF %s" in sql
+        # Verify the SQL template contains SELECT ... AS OF %s
+        sql_templates = [c[0][0] for c in _mock_psycopg.sql.SQL.call_args_list]
+        assert any("AS OF %s" in t for t in sql_templates)
+        assert any("SELECT" in t for t in sql_templates)
         params = mock_conn.execute.call_args[0][1]
         assert params == ("main~3",)
 
@@ -398,12 +401,18 @@ class TestQueryParticipantsAsOf:
 
     def test_appends_order_by(self):
         backend, mock_conn = _make_mock_dolt()
+        _mock_psycopg.sql.reset_mock()
         mock_conn.execute.return_value.fetchall.return_value = []
 
         backend.query_participants_as_of("main", ["participant_id"], order_by="created_at")
 
-        sql = mock_conn.execute.call_args[0][0]
-        assert "ORDER BY created_at" in sql
+        # Verify ORDER BY template and identifier
+        sql_templates = [c[0][0] for c in _mock_psycopg.sql.SQL.call_args_list]
+        assert any("ORDER BY" in t for t in sql_templates)
+        ident_calls = [c[0][0] for c in _mock_psycopg.sql.Identifier.call_args_list]
+        assert "created_at" in ident_calls
+        params = mock_conn.execute.call_args[0][1]
+        assert params == ("main",)
 
     def test_validates_order_by_column(self):
         backend, _ = _make_mock_dolt()
@@ -413,12 +422,16 @@ class TestQueryParticipantsAsOf:
 
     def test_no_order_by_when_not_specified(self):
         backend, mock_conn = _make_mock_dolt()
+        _mock_psycopg.sql.reset_mock()
         mock_conn.execute.return_value.fetchall.return_value = []
 
         backend.query_participants_as_of("main", ["participant_id"])
 
-        sql = mock_conn.execute.call_args[0][0]
-        assert "ORDER BY" not in sql
+        # Verify no ORDER BY template was used
+        sql_templates = [c[0][0] for c in _mock_psycopg.sql.SQL.call_args_list]
+        assert not any("ORDER BY" in t for t in sql_templates)
+        params = mock_conn.execute.call_args[0][1]
+        assert params == ("main",)
 
 
 # ── count_participants_as_of ──
@@ -427,14 +440,18 @@ class TestQueryParticipantsAsOf:
 class TestCountParticipantsAsOf:
     def test_generates_group_by_sql(self):
         backend, mock_conn = _make_mock_dolt()
+        _mock_psycopg.sql.reset_mock()
         mock_conn.execute.return_value.fetchall.return_value = [("A", 5), ("B", 3)]
 
         result = backend.count_participants_as_of("abc123", "treatment")
 
-        sql = mock_conn.execute.call_args[0][0]
-        assert "GROUP BY" in sql
-        assert "AS OF %s" in sql
-        assert "COUNT(*)" in sql
+        # Verify the SQL template contains GROUP BY, AS OF, and COUNT(*)
+        sql_templates = [c[0][0] for c in _mock_psycopg.sql.SQL.call_args_list]
+        assert any("GROUP BY" in t for t in sql_templates)
+        assert any("AS OF %s" in t for t in sql_templates)
+        assert any("COUNT(*)" in t for t in sql_templates)
+        ident_calls = [c[0][0] for c in _mock_psycopg.sql.Identifier.call_args_list]
+        assert "treatment" in ident_calls
         params = mock_conn.execute.call_args[0][1]
         assert params == ("abc123",)
         assert result == [("A", 5), ("B", 3)]

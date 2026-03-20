@@ -51,8 +51,10 @@ class AssignmentService:
       and duplicate assignments are prevented.
     * ``load_model()`` swaps model and normalizer state atomically under
       the same lock, so in-flight assignments always see a consistent set.
-    * ``save_normalizer()`` and ``predict()`` are read-only with respect to
-      shared state and do not require external synchronization.
+    * ``save_normalizer()`` acquires the lock to snapshot a consistent
+      normalizer state, preventing torn reads during concurrent assigns.
+    * ``predict()`` acquires the lock to read a consistent model snapshot,
+      preventing torn reads during concurrent model swaps or assigns.
 
     Args:
         config: Experiment configuration.
@@ -101,6 +103,16 @@ class AssignmentService:
         Raises:
             KeyError: If the requested version does not exist.
             RuntimeError: If no model versions are available.
+
+        Note:
+            Storage reads and deserialization happen outside the internal
+            lock; only the final state swap is atomic.  If two concurrent
+            calls supply different versions, the last caller to acquire
+            the lock wins — which may not be the chronologically latest
+            version.  The ``AsyncOrchestrator`` serializes all load calls
+            behind its own ``asyncio.Lock`` to prevent this.  Direct
+            users of ``AssignmentService`` should ensure at most one
+            ``load_model()`` call is in flight at a time.
         """
         if version is None:
             version = self._storage.get_latest_version()
@@ -230,6 +242,11 @@ class AssignmentService:
         Should be called after a batch of assignments to checkpoint the
         normalizer alongside the current model version.
 
+        The lock is held while snapshotting normalizer state to prevent
+        torn reads from concurrent ``assign()`` or ``load_model()`` calls.
+        The actual storage write happens outside the lock since it only
+        touches the (unshared) storage backend.
+
         Args:
             version: Version to save under.  Defaults to the currently
                 loaded model version.
@@ -238,24 +255,23 @@ class AssignmentService:
             RuntimeError: If no model version is loaded and *version* is
                 not provided.
         """
-        version = version or self._model_version
-        if version is None:
-            msg = "No model loaded — cannot save normalizer"
-            raise RuntimeError(msg)
-        if self._pipeline is not None:
-            self._storage.save_normalizer(
-                version,
-                self._pipeline.to_json().encode(),
-            )
-        elif self._normalizers is not None:
-            import json
+        with self._lock:
+            version = version or self._model_version
+            if version is None:
+                msg = "No model loaded — cannot save normalizer"
+                raise RuntimeError(msg)
+            if self._pipeline is not None:
+                data = self._pipeline.to_json().encode()
+            elif self._normalizers is not None:
+                import json
 
-            blob = json.dumps(
-                {"normalizers": {name: n.to_dict() for name, n in self._normalizers.items()}}
-            )
-            self._storage.save_normalizer(version, blob.encode())
-        else:
-            return
+                data = json.dumps(
+                    {"normalizers": {name: n.to_dict() for name, n in self._normalizers.items()}}
+                ).encode()
+            else:
+                return
+
+        self._storage.save_normalizer(version, data)
         logger.info("Saved normalizer state for version %s", version)
 
     def predict(self, processed_covariates: dict[str, float]) -> dict[str, float]:
@@ -264,6 +280,10 @@ class AssignmentService:
         Unlike ``assign``, this does **not** update normalizer state, mutate
         the model, or write to the database.  It is intended for read-only
         inspection of the model's current behaviour.
+
+        The lock is acquired to ensure a consistent model snapshot is read,
+        preventing torn reads during concurrent ``load_model()`` or
+        ``assign()`` calls (some models mutate internal state on assign).
 
         Args:
             processed_covariates: Already-preprocessed covariate values
@@ -275,11 +295,13 @@ class AssignmentService:
         Raises:
             RuntimeError: If no model is loaded.
         """
+        # Safe outside lock: _model transitions None→model, never back to None.
         if self._model is None:
             msg = "No model loaded — call load_model() first"
             raise RuntimeError(msg)
         covariates_array = covariates_to_array(processed_covariates, self._feature_order)
-        return self._model.compute_treatment_probs(covariates_array)
+        with self._lock:
+            return self._model.compute_treatment_probs(covariates_array)
 
     @property
     def model_version(self) -> str | None:
