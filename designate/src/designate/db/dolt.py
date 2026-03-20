@@ -23,6 +23,7 @@ from designate.db.base import Predicate
 
 try:
     import psycopg
+    from psycopg import sql
 except ImportError as exc:
     msg = "psycopg is required for DoltBackend. Install it with: pip install 'designate-core[dolt]'"
     raise ImportError(msg) from exc
@@ -75,7 +76,11 @@ class DoltBackend(PostgresBackend):
                 (table, col),
             ).fetchone()
             if row is None:
-                self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} TEXT")
+                self._conn.execute(
+                    sql.SQL("ALTER TABLE {} ADD COLUMN {} TEXT").format(
+                        sql.Identifier(table), sql.Identifier(col)
+                    )
+                )
 
     # ── Override upsert to add microsecond-precision companion column ──
 
@@ -225,11 +230,11 @@ class DoltBackend(PostgresBackend):
         self._validate_columns(fields, context="query_participants_as_of fields")
         if order_by:
             self._validate_columns([order_by], context="query_participants_as_of order_by")
-        col_expr = ", ".join(fields)
-        sql = f"SELECT {col_expr} FROM participants AS OF %s"  # noqa: S608
+        cols = sql.SQL(", ").join(sql.Identifier(f) for f in fields)
+        query = sql.SQL("SELECT {} FROM participants AS OF %s").format(cols)
         if order_by:
-            sql += f" ORDER BY {order_by}"
-        return self._conn.execute(sql, (ref,)).fetchall()
+            query = query + sql.SQL(" ORDER BY {}").format(sql.Identifier(order_by))
+        return self._conn.execute(query, (ref,)).fetchall()
 
     def count_participants_as_of(
         self,
@@ -246,8 +251,9 @@ class DoltBackend(PostgresBackend):
             List of ``(value, count)`` tuples.
         """
         self._validate_columns([group_by], context="count_participants_as_of group_by")
+        col = sql.Identifier(group_by)
         return self._conn.execute(
-            f"SELECT {group_by}, COUNT(*) FROM participants AS OF %s GROUP BY {group_by}",  # noqa: S608
+            sql.SQL("SELECT {}, COUNT(*) FROM participants AS OF %s GROUP BY {}").format(col, col),
             (ref,),
         ).fetchall()
 

@@ -127,6 +127,16 @@ class AsyncOrchestrator:
     async def manual_train(self) -> str:
         """Run a full retrain under the orchestrator lock.
 
+        The ``asyncio.Lock`` serializes training with other training and
+        model-refresh operations, but does **not** block concurrent
+        ``submit_and_assign`` calls.  This means assignments may mutate
+        normalizer state between the pre-train checkpoint and the post-train
+        load.  This is an intentional availability tradeoff: normalizer
+        statistics are incremental (Welford-style), so losing a few updates
+        during the brief training window is statistically negligible over
+        the thousands of observations that accumulate over the experiment's
+        lifetime.
+
         Returns the new model version string.
         """
         loop = asyncio.get_running_loop()
