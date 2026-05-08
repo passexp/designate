@@ -19,30 +19,24 @@ ThompsonSampling, in-memory SQLite + MemoryStorage. Wall vs CPU samples track
 within 2% on every mode, so the workload is CPU-bound (no significant lock
 contention or I/O blocking on the in-memory backends).
 
-Reproduce:
+Reproduce (driven by `profiling/Makefile`, which encodes the Python 3.15
+install, the pydantic-core source build needed for 3.15, and the per-mode
+tachyon invocations):
 
 ```bash
-uv python install 3.15
-uv venv --python 3.15 profiling/.venv
-PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1 UNSAFE_PYO3_SKIP_VERSION_CHECK=1 \
-  VIRTUAL_ENV=profiling/.venv uv pip install --python profiling/.venv/bin/python \
-  --prerelease=allow -e ./onorm -e ./designate pandas
-PY=profiling/.venv/bin/python
-for mode in assign-loop assign-train-cycle replay; do
-  "$PY" -m profiling.sampling run --mode=wall -r 10khz --binary \
-    -o profiling/artifacts/${mode}-wall.bin profiling/driver.py "$mode"
-  "$PY" -m profiling.sampling run --mode=cpu  -r 10khz --binary \
-    -o profiling/artifacts/${mode}-cpu.bin  profiling/driver.py "$mode"
-done
-"$PY" -m profiling.sampling replay --pstats --sort tottime -l 25 \
-  profiling/artifacts/assign-loop-wall.bin
+make -C profiling setup
+make -C profiling all     # or: assign-loop, assign-train, replay individually
+
+# inspect a binary profile in any tachyon view
+profiling/.venv/bin/python -m profiling.sampling replay \
+  --pstats --sort tottime -l 25 profiling/artifacts/assign-loop-wall.bin
 ```
 
-Pre-release wheels of `pydantic-core` for Python 3.15 don't exist; we vendor a
-local build of `pydantic-core` 2.46.4 from the pydantic monorepo (which uses
-PyO3 0.28) into the profiling venv. None of this affects the runtime hot path
-under measurement — the slow paths flagged below are all in pure-Python code
-in `designate-core` and `onorm`.
+Two transitive deps need source builds against 3.15: `pydantic-core` (no 3.15
+wheels and the upstream repo is archived; the Makefile builds a wheel from
+the pydantic monorepo, which uses PyO3 0.28) and `scipy` (needs `gfortran`
+and `libopenblas-dev`). Neither affects the runtime hot paths flagged below
+— those are all in pure-Python code in `designate-core` and `onorm`.
 
 ## Headline numbers
 
