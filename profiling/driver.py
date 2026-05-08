@@ -4,27 +4,23 @@ Three modes, selectable on the CLI, each driving the public Experiment /
 analysis surface at scales chosen so tachyon (`python -m profiling.sampling`)
 collects statistically meaningful samples on the per-participant hotpath.
 
-Usage::
+Run via the sibling Makefile:
 
-    profiling/.venv/bin/python profiling/driver.py assign-loop
-    profiling/.venv/bin/python profiling/driver.py assign-train-cycle
-    profiling/.venv/bin/python profiling/driver.py replay
+    make -C profiling setup
+    make -C profiling assign-loop
+    make -C profiling assign-train
+    make -C profiling replay
 """
 
 from __future__ import annotations
 
 import argparse
-import sys
 import time
-from pathlib import Path
 from typing import Any
 
-# analysis isn't installed into the profiling venv (its pyproject pulls
-# psycopg, which has no 3.15 wheel); load it from the workspace source tree.
-_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(_ROOT / "analysis" / "src"))
-
 import numpy as np
+from analysis.data import ParticipantData
+from analysis.replay import replay
 
 from designate import (
     Boolean,
@@ -130,9 +126,6 @@ def assign_train_cycle(n_per_phase: int = 3_000, seed: int = 0) -> None:
 
 
 def replay_mode(n: int = 1_000, n_replications: int = 50, seed: int = 0) -> None:
-    from analysis.data import ParticipantData
-    from analysis.replay import replay
-
     rng = np.random.default_rng(seed)
     exp = _make_experiment(seed=seed)
 

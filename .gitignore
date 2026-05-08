@@ -37,6 +37,7 @@ htmlcov/
 
 # mkdocs
 site/
+.cache/
 
 # Old directories (pre-refactor)
 balancer-package/
