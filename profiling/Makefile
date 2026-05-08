@@ -69,9 +69,14 @@ $(VENV)/.synced: pyproject.toml
 	  --interpreter $(PY)
 	VIRTUAL_ENV=$(VENV) uv pip install --python $(PY) --reinstall \
 	  $(BUILD)/pydantic-core/pydantic-core/target/wheels/pydantic_core-*-cp315-*.whl
-	@# Sync the project's declared deps. Prereleases enabled because
-	@# 3.15-compatible numpy/pandas/scipy are still in pre-release on PyPI.
-	$(SYNC_BUILD_ENV) VIRTUAL_ENV=$(VENV) uv sync --active --prerelease=allow
+	@# Install the rest with `uv pip install` (not `uv sync`) so the
+	@# already-installed pydantic-core wheel satisfies the transitive pin
+	@# from pydantic; `uv sync` re-resolves and would try to rebuild
+	@# pydantic-core 2.46.4 from PyPI sdist, which fails on 3.15.
+	@# Prereleases enabled because numpy/pandas/scipy 3.15 wheels are still
+	@# pre-release on PyPI.
+	$(SYNC_BUILD_ENV) VIRTUAL_ENV=$(VENV) uv pip install --python $(PY) \
+	  --prerelease=allow -e ../onorm -e ../designate pandas
 	@# `designate-analysis` separately, with --no-deps, so its `[postgres]`
 	@# extra (psycopg-binary, no 3.15 wheels) doesn't poison the resolution.
 	VIRTUAL_ENV=$(VENV) uv pip install --python $(PY) --no-deps -e ../analysis
