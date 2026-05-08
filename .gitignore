@@ -40,3 +40,7 @@ site/
 
 # Old directories (pre-refactor)
 balancer-package/
+
+# Profiling
+profiling/.venv/
+profiling/artifacts/
