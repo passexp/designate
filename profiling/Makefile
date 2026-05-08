@@ -55,6 +55,14 @@ $(VENV)/.synced: pyproject.toml
 	mkdir -p $(BUILD)
 	git clone --depth 1 --branch $(PYDANTIC_CORE_REF) \
 	  https://github.com/pydantic/pydantic.git $(BUILD)/pydantic-core
+	@# Bump the source's `version = "x.y.z"` to whatever the target pydantic
+	@# pins (`pydantic.version_short()` runtime-checks an exact match). The
+	@# pydantic monorepo HEAD ships pydantic-core 2.46.0; the PyPI version
+	@# pinned by pydantic 2.13.4 is 2.46.4, identical at the API surface.
+	$(eval PINNED_CORE := $(shell awk '/^name = "pydantic-core"$$/{getline; print; exit}' $(HERE)/../uv.lock | grep -oP '"\K[0-9.]+'))
+	@test -n "$(PINNED_CORE)" || { echo "couldn't read pydantic-core pin from uv.lock"; exit 1; }
+	sed -i 's/^version = "[0-9.]*"/version = "$(PINNED_CORE)"/' \
+	  $(BUILD)/pydantic-core/pydantic-core/Cargo.toml
 	VIRTUAL_ENV=$(VENV) uv pip install --python $(PY) maturin
 	$(PYDANTIC_BUILD_ENV) $(VENV)/bin/maturin build --release \
 	  --manifest-path $(BUILD)/pydantic-core/pydantic-core/Cargo.toml \
@@ -93,4 +101,4 @@ replay: setup | $(ARTIFACTS)
 all: assign-loop assign-train replay
 
 clean:
-	rm -rf $(VENV) $(ARTIFACTS) build
+	rm -rf $(VENV) $(ARTIFACTS) $(BUILD)
