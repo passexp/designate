@@ -20,10 +20,3 @@ dependencies = [
 [tool.uv.sources]
 designate-core = { path = "../designate", editable = true }
 onorm = { path = "../onorm", editable = true }
-
-[tool.uv]
-# pydantic 2.13.4 pins pydantic-core==2.46.4; the pydantic monorepo HEAD ships
-# pydantic-core 2.46.0. The Makefile builds a 2.46.0 wheel against Python 3.15
-# (since 2.46.4 has no upstream sources we can rebuild), so override the
-# transitive pin to accept it.
-override-dependencies = ["pydantic-core==2.46.0"]
