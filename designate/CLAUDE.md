@@ -20,6 +20,7 @@ from designate.config import load_config, ExperimentConfig
 - `src/designate/storage/` — filesystem and in-memory model artifact backends
 - `src/designate/db/` — SQLite and PostgreSQL participant/checkpoint storage
 - `src/designate/config/` — experiment schema, YAML/JSON config loading
+- `src/designate/qualtrics_snippet.py` — build Qualtrics `POST /assign` JSON (piped text) + JS `fetch` sketch from `experiment.yaml` (CLI: `designate-qualtrics-snippet` or `python -m designate.qualtrics_snippet`)
 - `tests/` — comprehensive test suite
 
 ## Design Notes

@@ -43,6 +43,10 @@ uv run pytest onorm/tests/  # Run package-specific tests
 - Models, normalizers, and balancers must be restorable from serialized state
 - Never store raw historical data in normalizers or balancers — constant memory only
 
+## Local trackers (no GitHub issue yet)
+
+- `pending-advisor-issue-phase-c-qualtrics-templates/` — Phase C: experiment.yaml → Qualtrics `assign` templates (points to `designate/qualtrics_snippet.py`).
+
 ## CI/CD
 
 - **Per-package CI:** Triggers on changes to each package directory (ruff check, format, ty, pytest)
