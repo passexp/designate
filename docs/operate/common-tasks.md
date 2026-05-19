@@ -56,6 +56,25 @@ If you still get **500**, the server YAML may still list old required covariates
 
 After a successful smoke test, remove temporary fields (such as `profile_label`) from the Survey Flow **POST /assign** Web Service body, save, and preview the full survey.
 
+**`covariates` JSON (five fields only — no `profile_label`):**
+
+```json
+{"age":"${e://Field/age}","annual_appliance_spend_eur":"${e://Field/annual_appliance_spend_eur}","kettle_purchases_last_5y":"${e://Field/kettle_purchases_last_5y}","gender":"${e://Field/gender}","eco_concern_likert":"${e://Field/eco_concern_likert}"}
+```
+
+In **Data & Analysis**, a successful preview shows populated **`treatment`** and **`model_version`**.
+
+### Automated deploy (qualtrics-pilot repo)
+
+If you maintain the pilot survey in [qualtrics-pilot](https://github.com/gasyakoc/qualtrics-pilot), use:
+
+```bash
+cd qualtrics-pilot
+bash scripts/deploy_experiment_to_hetzner.sh
+```
+
+Defaults: `root@178.104.159.253`, auto-discovers `runner/docker-compose.yml` on the host, uploads `experiment.yaml`, restarts, and runs the smoke `curl` above. Set `RESET_VOLUMES=1` only with advisor approval.
+
 ---
 
 ## Check what the runner thinks the experiment is
@@ -131,6 +150,8 @@ After reset, assignment starts from a fresh seed model compatible with the new c
 | **500** after YAML change, logs mention model/normalizer | Stale `model_storage` | [Full reset](#full-reset-pilot-or-new-experimentyaml) with advisor OK |
 | **200** but wrong treatments | Old model still loaded | Check `/health` `model_version`; consider reset |
 | Qualtrics assign OK, outcome missing | Wrong URL (`/assign` vs `/submit-response`) | Fix Web Service URL; expect **204** on submit-response |
+| Outcome Embedded Data shows placeholders | Pipes from Likert blocks not set before submit Web Service | Add **Set Embedded Data** for `purchase_intent` / etc. before `POST /submit-response` |
+| Web Service “Test” fails but Preview works | Empty pipes in test mode | Use full **Survey Preview** + `docker logs` |
 
 ---
 
