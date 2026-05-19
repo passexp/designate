@@ -106,39 +106,77 @@ ssh <user>@<host> "docker logs --tail 400 runner-runner-1" > runner_logs.txt
 
 Use when covariate dimensionality or model type changes and the saved model/normalizer no longer matches the config. **Coordinate with your advisor** before wiping production data.
 
-The runner stack persists:
+### Is there a reset API?
 
-| Volume | Contents |
-|--------|----------|
-| `model_storage` | Serialized models + normalizer state under `STORAGE_PATH` |
-| `doltdata` | Participant rows, checkpoints, outcomes (DoltgreSQL) |
+**No.** The runner exposes assignment, outcomes, training, health, schema, and metrics — see [API Reference](api-reference.md). There is no `POST /reset`, `DELETE /participants`, or similar. That is intentional: a single HTTP call that wipes experiment data would be dangerous on a public host.
 
-There is **no** single HTTP endpoint to clear both. Typical **pilot reset**:
+All reset work is **operator-side** (stop containers, remove volumes, restart).
 
-1. Stop services:
+### When you need a reset vs a config swap only
+
+| Situation | Usually enough |
+|-----------|----------------|
+| Same covariate keys; only YAML metadata / model hyperparameters changed | [Swap YAML](#swap-the-live-experimentyaml) + restart |
+| Covariate set changed (e.g. removed `profile_label`, added five survey fields) and `/assign` returns **500** after swap | Full reset **or** advisor-approved storage migration |
+| Covariate set changed but `/assign` already returns **200** after swap (pilot redeploy) | **No reset required** — document and continue |
+
+### What persists (Docker Compose default)
+
+| Volume (example names) | Contents |
+|------------------------|----------|
+| `<project>_model_storage` | Serialized models + normalizer state (`STORAGE_PATH`) |
+| `<project>_doltdata` | Participant rows, checkpoints, outcomes (DoltgreSQL) |
+
+On a host where `docker compose` runs from `runner/` with project name **`runner`**, volumes are often:
+
+- `runner_model_storage`
+- `runner_doltdata`
+
+Confirm with:
+
+```bash
+cd /root/designate/runner   # or your REMOTE_COMPOSE_DIR
+docker compose ls
+docker volume ls | grep runner
+```
+
+### Pilot reset procedure (destructive)
+
+1. **Backup** (optional but recommended):
 
    ```bash
-   docker compose down
+   docker compose exec doltgresql pg_dump -U postgres designate > designate_backup.sql
+   docker compose cp runner:/data/model_storage ./model_storage_backup
    ```
 
-2. Remove named volumes (destructive):
+2. Stop and remove volumes:
 
    ```bash
-   docker volume ls | grep runner
-   docker volume rm <project>_model_storage <project>_doltdata
+   cd /root/designate/runner
+   docker compose down -v
    ```
 
-   Exact volume names depend on the Compose project name (`docker compose ls`).
+   `-v` deletes the named volumes listed in `docker-compose.yml`.
 
-3. Place the new `config/experiment.yaml`, then:
+3. Ensure `config/experiment.yaml` is the approved file, then start fresh:
 
    ```bash
    docker compose up -d --build
+   docker logs runner-runner-1 --tail 40
    ```
 
-4. Confirm `/health` is `healthy` and run the [smoke test](#4-smoke-test-no-legacy-covariates) again.
+4. Run the [smoke test](#4-smoke-test-no-legacy-covariates) and a Qualtrics **Preview**.
 
-After reset, assignment starts from a fresh seed model compatible with the new config.
+**From your laptop** (same as deploy script):
+
+```bash
+cd qualtrics-pilot
+RESET_VOLUMES=1 bash scripts/deploy_experiment_to_hetzner.sh
+```
+
+Only use `RESET_VOLUMES=1` with advisor sign-off. It runs `docker compose down -v` on the server before bringing the stack back up.
+
+After reset, assignment seeds from a new model compatible with the current config.
 
 ---
 

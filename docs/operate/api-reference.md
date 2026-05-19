@@ -16,6 +16,8 @@ The designate runner exposes a REST API for participant assignment, outcome coll
 | GET | [`/schema`](#get-schema) | Experiment config as JSON |
 | GET | [`/metrics`](#get-metrics) | Runner performance metrics |
 
+There is **no** endpoint to wipe all participants, models, or storage. For a clean pilot restart, use the operator procedure in [Common operator tasks — Full reset](common-tasks.md#full-reset-pilot-or-new-experimentyaml).
+
 ---
 
 ### POST `/submit-covariates`
