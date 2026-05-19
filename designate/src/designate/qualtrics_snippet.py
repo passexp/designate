@@ -54,18 +54,13 @@ def assign_web_service_json_template(
     ``extra_covariate_lines`` are full ``"key": value`` lines (4-space indent),
     comma-separated automatically with other covariates. Example::
 
-        '    "profile_label": "p1"'
+        '"profile_label": "p1"'
     """
     if participant_id_pipe is None:
         participant_id_pipe = _embedded_field_pipe("ResponseID")
     inner = _covariates_json_object_lines(config, extra_covariate_lines=extra_covariate_lines)
     cov_block = "{\n" + ",\n".join(inner) + "\n  }"
-    return (
-        "{\n"
-        f'  "participant_id": "{participant_id_pipe}",\n'
-        f'  "covariates": {cov_block}\n'
-        "}"
-    )
+    return f'{{\n  "participant_id": "{participant_id_pipe}",\n  "covariates": {cov_block}\n}}'
 
 
 def javascript_fetch_sketch(config: ExperimentConfig, *, assign_url_placeholder: str) -> str:

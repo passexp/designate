@@ -29,7 +29,10 @@ def _config(**covariates: CovariateConfig) -> ExperimentConfig:
 
 
 def test_assign_template_numbers_unquoted_pipes():
-    cfg = _config(age=CovariateConfig(type=CovariateType.NUMERIC), n=CovariateConfig(type=CovariateType.INTEGER))
+    cfg = _config(
+        age=CovariateConfig(type=CovariateType.NUMERIC),
+        n=CovariateConfig(type=CovariateType.INTEGER),
+    )
     s = assign_web_service_json_template(cfg)
     assert '"age": ${e://Field/age}' in s
     assert '"n": ${e://Field/n}' in s
@@ -51,7 +54,10 @@ def test_profile_label_shim_extra_line():
 
 
 def test_javascript_sketch_contains_keys_and_url():
-    cfg = _config(a=CovariateConfig(type=CovariateType.NUMERIC), b=CovariateConfig(type=CovariateType.CATEGORICAL))
+    cfg = _config(
+        a=CovariateConfig(type=CovariateType.NUMERIC),
+        b=CovariateConfig(type=CovariateType.CATEGORICAL),
+    )
     js = javascript_fetch_sketch(cfg, assign_url_placeholder="http://x/assign")
     assert "http://x/assign" in js
     assert '"a": null' in js
