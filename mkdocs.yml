@@ -32,6 +32,7 @@ nav:
       - Environment Variables: configure/environment-variables.md
   - Operate:
       - Deployment: operate/deployment.md
+      - Common tasks: operate/common-tasks.md
       - API Reference: operate/api-reference.md
   - Analysis:
       - Getting Started: analysis/index.md

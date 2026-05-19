@@ -386,6 +386,8 @@ The runner seeds an initial model on first start. Existing models and data are p
 
 ## Troubleshooting
 
+For step-by-step operator procedures (swap `experiment.yaml`, smoke tests, full reset), see [Common operator tasks](common-tasks.md).
+
 **Runner won't start:** Check logs with `docker compose logs runner`. Common causes:
 - Missing `DESIGNATE_CONFIG` or invalid config file
 - PostgreSQL not ready (the health check should handle this, but check `docker compose logs postgres`)
