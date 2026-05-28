@@ -83,13 +83,13 @@ def test_render_bundle_includes_sections():
 def test_kettle_pilot_assign_web_service_golden():
     """Regression: output matches fixture Qualtrics can paste into Web Service body."""
     config = load_config(_KETTLE_YAML)
-    expected = _KETTLE_ASSIGN_TXT.read_text()
+    expected = _KETTLE_ASSIGN_TXT.read_text().rstrip("\n")
     assert assign_web_service_json_template(config) == expected
 
 
 def test_kettle_pilot_render_bundle_includes_golden_assign():
     config = load_config(_KETTLE_YAML)
-    expected_assign = _KETTLE_ASSIGN_TXT.read_text()
+    expected_assign = _KETTLE_ASSIGN_TXT.read_text().rstrip("\n")
     bundle = render_bundle(
         config,
         assign_url_placeholder="http://178.104.159.253:8000/assign",
