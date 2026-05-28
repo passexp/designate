@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
+from designate.config.loader import load_config
 from designate.config.schema import (
     CovariateConfig,
     CovariateType,
@@ -17,6 +20,10 @@ from designate.qualtrics_snippet import (
     javascript_fetch_sketch,
     render_bundle,
 )
+
+_FIXTURES = Path(__file__).resolve().parent / "fixtures"
+_KETTLE_YAML = _FIXTURES / "kettle_pilot_experiment.yaml"
+_KETTLE_ASSIGN_TXT = _FIXTURES / "kettle_pilot_assign_web_service.txt"
 
 
 def _config(**covariates: CovariateConfig) -> ExperimentConfig:
@@ -71,3 +78,23 @@ def test_render_bundle_includes_sections():
     assert "Web Service JSON template" in out
     assert "JavaScript sketch" in out
     assert '"profile_label": "p1"' in out
+
+
+def test_kettle_pilot_assign_web_service_golden():
+    """Regression: output matches fixture Qualtrics can paste into Web Service body."""
+    config = load_config(_KETTLE_YAML)
+    expected = _KETTLE_ASSIGN_TXT.read_text()
+    assert assign_web_service_json_template(config) == expected
+
+
+def test_kettle_pilot_render_bundle_includes_golden_assign():
+    config = load_config(_KETTLE_YAML)
+    expected_assign = _KETTLE_ASSIGN_TXT.read_text()
+    bundle = render_bundle(
+        config,
+        assign_url_placeholder="http://178.104.159.253:8000/assign",
+    )
+    assert expected_assign in bundle
+    assert "http://178.104.159.253:8000/assign" in bundle
+    assert '"age": null' in bundle
+    assert '"gender": null' in bundle

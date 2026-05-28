@@ -1,0 +1,10 @@
+{
+  "participant_id": "${e://Field/ResponseID}",
+  "covariates": {
+    "age": ${e://Field/age},
+    "annual_appliance_spend_eur": ${e://Field/annual_appliance_spend_eur},
+    "eco_concern_likert": ${e://Field/eco_concern_likert},
+    "gender": "${e://Field/gender}",
+    "kettle_purchases_last_5y": ${e://Field/kettle_purchases_last_5y}
+  }
+}

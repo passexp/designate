@@ -12,6 +12,7 @@ you can demo and later link a real issue or PR.
 | Generator module | [`designate/src/designate/qualtrics_snippet.py`](../designate/src/designate/qualtrics_snippet.py) |
 | Tests | [`designate/tests/test_qualtrics_snippet.py`](../designate/tests/test_qualtrics_snippet.py) |
 | CLI entry point | `designate-qualtrics-snippet` in [`designate/pyproject.toml`](../designate/pyproject.toml) |
+| Operator doc | [`docs/operate/qualtrics-snippet.md`](../docs/operate/qualtrics-snippet.md) |
 
 ## Run
 
