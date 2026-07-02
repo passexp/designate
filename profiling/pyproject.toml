@@ -1,0 +1,22 @@
+[project]
+# Standalone uv project that drives tachyon (`python -m profiling.sampling`,
+# Python 3.15 stdlib) against the designate notebook-style API. Intentionally
+# NOT a workspace member — pinned to Python 3.15 and consumes the workspace
+# packages by path.
+name = "designate-profiling"
+version = "0"
+description = "Profiling harness for the designate notebook-style API."
+requires-python = ">=3.15"
+dependencies = [
+    "designate-core",
+    "onorm",
+    "pandas>=2.0",
+    # designate-analysis is installed by the Makefile with `--no-deps`
+    # because its declared extra `designate-core[postgres]` pulls
+    # psycopg-binary, which has no 3.15 wheel. The analysis modules we
+    # actually exercise (`replay`, `data`) do not touch postgres at runtime.
+]
+
+[tool.uv.sources]
+designate-core = { path = "../designate", editable = true }
+onorm = { path = "../onorm", editable = true }
