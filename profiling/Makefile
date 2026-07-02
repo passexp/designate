@@ -3,12 +3,13 @@
 # Why this exists separately from the workspace:
 # * tachyon (`python -m profiling.sampling`) ships in Python 3.15's stdlib.
 #   The workspace targets >=3.12; we don't want to bump that for profiling.
-# * Two transitive deps need source builds against 3.15:
-#     - pydantic-core (no 3.15 wheels; we build from the pydantic monorepo)
-#     - scipy (no 3.15 wheels; system needs gfortran + openblas)
+# * Python 3.15 is still pre-release, so the compiled dependencies
+#   (pydantic-core, numpy, scipy, pandas, fastdigest) have no cp315 wheels
+#   yet and build from source. Once 3.15 ships stable and those projects
+#   publish cp315 wheels, this whole file can shrink to a plain `uv sync`.
 #
 # Targets:
-#   make setup          install python 3.15, build pydantic-core, sync env
+#   make setup          install python 3.15, build deps from source, sync env
 #   make assign-loop    profile the per-participant assign hotpath
 #   make assign-train   profile assign → submit_outcome → train cycles
 #   make replay         profile analysis.replay.replay()
@@ -23,20 +24,18 @@ PY_VERSION := 3.15
 VENV       := $(HERE)/.venv
 PY         := $(VENV)/bin/python
 ARTIFACTS  := $(HERE)/artifacts
-BUILD      := $(HERE)/build
 RATE       := 10khz
-PYDANTIC_CORE_REF := main
 
-# Build-env vars needed for source-builds against 3.15:
-# * UNSAFE_PYO3_SKIP_VERSION_CHECK: pyo3 0.28 caps at 3.14. pydantic-core's
-#   Rust crate uses non-ABI3 PyO3 types (PyDateAccess, PyTzInfo subclassing),
-#   so it must build with this flag and WITHOUT ABI3 forward-compat.
-# * PYO3_USE_ABI3_FORWARD_COMPATIBILITY: onorm's `fastdigest` (PyO3 0.26)
-#   only builds against 3.15 if it falls back to the stable ABI. This flag
-#   must NOT be set when building pydantic-core (which then loses access to
-#   the non-ABI3 types).
+# Source-building against a pre-release Python needs two PyO3 escape hatches,
+# and they conflict — hence the two separate install steps below:
+# * UNSAFE_PYO3_SKIP_VERSION_CHECK lets PyO3 build against 3.15 (its version
+#   table stops at 3.14). pydantic-core needs this WITHOUT ABI3, because its
+#   crate uses non-ABI3 types (PyDateAccess, PyTzInfo subclassing).
+# * PYO3_USE_ABI3_FORWARD_COMPATIBILITY makes onorm's `fastdigest` fall back
+#   to the stable ABI. This flag BREAKS pydantic-core, so it's set only for
+#   the second step, after pydantic-core is already installed.
 PYDANTIC_BUILD_ENV := UNSAFE_PYO3_SKIP_VERSION_CHECK=1
-SYNC_BUILD_ENV     := UNSAFE_PYO3_SKIP_VERSION_CHECK=1 PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1
+REST_BUILD_ENV     := UNSAFE_PYO3_SKIP_VERSION_CHECK=1 PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1
 
 .PHONY: setup assign-loop assign-train replay all clean
 
@@ -45,40 +44,27 @@ setup: $(VENV)/.synced
 $(VENV)/.synced: pyproject.toml
 	@command -v uv >/dev/null || { echo "uv is required: https://docs.astral.sh/uv/"; exit 1; }
 	@command -v gfortran >/dev/null && pkg-config --exists openblas || \
-	  echo "warning: scipy will need gfortran + libopenblas-dev to build from source"
+	  echo "warning: numpy/scipy build from source here — needs gfortran + libopenblas-dev"
 	uv python install $(PY_VERSION)
 	uv venv --python $(PY_VERSION) $(VENV)
-	@# pydantic-core has no 3.15 wheels and is archived; build a 3.15
-	@# wheel from the pydantic monorepo (pyo3 0.28) and install it first
-	@# so the workspace resolver finds a satisfied version.
-	rm -rf $(BUILD)/pydantic-core
-	mkdir -p $(BUILD)
-	git clone --depth 1 --branch $(PYDANTIC_CORE_REF) \
-	  https://github.com/pydantic/pydantic.git $(BUILD)/pydantic-core
-	@# Bump the source's `version = "x.y.z"` to whatever the target pydantic
-	@# pins (`pydantic.version_short()` runtime-checks an exact match). The
-	@# pydantic monorepo HEAD ships pydantic-core 2.46.0; the PyPI version
-	@# pinned by pydantic 2.13.4 is 2.46.4, identical at the API surface.
-	$(eval PINNED_CORE := $(shell awk '/^name = "pydantic-core"$$/{getline; print; exit}' $(HERE)/../uv.lock | grep -oP '"\K[0-9.]+'))
-	@test -n "$(PINNED_CORE)" || { echo "couldn't read pydantic-core pin from uv.lock"; exit 1; }
-	sed -i 's/^version = "[0-9.]*"/version = "$(PINNED_CORE)"/' \
-	  $(BUILD)/pydantic-core/pydantic-core/Cargo.toml
-	VIRTUAL_ENV=$(VENV) uv pip install --python $(PY) maturin
-	$(PYDANTIC_BUILD_ENV) $(VENV)/bin/maturin build --release \
-	  --manifest-path $(BUILD)/pydantic-core/pydantic-core/Cargo.toml \
-	  --interpreter $(PY)
-	VIRTUAL_ENV=$(VENV) uv pip install --python $(PY) --reinstall \
-	  $(BUILD)/pydantic-core/pydantic-core/target/wheels/pydantic_core-*-cp315-*.whl
-	@# Install the rest with `uv pip install` (not `uv sync`) so the
-	@# already-installed pydantic-core wheel satisfies the transitive pin
-	@# from pydantic; `uv sync` re-resolves and would try to rebuild
-	@# pydantic-core 2.46.4 from PyPI sdist, which fails on 3.15.
-	@# Prereleases enabled because numpy/pandas/scipy 3.15 wheels are still
-	@# pre-release on PyPI.
-	$(SYNC_BUILD_ENV) VIRTUAL_ENV=$(VENV) uv pip install --python $(PY) \
-	  --prerelease=allow -e ../onorm -e ../designate pandas
-	@# `designate-analysis` separately, with --no-deps, so its `[postgres]`
-	@# extra (psycopg-binary, no 3.15 wheels) doesn't poison the resolution.
+	@# pydantic-core builds from its PyPI sdist (no cp315 wheel yet). Install
+	@# `pydantic` first so it pulls its own exactly-pinned pydantic-core and
+	@# builds it WITHOUT the ABI3 flag (its non-ABI3 crate can't tolerate it).
+	@# The editable installs below then find pydantic/-core already satisfied
+	@# and don't rebuild them under the ABI3 flag.
+	$(PYDANTIC_BUILD_ENV) VIRTUAL_ENV=$(VENV) uv pip install --python $(PY) pydantic
+	@# The rest (numpy/scipy/pandas/fastdigest) also build from sdist.
+	@# --prerelease=allow because their cp315-era releases are pre-release.
+	@# scipy's build runs pythran, whose AST pass is broken on 3.15 betas
+	@# (ast.Compare now requires its fields); disable pythran just for scipy
+	@# — onorm only uses scipy.linalg/scipy.stats, not pythran-accelerated
+	@# modules. Drop this once pythran/scipy ship a 3.15-compatible release.
+	$(REST_BUILD_ENV) VIRTUAL_ENV=$(VENV) uv pip install --python $(PY) \
+	  --prerelease=allow \
+	  --config-settings-package "scipy:setup-args=-Duse-pythran=false" \
+	  -e ../onorm -e ../designate pandas
+	@# designate-analysis with --no-deps: its `[postgres]` extra pulls
+	@# psycopg-binary, which has no cp315 wheel and we don't exercise it.
 	VIRTUAL_ENV=$(VENV) uv pip install --python $(PY) --no-deps -e ../analysis
 	touch $@
 
@@ -106,4 +92,4 @@ replay: setup | $(ARTIFACTS)
 all: assign-loop assign-train replay
 
 clean:
-	rm -rf $(VENV) $(ARTIFACTS) $(BUILD)
+	rm -rf $(VENV) $(ARTIFACTS)
