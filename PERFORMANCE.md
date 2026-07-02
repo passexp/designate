@@ -20,8 +20,8 @@ within 2% on every mode, so the workload is CPU-bound (no significant lock
 contention or I/O blocking on the in-memory backends).
 
 Reproduce (driven by `profiling/Makefile`, which encodes the Python 3.15
-install, the pydantic-core source build needed for 3.15, and the per-mode
-tachyon invocations):
+install, the source builds of the compiled deps, and the per-mode tachyon
+invocations):
 
 ```bash
 make -C profiling setup
@@ -32,11 +32,15 @@ profiling/.venv/bin/python -m profiling.sampling replay \
   --pstats --sort tottime -l 25 profiling/artifacts/assign-loop-wall.bin
 ```
 
-Two transitive deps need source builds against 3.15: `pydantic-core` (no 3.15
-wheels and the upstream repo is archived; the Makefile builds a wheel from
-the pydantic monorepo, which uses PyO3 0.28) and `scipy` (needs `gfortran`
-and `libopenblas-dev`). Neither affects the runtime hot paths flagged below
-— those are all in pure-Python code in `designate-core` and `onorm`.
+Because Python 3.15 is still pre-release, none of the compiled dependencies
+(`pydantic-core`, `numpy`, `scipy`, `pandas`, `fastdigest`) ship cp315 wheels
+yet, so `make setup` builds them from sdist. This needs `gfortran` and
+`libopenblas-dev` on the system (for numpy/scipy), and the Makefile passes a
+couple of PyO3 / pythran build flags to work around pre-release toolchain
+gaps — see its header comment. None of this affects the runtime hot paths
+flagged below, which are all pure-Python code in `designate-core` and `onorm`.
+Once 3.15 ships stable and these projects publish cp315 wheels, `make setup`
+collapses to a plain `uv sync`.
 
 ## Headline numbers
 
