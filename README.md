@@ -1,5 +1,6 @@
 # Designate
 
+[![Status: Beta](https://img.shields.io/badge/status-beta-orange)](https://design-ate.dev/)
 [![CI](https://github.com/passexp/designate/actions/workflows/workspace.yml/badge.svg)](https://github.com/passexp/designate/actions/workflows/workspace.yml)
 [![PyPI - designate-core](https://img.shields.io/pypi/v/designate-core?label=designate-core)](https://pypi.org/project/designate-core/)
 [![PyPI - onorm](https://img.shields.io/pypi/v/onorm?label=onorm)](https://pypi.org/project/onorm/)
@@ -9,7 +10,9 @@
 [![License](https://img.shields.io/pypi/l/designate-core)](https://pypi.org/project/designate-core/)
 [![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-000000.svg)](https://github.com/astral-sh/ruff)
 
-Designate handles treatment assignment for experiments. Covariates are normalized on the fly, groups stay balanced, and models adapt as outcomes arrive. Model retraining, versioning, and normalization happen automatically — you define the experiment and Designate runs it.
+Designate handles treatment assignment for experiments. Covariates are normalized on the fly, groups stay balanced, and models adapt as outcomes arrive. Model retraining, versioning, and normalization happen automatically once an experiment is running.
+
+Designate is in **beta**. The pipeline works end-to-end, but this release is aimed at early adopters: running a deployed experiment takes some DevOps experience (Docker, PostgreSQL, a server you can administer). It will get easier; it is not easy yet.
 
 ## Use Cases
 
@@ -56,11 +59,12 @@ uv run ty check                 # Type check
 
 ## Documentation
 
-- [Quick Start](docs/quick-start/python.md) — From zero to a running experiment
-- [Architecture](docs/design/architecture.md) — System design, data flow, model lifecycle
-- [Experiment Configuration](docs/configure/experiments.md) — Configuration examples and reference
-- [API Reference](docs/operate/api-reference.md) — REST endpoints
-- [Analysis](docs/analysis/index.md) — Post-hoc analysis, replay engine, and time-travel snapshots
+Full documentation lives at **[design-ate.dev](https://design-ate.dev)**:
+
+- [Get Started](https://design-ate.dev/getting-started/) — From zero to a running experiment
+- [Examples](https://design-ate.dev/examples/) — Runnable notebooks for every experiment type
+- [Guides](https://design-ate.dev/guides/models/) — Assignment models, normalization, configuration, deployment, analysis
+- [Reference](https://design-ate.dev/reference/config-schema/) — Config schema, environment variables, REST API, onorm API
 
 ## License
 

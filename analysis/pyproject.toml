@@ -5,6 +5,9 @@ description = "JupyterLab analysis environment for designate experiments"
 authors = [{ name = "Drew Dimmery", email = "pypi@ddimmery.com" }]
 license = "Apache-2.0"
 requires-python = ">=3.12"
+classifiers = [
+    "Development Status :: 4 - Beta",
+]
 dependencies = [
     "designate-core[postgres,yaml]",
     "onorm>=0.3",

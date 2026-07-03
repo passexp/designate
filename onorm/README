@@ -151,7 +151,7 @@ Key Takeaways
   preprocessing pipelines
 
 For more details, see the
-`documentation <https://passexp.github.io/onorm/>`__.
+`documentation <https://design-ate.dev/reference/onorm-api/>`__.
 
 QuantileTransformer: Handling Non-Normal Distributions
 ------------------------------------------------------
@@ -242,11 +242,11 @@ to save trained models and deploy them in production systems.
 .. |Downloads| image:: https://static.pepy.tech/badge/onorm
    :target: https://pepy.tech/project/onorm
 .. |License| image:: https://img.shields.io/pypi/l/onorm
-   :target: https://github.com/passexp/onorm/blob/main/LICENSE
-.. |CI| image:: https://github.com/ddimmery/onorm/actions/workflows/ci.yml/badge.svg
-   :target: https://github.com/ddimmery/onorm/actions/workflows/ci.yml
+   :target: https://github.com/passexp/designate/blob/main/onorm/LICENSE
+.. |CI| image:: https://github.com/passexp/designate/actions/workflows/onorm.yml/badge.svg
+   :target: https://github.com/passexp/designate/actions/workflows/onorm.yml
 .. |Documentation| image:: https://img.shields.io/badge/docs-mkdocs-blue
-   :target: https://passexp.github.io/onorm/
+   :target: https://design-ate.dev/reference/onorm-api/
 .. |Code style: ruff| image:: https://img.shields.io/badge/code%20style-ruff-000000.svg
    :target: https://github.com/astral-sh/ruff
 .. |Contributor Covenant| image:: https://img.shields.io/badge/Contributor%20Covenant-2.1-4baaaa.svg
