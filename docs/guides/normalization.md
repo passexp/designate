@@ -199,9 +199,9 @@ The normalization layer is provided by [onorm](https://pypi.org/project/onorm/),
 pip install onorm
 ```
 
-It ships nine building blocks: `StandardScaler` (z-score), `MinMaxScaler` (scale to [0, 1]), `Winsorizer` (quantile-based outlier clipping), `QuantileTransformer` (map to uniform/normal via marginal CDFs), `MultivariateNormalizer` (online decorrelation), `OneHotEncoder`, `OrdinalEncoder`, `FeatureHasher` (hashing trick for high-cardinality categoricals), and `Pipeline` (chain normalizers sequentially).
+It provides nine components: `StandardScaler` (z-score), `MinMaxScaler` (scale to [0, 1]), `Winsorizer` (quantile-based outlier clipping), `QuantileTransformer` (map to uniform/normal via marginal CDFs), `MultivariateNormalizer` (online decorrelation), `OneHotEncoder`, `OrdinalEncoder`, `FeatureHasher` (hashing trick for high-cardinality categoricals), and `Pipeline` (chain normalizers sequentially).
 
-Every normalizer follows the same pattern — incremental update, transform, serialize:
+Every normalizer follows the same pattern: incremental update, transform, serialize.
 
 ```python
 from onorm import Pipeline, StandardScaler, Winsorizer

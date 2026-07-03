@@ -5,10 +5,10 @@ hide:
 
 # Designate
 
-Designate handles adaptive treatment assignment and covariate normalization for online experiments. Behind one call sits a full pipeline — streaming normalization, covariate balancing, model retraining, and versioned storage — with working defaults and every layer configurable.
+Designate assigns treatments in online experiments. Covariates are normalized as participants arrive, assignment adapts as outcomes come in, and every model version is stored so you can reconstruct what happened and when. The defaults produce a reasonable design; every layer can be configured when they don't fit.
 
-!!! info "Beta — built for early adopters"
-    Designate is in beta: the pipeline works end-to-end and is running real experiments, but the current release is aimed at early adopters and power users. Using the Python library requires only Python; deploying the web service assumes comfort with Docker, PostgreSQL, and basic server administration. Making Designate accessible to a broader audience is an active goal — for now, expect to get your hands dirty.
+!!! info "Beta"
+    Designate works end-to-end and is running real experiments, but this release is for early adopters. The Python library needs nothing beyond Python. Deploying the web service means provisioning a server, running Docker, and administering PostgreSQL yourself. This will get easier over time; right now it rewards people who already know their way around a deployment.
 
 === "Python"
 
@@ -39,7 +39,7 @@ Designate handles adaptive treatment assignment and covariate normalization for 
       -d '{"participant_id": "user-001", "response": 73.5}'
     ```
 
-That call normalized the covariates, chose a treatment, and recorded the assignment — no batch step, no manual bookkeeping.
+That one call validated the covariates, updated the normalizer, drew a treatment, and persisted the result. There is no separate batch step.
 
 ```bash
 pip install designate-core
@@ -47,7 +47,7 @@ pip install designate-core
 
 **[Get started →](getting-started.md)**
 
-## Where to Go
+## Documentation
 
 <div class="grid cards" markdown>
 
@@ -55,15 +55,15 @@ pip install designate-core
 
     ---
 
-    Install, define an experiment, assign your first participants — as a Python library or a web service.
+    Install and assign your first participants, in Python or over HTTP.
 
     [:octicons-arrow-right-24: Get Started](getting-started.md)
 
--   :material-notebook-outline:{ .lg .middle } __See working examples__
+-   :material-notebook-outline:{ .lg .middle } __Examples__
 
     ---
 
-    Runnable notebooks for every experiment type — balanced groups, contextual bandits, drifting outcomes — executed live at build time.
+    A notebook for each experiment type, executed against the current release when this site is built.
 
     [:octicons-arrow-right-24: Examples](examples/index.md)
 
@@ -71,7 +71,7 @@ pip install designate-core
 
     ---
 
-    Docker Compose with PostgreSQL, health monitoring, and automatic retraining. The guide walks through provisioning, DNS, and TLS — some DevOps comfort expected.
+    Docker Compose, PostgreSQL, health monitoring, automatic retraining. The guide covers provisioning, DNS, and TLS, and assumes you have deployed something before.
 
     [:octicons-arrow-right-24: Deployment](guides/deployment.md)
 
@@ -79,10 +79,10 @@ pip install designate-core
 
     ---
 
-    Load participant data, replay assignments to get order-independent probabilities, and time-travel through experiment history.
+    Load participant data, estimate marginal assignment probabilities by replay, and query historical database states.
 
     [:octicons-arrow-right-24: Analysis](guides/analysis/index.md)
 
 </div>
 
-Looking for something specific? [Choosing a model](guides/models/index.md) · [Config schema](reference/config-schema.md) · [REST API](reference/rest-api.md) · [Extending designate](development/custom-models.md) · [Contributing](development/contributing.md)
+[Choosing a model](guides/models/index.md) · [Config schema](reference/config-schema.md) · [REST API](reference/rest-api.md) · [Custom models](development/custom-models.md) · [Contributing](development/contributing.md)

@@ -1,6 +1,6 @@
 # Custom Models
 
-Designate's mixin system lets you build custom assignment models from composable building blocks. You define your core ML logic; mixins handle serialization and exploration policy.
+Custom assignment models are built by composing mixins. You write the core ML logic; mixins handle serialization and exploration policy.
 
 ## Mixins
 
@@ -237,7 +237,7 @@ register_model("bootstrap_beta", BootstrapBeta)  # type: ignore[arg-type]
 
 ### What you get for free
 
-- **Exploration**: `BootstrapTSMixin` generates Gamma-reweighted replicas and computes assignment probabilities from replica wins — no manual bookkeeping.
+- **Exploration**: `BootstrapTSMixin` generates Gamma-reweighted replicas and computes assignment probabilities from replica wins.
 - **Online updates**: `partial_fit` works immediately — no need to store history or retrain.
 - **Batch training**: `train` resets replicas and replays observations through `partial_fit`.
 - **Assignment**: `BaseModel.assign_treatment` samples from the probability distribution.

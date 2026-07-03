@@ -1,9 +1,9 @@
 # Get Started
 
-Designate runs in two ways: as a **Python library** (everything in-process, no server) or as a **web service** (the FastAPI runner, driven over HTTP). Pick the tab that matches how you want to use it — the experiment behaves identically either way.
+Designate runs in two ways: as a **Python library** (everything in-process, no server) or as a **web service** (the FastAPI runner, driven over HTTP). The experiment behaves the same either way; pick whichever fits.
 
 !!! info "What to expect"
-    Designate is in beta. The Python-library path below needs nothing but Python. The web-service path assumes you're comfortable running services from a terminal, and [production deployment](guides/deployment.md) assumes Docker and server administration experience.
+    Designate is in beta. The library path below needs nothing but Python. The web-service path assumes you are comfortable running services from a terminal, and [production deployment](guides/deployment.md) assumes Docker and server administration experience.
 
 ## Install
 
@@ -81,7 +81,7 @@ Designate runs in two ways: as a **Python library** (everything in-process, no s
     print(f"New model version: {version}")
     ```
 
-    The model shifts assignment probabilities toward better-performing treatments. Assign more participants to see the adaptation in action:
+    The model shifts assignment probabilities toward better-performing treatments. Assign a few more participants and the probabilities will drift accordingly:
 
     ```python
     result = exp.assign("user-002", {"age": 45, "income": 60_000, "country": "uk"})
@@ -233,11 +233,9 @@ Designate runs in two ways: as a **Python library** (everything in-process, no s
 
 ## Next Steps
 
-You've assigned a treatment and recorded an outcome. From here:
-
-- [End-to-End Experiment](examples/end-to-end.ipynb) — Walk through the full lifecycle: assign, collect outcomes, retrain, analyze, and draw conclusions
-- [Examples](examples/index.md) — Runnable notebooks organized by task
-- [Choosing a Model](guides/models/index.md) — Compare all six assignment models
-- [Configuring Experiments](guides/configuration.md) — Annotated config examples for different experiment types
+- [End-to-End Experiment](examples/end-to-end.ipynb) — the full lifecycle: assign, collect outcomes, retrain, analyze
+- [Examples](examples/index.md) — runnable notebooks organized by task
+- [Choosing a Model](guides/models/index.md) — compare the six assignment models
+- [Configuring Experiments](guides/configuration.md) — annotated config examples
 - [Deployment](guides/deployment.md) — Docker, PostgreSQL, and production setup
-- [REST API Reference](reference/rest-api.md) — Full endpoint documentation
+- [REST API Reference](reference/rest-api.md) — full endpoint documentation

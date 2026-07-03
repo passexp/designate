@@ -5,8 +5,8 @@ provisioning infrastructure through to a running production service.
 
 !!! note "DevOps experience expected"
     This guide assumes you can provision a server, point DNS, and read Docker
-    logs. That's the intended experience for the beta — simpler, more managed
-    deployment paths are on the roadmap.
+    logs. That is the expected experience for the beta; easier deployment
+    paths will come later.
 
 ## Prerequisites
 
