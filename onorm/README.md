@@ -4,11 +4,11 @@
 [![PyPI status](https://img.shields.io/pypi/status/onorm)](https://pypi.org/project/onorm/)
 [![Python versions](https://img.shields.io/pypi/pyversions/onorm)](https://pypi.org/project/onorm/)
 [![Downloads](https://static.pepy.tech/badge/onorm)](https://pepy.tech/project/onorm)
-[![License](https://img.shields.io/pypi/l/onorm)](https://github.com/passexp/onorm/blob/main/LICENSE)
-[![CI](https://github.com/ddimmery/onorm/actions/workflows/ci.yml/badge.svg)](https://github.com/ddimmery/onorm/actions/workflows/ci.yml)
-[![Documentation](https://img.shields.io/badge/docs-mkdocs-blue)](https://passexp.github.io/onorm/)
+[![License](https://img.shields.io/pypi/l/onorm)](https://github.com/passexp/designate/blob/main/onorm/LICENSE)
+[![CI](https://github.com/passexp/designate/actions/workflows/onorm.yml/badge.svg)](https://github.com/passexp/designate/actions/workflows/onorm.yml)
+[![Documentation](https://img.shields.io/badge/docs-design--ate.dev-blue)](https://design-ate.dev/reference/onorm-api/)
 [![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-000000.svg)](https://github.com/astral-sh/ruff)
-[![Contributor Covenant](https://img.shields.io/badge/Contributor%20Covenant-2.1-4baaaa.svg)](code-of-conduct.md)
+[![Contributor Covenant](https://img.shields.io/badge/Contributor%20Covenant-2.1-4baaaa.svg)](https://design-ate.dev/development/code-of-conduct/)
 
 `onorm` provides online (incremental) normalization algorithms for streaming data. These normalizers update their statistics incrementally without storing historical data, making them suitable for large-scale or real-time applications.
 
@@ -143,7 +143,7 @@ df_long = pd.melt(df, id_vars=["Sample"], var_name="Method", value_name="Estimat
 - **Efficiency**: Memory footprint remains constant regardless of stream length
 - **Flexibility**: Mix and match normalizers to build custom preprocessing pipelines
 
-For more details, see the [documentation](https://passexp.github.io/onorm/).
+For more details, see the [documentation](https://design-ate.dev/reference/onorm-api/).
 
 ## QuantileTransformer: Handling Non-Normal Distributions
 

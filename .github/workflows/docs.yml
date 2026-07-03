@@ -6,9 +6,8 @@ on:
     paths:
       - "docs/**"
       - "mkdocs.yml"
-      - "onorm/docs/**"
-      - "onorm/mkdocs.yml"
-      - "runner/docs/**"
+      - "onorm/src/**"
+      - "pyproject.toml"
   workflow_dispatch:
 
 jobs:

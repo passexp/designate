@@ -1,0 +1,476 @@
+# Deployment Guide
+
+This guide covers the full process of deploying the designate runner — from
+provisioning infrastructure through to a running production service.
+
+!!! note "DevOps experience expected"
+    This guide assumes you can provision a server, point DNS, and read Docker
+    logs. That is the expected experience for the beta; easier deployment
+    paths will come later.
+
+## Prerequisites
+
+- A Linux server or cloud account (see [Infrastructure Planning](#infrastructure-planning))
+- Docker and Docker Compose installed on the server
+- An experiment configuration file (YAML or JSON)
+- A domain name (recommended for HTTPS)
+
+## Quick Start (Local)
+
+To test locally before deploying to a server:
+
+```bash
+cd runner/
+
+# Create your environment file
+cp .env.example .env
+# Edit .env — set DESIGNATE_CONFIG (and DOLT_PASSWORD if auth is configured)
+
+# Place your experiment config
+mkdir -p config
+cp /path/to/experiment.yaml config/
+
+# Start services
+docker compose up -d
+```
+
+The runner starts on port 8000 by default. Verify with:
+
+```bash
+curl http://localhost:8000/health
+```
+
+## Architecture
+
+Docker Compose runs two services:
+
+- **doltgresql** — [DoltgreSQL](https://github.com/dolthub/doltgresql) for participant and checkpoint storage with Git-style versioning
+- **runner** — FastAPI application serving the designate API
+
+The runner waits for DoltgreSQL to pass health checks before starting. DoltgreSQL speaks the Postgres wire protocol, so all standard PostgreSQL tools (psql, pg_dump, etc.) work with it.
+
+!!! note "Why DoltgreSQL?"
+    DoltgreSQL provides automatic audit trails for your experiment. Every model checkpoint creates a Dolt commit that snapshots the entire database state. You can query historical states with `AS OF` syntax, diff between model versions, and reconstruct the exact experiment state at any point in time. See the [Database Schemas](../development/internals.md#doltgresql-backend) docs for details.
+
+## Configuration
+
+### Environment Variables
+
+Set these in your `.env` file. See [Environment Variables](../reference/environment-variables.md) for the full reference.
+
+Required:
+- `DESIGNATE_CONFIG` — path to experiment config (inside container: `/app/config/experiment.yaml`)
+
+!!! warning "Database Authentication"
+    DoltgreSQL runs without authentication by default.  For production deployments, set `DOLT_PASSWORD` in `.env` and configure DoltgreSQL to require it.  Without a password, any process that can reach port 5432 on the database container has full read/write access to experiment data.
+
+### Experiment Config
+
+Place your experiment YAML/JSON in `runner/config/`. This directory is mounted read-only into the container at `/app/config/`. See the [Config Schema Reference](../reference/config-schema.md) for the full schema.
+
+## Infrastructure Planning
+
+> **Already have a server?** Skip to [Production Deployment](#production-deployment).
+
+### What You Need
+
+To run designate in production you need four things:
+
+1. **Linux server** (VPS or VM) — runs the Docker containers
+2. **PostgreSQL 17 database** — either on the same server (bundled via Docker Compose) or a managed instance
+3. **Domain name** — needed for HTTPS and for participants to reach your API
+4. **TLS certificate** — free via Let's Encrypt, automated by Caddy or certbot
+
+### Sizing Guidelines
+
+Designate is lightweight by design. Normalizers use constant-memory algorithms
+(Welford's, TDigest), participant rows are small JSONB documents, model retrains
+are infrequent, and traffic is bursty but low-throughput.
+
+| Resource | Small (up to 2k participants) | Medium (2k–20k participants) |
+|----------|-------------------------------|------------------------------|
+| CPU      | 1 vCPU                        | 2 vCPU                       |
+| RAM      | 1–2 GB                        | 4 GB                         |
+| Disk     | 20 GB SSD                     | 40 GB SSD                    |
+| Database | Local PostgreSQL (Docker)      | Managed PostgreSQL            |
+
+A **small tier** server is sufficient for most experiments. Use the **medium
+tier** when you expect over 2,000 participants or need managed database backups
+and high availability.
+
+### Approximate Costs
+
+> Prices are approximate and were last verified in February 2026. Check each
+> provider's pricing page for current rates.
+
+| Component     | Small tier              | Medium tier               |
+|---------------|-------------------------|---------------------------|
+| Compute (VPS) | ~$4–7/mo                | ~$7–15/mo                 |
+| Database      | included (local PG)     | ~$15–30/mo (managed)      |
+| Domain        | ~$10–15/yr              | ~$10–15/yr                |
+| TLS           | free (Let's Encrypt)    | free (Let's Encrypt)      |
+| **Total**     | **~$5–8/mo**            | **~$25–45/mo**            |
+
+**Small tier** runs PostgreSQL locally via the bundled Docker Compose config.
+This is fine for most experiments — backup commands are covered in the
+[Persistent Storage](#persistent-storage) section. **Medium tier** uses a managed
+database for automatic backups and failover.
+
+## Provisioning Infrastructure
+
+### Option A: VPS with Local PostgreSQL
+
+This is the simplest and cheapest path. It works with any VPS provider.
+
+1. **Create a VPS.** Pick a 1–2 vCPU, 2 GB RAM instance running Ubuntu 24.04.
+   Representative pricing:
+
+   | Provider     | Plan                  | Price     |
+   |--------------|-----------------------|-----------|
+   | Hetzner      | CX22 (2 vCPU, 4 GB)  | ~€4/mo    |
+   | DigitalOcean | Basic Droplet (1/2 GB)| ~$6/mo    |
+   | Vultr        | Cloud Compute (1/2 GB)| ~$6/mo    |
+
+2. **Configure the firewall.** Allow inbound SSH (22), HTTP (80), and HTTPS (443).
+   Most providers have a web-based firewall UI, or use `ufw` on the server:
+   ```bash
+   sudo ufw allow OpenSSH
+   sudo ufw allow 80/tcp
+   sudo ufw allow 443/tcp
+   sudo ufw enable
+   ```
+
+3. **Install Docker.** SSH into your server and follow Docker's official install
+   guide for Ubuntu: https://docs.docker.com/engine/install/ubuntu/
+
+4. PostgreSQL runs locally inside Docker Compose — no separate database setup
+   needed. Proceed to [Production Deployment](#production-deployment).
+
+### Option B: AWS
+
+**Lightsail (simplest AWS option):**
+
+1. Open the [Lightsail console](https://lightsail.aws.amazon.com/) and create an
+   instance:
+   - OS: Ubuntu 24.04
+   - Plan: 2 GB RAM (~$10/mo)
+   - Networking: allow SSH, HTTP, HTTPS in the instance firewall
+
+2. SSH in and install Docker (same as Option A, step 3).
+
+3. For a **small experiment**, run PostgreSQL locally via Docker Compose (no
+   further setup). For a **medium experiment**, continue to the managed database
+   step below.
+
+**RDS for managed PostgreSQL (medium tier):**
+
+4. Open the [RDS console](https://console.aws.amazon.com/rds/) and create a
+   PostgreSQL 17 instance:
+   - Instance class: `db.t4g.micro` (free-tier eligible) or `db.t4g.small`
+   - Storage: 20 GB gp3
+   - Single-AZ for cost savings, Multi-AZ for availability
+   - Estimated cost: ~$15–30/mo
+
+5. In the RDS security group, allow inbound PostgreSQL (port 5432) from your
+   Lightsail instance's IP only.
+
+6. Note the RDS endpoint — you'll use it as `DATABASE_URL` during deployment:
+   ```
+   DATABASE_URL=postgresql://designate:<password>@<rds-endpoint>:5432/designate
+   ```
+
+7. Apply the schema:
+   ```bash
+   psql $DATABASE_URL < database/01-init-schema.sql
+   ```
+
+**AWS pricing summary:** ~$10/mo (Lightsail only) to ~$25–40/mo (Lightsail + RDS).
+
+### Option C: Google Cloud
+
+**Compute Engine:**
+
+1. Open the [VM instances page](https://console.cloud.google.com/compute/instances)
+   and create a VM:
+   - Machine type: `e2-small` (2 vCPU, 2 GB) — ~$7/mo with sustained-use discount
+   - Boot disk: Ubuntu 24.04, 20 GB SSD
+   - Firewall: allow HTTP and HTTPS traffic
+
+2. SSH in and install Docker (same as Option A, step 3).
+
+3. For a **small experiment**, run PostgreSQL locally via Docker Compose. For a
+   **medium experiment**, continue to Cloud SQL below.
+
+**Cloud SQL for managed PostgreSQL (medium tier):**
+
+4. Open [Cloud SQL](https://console.cloud.google.com/sql) and create a
+   PostgreSQL 17 instance:
+   - Machine type: `db-f1-micro` (shared core) or `db-custom-1-3840`
+   - Storage: 10 GB SSD
+   - Estimated cost: ~$10–25/mo
+
+5. Under **Connections**, authorize your Compute Engine VM's internal IP.
+
+6. Note the connection string from the Cloud SQL overview page and use it as
+   `DATABASE_URL` during deployment.
+
+7. Apply the schema:
+   ```bash
+   psql $DATABASE_URL < database/01-init-schema.sql
+   ```
+
+**GCP pricing summary:** ~$7/mo (Compute Engine only) to ~$20–30/mo (Compute Engine + Cloud SQL).
+
+### Domain and DNS
+
+1. **Register a domain** if you don't already have one. Common registrars:
+   Namecheap, Cloudflare, Porkbun. A `.com` domain typically costs ~$10–15/yr.
+
+2. **Create an A record** pointing your chosen subdomain to your server's public
+   IP address. In your registrar or DNS provider's dashboard:
+   ```
+   experiment.yourdomain.com    A    203.0.113.42
+   ```
+
+3. **Verify** the record propagated:
+   ```bash
+   dig experiment.yourdomain.com
+   ```
+
+### TLS Certificates
+
+**Caddy (recommended)** handles TLS automatically — no manual certificate setup:
+
+1. Install Caddy on the server: https://caddyserver.com/docs/install
+2. Create `/etc/caddy/Caddyfile`:
+   ```
+   experiment.yourdomain.com {
+       reverse_proxy localhost:8000
+   }
+   ```
+3. Start Caddy:
+   ```bash
+   sudo systemctl enable --now caddy
+   ```
+
+Caddy obtains and renews Let's Encrypt certificates automatically.
+
+**Alternative: certbot with nginx:**
+
+```bash
+sudo apt install nginx certbot python3-certbot-nginx
+sudo certbot --nginx -d experiment.yourdomain.com
+```
+
+certbot configures nginx and sets up automatic renewal via a systemd timer.
+
+## Production Deployment
+
+These steps assume you have a server provisioned via one of the options above,
+with Docker installed.
+
+### Deploy to Your Server
+
+1. Clone the repository on your server:
+   ```bash
+   git clone https://github.com/passexp/designate.git
+   cd designate/runner
+   ```
+
+2. Create and configure `.env`:
+   ```bash
+   cp .env.example .env
+   echo "DESIGNATE_CONFIG=/app/config/experiment.yaml" >> .env
+   ```
+
+3. Place your experiment config in `config/`.
+
+4. Build and start:
+   ```bash
+   docker compose up -d --build
+   ```
+
+5. Verify the deployment:
+   ```bash
+   curl http://localhost:8000/health
+   # {"status": "healthy", "model_version": "v...", "database": true}
+   ```
+
+### Using a Managed PostgreSQL
+
+To use an external PostgreSQL instance without Dolt versioning (e.g., AWS RDS, Cloud SQL, Supabase):
+
+1. Remove the `doltgresql` service from `docker-compose.yml` or override it.
+2. Set `DATABASE_URL` directly in `.env`:
+   ```
+   DATABASE_URL=postgresql://user:password@your-host:5432/designate
+   ```
+3. Apply the schema manually:
+   ```bash
+   psql $DATABASE_URL < database/01-init-schema.sql
+   ```
+
+This uses `PostgresBackend` without Dolt versioning. Tables are still auto-created, but you lose audit trails and time-travel queries.
+
+### Reverse Proxy and TLS
+
+Place a reverse proxy in front of the runner for TLS termination. The simplest
+option is Caddy (see [TLS Certificates](#tls-certificates) above). For nginx:
+
+```nginx
+upstream designate {
+    server 127.0.0.1:8000;
+}
+
+server {
+    listen 443 ssl;
+    server_name experiment.example.com;
+
+    ssl_certificate     /etc/ssl/certs/experiment.pem;
+    ssl_certificate_key /etc/ssl/private/experiment.key;
+
+    location / {
+        proxy_pass http://designate;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+
+## Persistent Storage
+
+Docker Compose defines two named volumes:
+
+| Volume | Purpose | Mount point |
+|--------|---------|-------------|
+| `doltdata` | DoltgreSQL data | `/var/lib/doltgresql` |
+| `model_storage` | Serialized model artifacts | `/data/model_storage` |
+
+Both persist across container restarts. Back them up with:
+
+```bash
+# Database backup (DoltgreSQL supports standard pg_dump)
+docker compose exec doltgresql pg_dump -U postgres designate > backup.sql
+# Model artifacts backup
+docker compose cp runner:/data/model_storage ./model_storage_backup
+```
+
+## Monitoring
+
+### Health Endpoint
+
+```bash
+curl http://localhost:8000/health
+# {"status": "healthy", "model_version": "v20260217T120000", "database": true}
+```
+
+Status values:
+- `healthy` — database connected, model loaded
+- `degraded` — database check failed
+
+### Metrics Endpoint
+
+```bash
+curl http://localhost:8000/metrics
+```
+
+Returns counters and histograms for assignment latency, training duration, and throughput.
+
+## Upgrading
+
+```bash
+cd designate/
+git pull
+cd runner/
+docker compose up -d --build
+```
+
+The runner seeds an initial model on first start. Existing models and data are preserved across upgrades via the named volumes.
+
+## Troubleshooting
+
+**Runner won't start:** Check logs with `docker compose logs runner`. Common causes:
+- Missing `DESIGNATE_CONFIG` or invalid config file
+- PostgreSQL not ready (the health check should handle this, but check `docker compose logs postgres`)
+
+**Database connection errors:** Verify `DATABASE_URL` matches your database credentials. If you configured DoltgreSQL authentication, ensure `DOLT_PASSWORD` is set consistently.
+
+**Model not training:** The monitor loop checks thresholds every `MONITOR_POLL_INTERVAL` seconds. A full retrain requires `RETRAIN_THRESHOLD` responses. Check `/metrics` to see current counts.
+
+**DNS or TLS not working:** Verify the A record resolves (`dig experiment.yourdomain.com`). Check that ports 80 and 443 are open in the firewall. If using Caddy, check `journalctl -u caddy`. If using certbot, check `sudo certbot certificates`.
+
+**Runner crashes with SIGSEGV (exit 139):** psycopg-binary's bundled `libpq` crashes on DoltgreSQL's TIMESTAMPTZ wire format. Ensure `PSYCOPG_IMPL=python` is set and the system `libpq5` package is installed. Both are pre-configured in the provided Dockerfiles.
+
+## Deploying the Analysis Environment
+
+The analysis package includes a Docker Compose configuration that runs
+JupyterLab alongside a running designate experiment (deployed as above). It
+connects to the runner's DoltgreSQL database (which speaks the PostgreSQL wire
+protocol) and mounts its model storage volume read-only.
+
+### Starting JupyterLab
+
+```bash
+cd analysis/
+
+# Create your environment file
+cp .env.example .env
+# Edit .env — set POSTGRES_PASSWORD (must match runner/.env) and JUPYTER_TOKEN
+
+# Start JupyterLab
+docker compose up -d
+```
+
+Open `http://localhost:8888` and enter the token you set in `.env`.
+
+The `notebooks/` directory is mounted into the container, so any notebooks you
+create or edit persist on the host.
+
+### Analysis Environment Variables
+
+Set these in `analysis/.env`:
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `POSTGRES_PASSWORD` | Yes | — | Password for the runner's DoltgreSQL instance. Must match `POSTGRES_PASSWORD` in `runner/.env` |
+| `JUPYTER_TOKEN` | Yes | — | Access token for JupyterLab (acts as a password) |
+| `JUPYTER_PORT` | No | `8888` | Port to expose JupyterLab on the host |
+
+### How It Works
+
+The analysis container connects to the runner's infrastructure without
+duplicating any services:
+
+- **Database access** — joins the runner's Docker network (`runner_default`) and
+  connects to DoltgreSQL at `postgres:5432` using the shared password. DoltgreSQL
+  speaks the PostgreSQL wire protocol, so standard PostgreSQL clients work
+  transparently. Use a `dolt://` URL scheme if you need snapshot/time-travel
+  features.
+- **Model storage** — mounts the runner's `runner_model_storage` volume at
+  `/data/model_storage` in read-only mode. This gives access to all serialized
+  model and normalizer snapshots.
+- **Notebooks** — mounts `./notebooks/` from the host for live editing.
+  Changes are saved directly to your local filesystem.
+
+The `DATABASE_URL` and `STORAGE_PATH` environment variables are set
+automatically by the Compose file — notebooks can use them directly:
+
+```python
+import os
+from analysis.data import connect_db, connect_storage
+
+db = connect_db(os.environ["DATABASE_URL"])
+storage = connect_storage(os.environ["STORAGE_PATH"])
+```
+
+### Stopping
+
+```bash
+cd analysis/
+docker compose down
+```
+
+The runner and its database keep running. Analysis can be restarted at any
+time with `docker compose up -d`.
