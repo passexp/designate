@@ -2,6 +2,9 @@
 
 Designate runs in two ways: as a **Python library** (everything in-process, no server) or as a **web service** (the FastAPI runner, driven over HTTP). Pick the tab that matches how you want to use it — the experiment behaves identically either way.
 
+!!! info "What to expect"
+    Designate is in beta. The Python-library path below needs nothing but Python. The web-service path assumes you're comfortable running services from a terminal, and [production deployment](guides/deployment.md) assumes Docker and server administration experience.
+
 ## Install
 
 === "Python library"

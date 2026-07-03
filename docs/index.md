@@ -5,7 +5,10 @@ hide:
 
 # Designate
 
-Designate handles adaptive treatment assignment and covariate normalization for online experiments. Behind one call sits a full pipeline — streaming normalization, covariate balancing, model retraining, and versioned storage — with an effective design out of the box and every layer configurable when you need it.
+Designate handles adaptive treatment assignment and covariate normalization for online experiments. Behind one call sits a full pipeline — streaming normalization, covariate balancing, model retraining, and versioned storage — with working defaults and every layer configurable.
+
+!!! info "Beta — built for early adopters"
+    Designate is in beta: the pipeline works end-to-end and is running real experiments, but the current release is aimed at early adopters and power users. Using the Python library requires only Python; deploying the web service assumes comfort with Docker, PostgreSQL, and basic server administration. Making Designate accessible to a broader audience is an active goal — for now, expect to get your hands dirty.
 
 === "Python"
 
@@ -42,7 +45,7 @@ That call normalized the covariates, chose a treatment, and recorded the assignm
 pip install designate-core
 ```
 
-**[Get started in five minutes →](getting-started.md)**
+**[Get started →](getting-started.md)**
 
 ## Where to Go
 
@@ -68,7 +71,7 @@ pip install designate-core
 
     ---
 
-    One config file, one `docker compose up`. PostgreSQL, health monitoring, and automatic model retraining included.
+    Docker Compose with PostgreSQL, health monitoring, and automatic retraining. The guide walks through provisioning, DNS, and TLS — some DevOps comfort expected.
 
     [:octicons-arrow-right-24: Deployment](guides/deployment.md)
 

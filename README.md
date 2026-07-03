@@ -1,5 +1,6 @@
 # Designate
 
+[![Status: Beta](https://img.shields.io/badge/status-beta-orange)](https://design-ate.dev/)
 [![CI](https://github.com/passexp/designate/actions/workflows/workspace.yml/badge.svg)](https://github.com/passexp/designate/actions/workflows/workspace.yml)
 [![PyPI - designate-core](https://img.shields.io/pypi/v/designate-core?label=designate-core)](https://pypi.org/project/designate-core/)
 [![PyPI - onorm](https://img.shields.io/pypi/v/onorm?label=onorm)](https://pypi.org/project/onorm/)
@@ -9,7 +10,9 @@
 [![License](https://img.shields.io/pypi/l/designate-core)](https://pypi.org/project/designate-core/)
 [![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-000000.svg)](https://github.com/astral-sh/ruff)
 
-Designate handles treatment assignment for experiments. Covariates are normalized on the fly, groups stay balanced, and models adapt as outcomes arrive. Model retraining, versioning, and normalization happen automatically — you define the experiment and Designate runs it.
+Designate handles treatment assignment for experiments. Covariates are normalized on the fly, groups stay balanced, and models adapt as outcomes arrive. Model retraining, versioning, and normalization happen automatically once an experiment is running.
+
+Designate is in **beta**. It works end-to-end today, but the current release is built for early adopters — expect to bring some DevOps experience (Docker, PostgreSQL, server administration) for deployed experiments. Broadening accessibility is an active area of work.
 
 ## Use Cases
 
