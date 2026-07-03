@@ -1,9 +1,9 @@
 # Internals
 
-How designate persists and coordinates state under the hood. This page covers
-the three internal layers: the **database** (participant records and
-checkpoints), **storage backends** (model artifacts and normalizer state), and
-the **service layer** that orchestrates them.
+How designate persists and coordinates state. This page covers the three
+internal layers: the **database** (participant records and checkpoints),
+**storage backends** (model artifacts and normalizer state), and the
+**service layer** that coordinates them.
 
 ## Database Schemas
 

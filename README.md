@@ -12,7 +12,7 @@
 
 Designate handles treatment assignment for experiments. Covariates are normalized on the fly, groups stay balanced, and models adapt as outcomes arrive. Model retraining, versioning, and normalization happen automatically once an experiment is running.
 
-Designate is in **beta**. It works end-to-end today, but the current release is built for early adopters — expect to bring some DevOps experience (Docker, PostgreSQL, server administration) for deployed experiments. Broadening accessibility is an active area of work.
+Designate is in **beta**. The pipeline works end-to-end, but this release is aimed at early adopters: running a deployed experiment takes some DevOps experience (Docker, PostgreSQL, a server you can administer). It will get easier; it is not easy yet.
 
 ## Use Cases
 
