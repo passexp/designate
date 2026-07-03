@@ -3,6 +3,11 @@
 This guide covers the full process of deploying the designate runner — from
 provisioning infrastructure through to a running production service.
 
+!!! note "DevOps experience expected"
+    This guide assumes you can provision a server, point DNS, and read Docker
+    logs. That's the intended experience for the beta — simpler, more managed
+    deployment paths are on the roadmap.
+
 ## Prerequisites
 
 - A Linux server or cloud account (see [Infrastructure Planning](#infrastructure-planning))
