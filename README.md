@@ -56,11 +56,12 @@ uv run ty check                 # Type check
 
 ## Documentation
 
-- [Quick Start](docs/quick-start/python.md) — From zero to a running experiment
-- [Architecture](docs/design/architecture.md) — System design, data flow, model lifecycle
-- [Experiment Configuration](docs/configure/experiments.md) — Configuration examples and reference
-- [API Reference](docs/operate/api-reference.md) — REST endpoints
-- [Analysis](docs/analysis/index.md) — Post-hoc analysis, replay engine, and time-travel snapshots
+Full documentation lives at **[design-ate.dev](https://design-ate.dev)**:
+
+- [Get Started](https://design-ate.dev/getting-started/) — From zero to a running experiment
+- [Examples](https://design-ate.dev/examples/) — Runnable notebooks for every experiment type
+- [Guides](https://design-ate.dev/guides/models/) — Assignment models, normalization, configuration, deployment, analysis
+- [Reference](https://design-ate.dev/reference/config-schema/) — Config schema, environment variables, REST API, onorm API
 
 ## License
 

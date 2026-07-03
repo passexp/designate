@@ -15,6 +15,8 @@ docs = [
     "mkdocs>=1.6.0",
     "mkdocs-jupyter>=0.25.1",
     "mkdocs-material>=9.5.31",
+    "mkdocs-redirects>=1.2",
+    "mkdocstrings[python]>=0.26",
     "ipykernel>=6.29",
     "matplotlib>=3.9",
 ]
@@ -43,4 +45,4 @@ select = ["E", "W", "F", "C90", "I", "UP", "B", "SIM"]
 "**/tests/**" = ["C901"]
 
 [tool.ty.src]
-exclude = ["onorm/simulation", "**/docs/gen_ref_pages.py", "**/*.ipynb"]
+exclude = ["onorm/simulation", "**/*.ipynb"]

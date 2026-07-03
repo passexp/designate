@@ -34,6 +34,6 @@ pip install designate-runner
 
 ## Documentation
 
-- [Deployment guide](docs/deployment.md) — Infrastructure provisioning, pricing, Docker setup
-- [Experiment config reference](docs/experiment-config.md) — Covariates, models, balancers
-- [Runtime config reference](docs/runtime-config.md) — Environment variables and defaults
+- [Deployment guide](https://design-ate.dev/guides/deployment/) — Infrastructure provisioning, pricing, Docker setup
+- [Config schema reference](https://design-ate.dev/reference/config-schema/) — Covariates, models, balancers
+- [Environment variables](https://design-ate.dev/reference/environment-variables/) — Runtime configuration and defaults
