@@ -5,52 +5,42 @@ repo_name: "designate"
 
 nav:
   - Home: index.md
-  - Quick Start:
-      - Python Library: quick-start/python.md
-      - Online (Runner): quick-start/runner.md
+  - Get Started: getting-started.md
   - Examples:
+      - examples/index.md
       - End-to-End Experiment: examples/end-to-end.ipynb
-      - Getting Started: examples/experiment-api.ipynb
-      - Advanced — Services & Backends: examples/power-user.ipynb
+      - The Experiment API: examples/experiment-api.ipynb
       - Covariate-Balanced Assignment: examples/bwd-assignment.ipynb
-      - Adversarial Bandits: examples/tsallis-inf-assignment.ipynb
       - Contextual Bandits: examples/linear-ts-assignment.ipynb
-  - Design:
+      - Adversarial Bandits: examples/tsallis-inf-assignment.ipynb
+      - Services & Backends: examples/power-user.ipynb
+  - Guides:
       - Assignment Models:
-          - Choosing a Model: design/models/index.md
-          - Fixed Probability: design/models/fixed-probability.md
-          - Thompson Sampling: design/models/thompson-sampling.md
-          - Double Thompson Sampling: design/models/double-thompson-sampling.md
-          - Balancing Walk Design: design/models/bwd.md
-          - Linear Thompson Sampling: design/models/linear-thompson-sampling.md
-          - Tsallis-INF: design/models/tsallis-inf.md
-      - Normalization: design/normalization.md
-      - Architecture: design/architecture.md
-  - Configure:
-      - Experiment Configuration: configure/experiments.md
-      - Config Schema Reference: configure/config-schema.md
-      - Environment Variables: configure/environment-variables.md
-  - Operate:
-      - Deployment: operate/deployment.md
-      - API Reference: operate/api-reference.md
-  - Analysis:
-      - Getting Started: analysis/index.md
-      - Data Extraction: analysis/data.md
-      - Replay Engine: analysis/replay.md
-      - Time-Travel Snapshots: analysis/snapshots.md
-      - Session Info: analysis/environ.md
-      - Plots: analysis/plots.md
-      - Deployment: analysis/deployment.md
-  - Extend:
-      - Custom Models: develop/custom-models.md
-      - Model System: develop/models.md
-  - Contribute:
-      - Contributing: develop/contributing.md
-      - Internals:
-          - Database Schemas: develop/database.md
-          - Storage Backends: develop/storage.md
-          - Service Layer: develop/services.md
-      - Code of Conduct: develop/code-of-conduct.md
+          - guides/models/index.md
+          - Fixed Probability: guides/models/fixed-probability.md
+          - Thompson Sampling: guides/models/thompson-sampling.md
+          - Double Thompson Sampling: guides/models/double-thompson-sampling.md
+          - Balancing Walk Design: guides/models/bwd.md
+          - Linear Thompson Sampling: guides/models/linear-thompson-sampling.md
+          - Tsallis-INF: guides/models/tsallis-inf.md
+      - Normalization: guides/normalization.md
+      - Configuring Experiments: guides/configuration.md
+      - Deployment: guides/deployment.md
+      - Analysis:
+          - guides/analysis/index.md
+          - Data Extraction & Replay: guides/analysis/data-and-replay.md
+          - Time-Travel Snapshots: guides/analysis/time-travel.md
+  - Reference:
+      - Config Schema: reference/config-schema.md
+      - Environment Variables: reference/environment-variables.md
+      - REST API: reference/rest-api.md
+      - onorm API: reference/onorm-api.md
+  - Development:
+      - Contributing: development/contributing.md
+      - Custom Models: development/custom-models.md
+      - Architecture: development/architecture.md
+      - Internals: development/internals.md
+      - Code of Conduct: development/code-of-conduct.md
 
 theme:
   name: "material"
@@ -64,7 +54,7 @@ theme:
     - content.code.annotate
     - navigation.tabs
     - navigation.sections
-    - navigation.expand
+    - navigation.indexes
   palette:
     - media: "(prefers-color-scheme: light)"
       scheme: default
@@ -119,3 +109,41 @@ plugins:
           - hide_code
         remove_cell_tags:
           - hide_cell
+  - mkdocstrings:
+      handlers:
+        python:
+          options:
+            docstring_style: numpy
+            merge_init_into_class: true
+  - redirects:
+      redirect_maps:
+        quick-start/python.md: getting-started.md
+        quick-start/runner.md: getting-started.md
+        design/models/index.md: guides/models/index.md
+        design/models/fixed-probability.md: guides/models/fixed-probability.md
+        design/models/thompson-sampling.md: guides/models/thompson-sampling.md
+        design/models/double-thompson-sampling.md: guides/models/double-thompson-sampling.md
+        design/models/bwd.md: guides/models/bwd.md
+        design/models/linear-thompson-sampling.md: guides/models/linear-thompson-sampling.md
+        design/models/tsallis-inf.md: guides/models/tsallis-inf.md
+        design/normalization.md: guides/normalization.md
+        design/architecture.md: development/architecture.md
+        configure/experiments.md: guides/configuration.md
+        configure/config-schema.md: reference/config-schema.md
+        configure/environment-variables.md: reference/environment-variables.md
+        operate/deployment.md: guides/deployment.md
+        operate/api-reference.md: reference/rest-api.md
+        analysis/index.md: guides/analysis/index.md
+        analysis/data.md: guides/analysis/data-and-replay.md
+        analysis/replay.md: guides/analysis/data-and-replay.md
+        analysis/snapshots.md: guides/analysis/time-travel.md
+        analysis/plots.md: guides/analysis/time-travel.md
+        analysis/environ.md: guides/analysis/index.md
+        analysis/deployment.md: guides/deployment.md
+        develop/custom-models.md: development/custom-models.md
+        develop/models.md: development/custom-models.md
+        develop/contributing.md: development/contributing.md
+        develop/code-of-conduct.md: development/code-of-conduct.md
+        develop/database.md: development/internals.md
+        develop/storage.md: development/internals.md
+        develop/services.md: development/internals.md
