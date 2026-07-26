@@ -25,7 +25,7 @@ from designate.models.fixed import FixedProbabilityModel
 from designate.models.serialization import serialize_model
 from designate.storage.memory import MemoryStorage
 from fastapi.testclient import TestClient
-from runner.config import RuntimeConfig
+from runner.config import RuntimeConfig, cors_allowed_origins_from_env
 from runner.main import PendingAssignments
 from runner.metrics import Metrics
 from runner.orchestration import AsyncOrchestrator
@@ -114,6 +114,64 @@ class TestEndToEndFlow:
         assert row["treatment"] == assigned_treatment
         assert row["response"] == "42.5"
         assert row["response_time"] is not None
+
+    def test_assignment_retry_preserves_original_model_version(self):
+        first = self.client.post(
+            "/assign",
+            json={"participant_id": "retry-assignment", "covariates": {"age": 25}},
+        )
+        assert first.status_code == 200
+        first_payload = first.json()
+
+        newer = FixedProbabilityModel(treatments=["control", "treatment"])
+        newer_version = "v20260201T000000"
+        self.storage.save_model(newer_version, serialize_model(newer))
+        self.orch._assignment.load_model(newer_version)
+
+        retry = self.client.post(
+            "/assign",
+            json={"participant_id": "retry-assignment", "covariates": {"age": 25}},
+        )
+        assert retry.status_code == 200
+        assert retry.json() == first_payload
+
+    def test_response_retry_is_idempotent_and_conflict_is_rejected(self):
+        self.client.post(
+            "/assign",
+            json={"participant_id": "retry-response", "covariates": {"age": 25}},
+        )
+        first = self.client.post(
+            "/submit-response",
+            json={
+                "participant_id": "retry-response",
+                "response": [1, 0],
+                "response_time": "2026-01-01T00:00:01Z",
+            },
+        )
+        retry = self.client.post(
+            "/submit-response",
+            json={
+                "participant_id": "retry-response",
+                "response": [1, 0],
+                "response_time": "2026-01-01T00:00:02Z",
+            },
+        )
+        conflict = self.client.post(
+            "/submit-response",
+            json={
+                "participant_id": "retry-response",
+                "response": [0, 1],
+            },
+        )
+
+        assert first.status_code == 204
+        assert retry.status_code == 204
+        assert conflict.status_code == 409
+        assert self.client.get("/metrics").json()["responses_total"] == 1
+        row = self.db.get_participant("retry-response", ["response", "response_time"])
+        assert row is not None
+        assert row["response"] == "[1,0]"
+        assert row["response_time"] == "2026-01-01T00:00:01+00:00"
 
     @pytest.mark.asyncio
     async def test_async_submit_then_assign_treatment(self):
@@ -210,6 +268,7 @@ class TestConfigLoading:
         assert cfg.storage_path == "./model_storage"
         assert cfg.port == 8000
         assert cfg.batch_size is None
+        assert cfg.cors_allowed_origins == ()
 
     def test_from_env_overrides(self):
         """All settings can be overridden via env vars."""
@@ -224,6 +283,7 @@ class TestConfigLoading:
             "HOST": "127.0.0.1",
             "PORT": "9000",
             "LOG_LEVEL": "DEBUG",
+            "CORS_ALLOWED_ORIGINS": ("https://survey.example.org, https://preview.example.org"),
         }
         cfg = RuntimeConfig.from_env(env=env)
         assert cfg.config_path == Path("/opt/config.yaml")
@@ -236,6 +296,19 @@ class TestConfigLoading:
         assert cfg.host == "127.0.0.1"
         assert cfg.port == 9000
         assert cfg.log_level == "DEBUG"
+        assert cfg.cors_allowed_origins == (
+            "https://survey.example.org",
+            "https://preview.example.org",
+        )
+
+    def test_cors_origins_ignore_whitespace_and_empty_entries(self):
+        env = {
+            "CORS_ALLOWED_ORIGINS": (" https://survey.example.org, ,https://preview.example.org, ")
+        }
+        assert cors_allowed_origins_from_env(env) == (
+            "https://survey.example.org",
+            "https://preview.example.org",
+        )
 
 
 class TestMetricsEndpoint:

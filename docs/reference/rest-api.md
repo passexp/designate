@@ -140,6 +140,11 @@ The `response_time` field is optional (ISO 8601 datetime). If omitted, it defaul
 
 **Response:** `204 No Content`
 
+Submitting the same response again is idempotent and preserves the original
+`response_time`. A different second response for the same participant returns
+`409 Conflict`. Models may validate structured responses at ingestion; an
+invalid response returns `422 Unprocessable Entity` and is not persisted.
+
 ---
 
 ### POST `/train`

@@ -3,8 +3,25 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+
+
+def cors_allowed_origins_from_env(
+    env: Mapping[str, str] | None = None,
+) -> tuple[str, ...]:
+    """Return the exact browser origins allowed to call the runner.
+
+    ``CORS_ALLOWED_ORIGINS`` is a comma-separated list. Empty entries and
+    surrounding whitespace are ignored, while order is preserved.
+    """
+    source = os.environ if env is None else env
+    return tuple(
+        origin.strip()
+        for origin in source.get("CORS_ALLOWED_ORIGINS", "").split(",")
+        if origin.strip()
+    )
 
 
 @dataclass(frozen=True)
@@ -33,6 +50,8 @@ class RuntimeConfig:
         host: Bind address for the HTTP server.
         port: Bind port for the HTTP server.
         log_level: Python logging level name.
+        cors_allowed_origins: Exact browser origins allowed to call the API.
+            An empty tuple disables cross-origin access.
     """
 
     config_path: Path
@@ -46,6 +65,7 @@ class RuntimeConfig:
     host: str = "0.0.0.0"  # noqa: S104
     port: int = 8000
     log_level: str = "INFO"
+    cors_allowed_origins: tuple[str, ...] = ()
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> RuntimeConfig:
@@ -85,4 +105,5 @@ class RuntimeConfig:
             host=env.get("HOST", cls.host),
             port=int(env.get("PORT", cls.port)),
             log_level=env.get("LOG_LEVEL", cls.log_level),
+            cors_allowed_origins=cors_allowed_origins_from_env(env),
         )

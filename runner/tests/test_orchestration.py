@@ -15,6 +15,8 @@ from designate.config.schema import (
     ExperimentConfig,
     ExperimentMetadata,
     ModelConfig,
+    MonitoringConfig,
+    MonitoringUpdateMode,
     TreatmentConfig,
 )
 from designate.db.sqlite import SQLiteBackend
@@ -24,7 +26,7 @@ from designate.models.serialization import serialize_model
 from designate.storage.memory import MemoryStorage
 from designate.types import DiscreteAssignment
 from runner.config import RuntimeConfig
-from runner.orchestration import AsyncOrchestrator
+from runner.orchestration import AsyncOrchestrator, ResponseConflictError
 
 # ── Fixtures ──
 
@@ -158,6 +160,157 @@ class TestAsyncOrchestrator:
             versions = storage.list_versions()
             assert len(versions) >= 2
             assert orch.model_version != "v20260101T000000"
+        finally:
+            await orch.stop()
+
+    @pytest.mark.asyncio()
+    async def test_response_barrier_updates_before_releasing_assignments(
+        self, runtime_config, db, storage
+    ):
+        """A threshold response synchronously loads the next model version."""
+        barrier_config = ExperimentConfig(
+            experiment=ExperimentMetadata(name="barrier-experiment"),
+            covariates={"age": CovariateConfig(type=CovariateType.NUMERIC)},
+            treatments=TreatmentConfig(labels=["A", "B"]),
+            model=ModelConfig(
+                type=ModelType.THOMPSON_SAMPLING,
+                hyperparameters={
+                    "treatment_labels": ["A", "B"],
+                    "prior_alpha": 1.0,
+                    "prior_beta": 1.0,
+                },
+            ),
+            monitoring=MonitoringConfig(
+                batch_size=2,
+                retrain_threshold=20,
+                update_mode=MonitoringUpdateMode.RESPONSE_BARRIER,
+            ),
+        )
+        _seed_model(storage)
+        barrier_runtime = RuntimeConfig(
+            config_path=runtime_config.config_path,
+            monitor_poll_interval=runtime_config.monitor_poll_interval,
+            model_refresh_interval=runtime_config.model_refresh_interval,
+        )
+        orch = AsyncOrchestrator(barrier_runtime, barrier_config, db, storage)
+        await orch.start()
+        try:
+            assert orch._monitor_task is None
+            await orch.submit_and_assign("p1", {"age": 30})
+            await orch.submit_and_assign("p2", {"age": 31})
+            initial_version = orch.model_version
+
+            await orch.record_response("p1", 1, datetime(2026, 1, 1, 0, 0, 1, tzinfo=UTC))
+            assert orch.model_version == initial_version
+
+            await orch.record_response("p2", 0, datetime(2026, 1, 1, 0, 0, 2, tzinfo=UTC))
+            assert orch.model_version != initial_version
+            assert len(storage.list_versions()) == 2
+        finally:
+            await orch.stop()
+
+    @pytest.mark.asyncio()
+    async def test_response_barrier_catches_up_after_restart(self, runtime_config, db, storage):
+        """Startup applies a threshold response persisted before interruption."""
+        barrier_config = ExperimentConfig(
+            experiment=ExperimentMetadata(name="barrier-recovery"),
+            covariates={"age": CovariateConfig(type=CovariateType.NUMERIC)},
+            treatments=TreatmentConfig(labels=["A", "B"]),
+            model=ModelConfig(
+                type=ModelType.THOMPSON_SAMPLING,
+                hyperparameters={
+                    "treatment_labels": ["A", "B"],
+                    "prior_alpha": 1.0,
+                    "prior_beta": 1.0,
+                },
+            ),
+            monitoring=MonitoringConfig(
+                batch_size=2,
+                retrain_threshold=20,
+                update_mode=MonitoringUpdateMode.RESPONSE_BARRIER,
+            ),
+        )
+        _seed_model(storage)
+        barrier_runtime = RuntimeConfig(
+            config_path=runtime_config.config_path,
+            monitor_poll_interval=runtime_config.monitor_poll_interval,
+            model_refresh_interval=runtime_config.model_refresh_interval,
+        )
+        first = AsyncOrchestrator(barrier_runtime, barrier_config, db, storage)
+        await first.start()
+        try:
+            await first.submit_and_assign("p1", {"age": 30})
+            await first.submit_and_assign("p2", {"age": 31})
+            await first.record_response("p1", 1, datetime(2026, 1, 1, 0, 0, 1, tzinfo=UTC))
+        finally:
+            await first.stop()
+
+        db.upsert_participant(
+            "p2",
+            {
+                "response": "0",
+                "response_time": datetime(2026, 1, 1, 0, 0, 2, tzinfo=UTC).isoformat(),
+            },
+        )
+
+        restarted = AsyncOrchestrator(barrier_runtime, barrier_config, db, storage)
+        await restarted.start()
+        try:
+            assert restarted.model_version != "v20260101T000000"
+            assert len(storage.list_versions()) == 2
+        finally:
+            await restarted.stop()
+
+    @pytest.mark.asyncio()
+    async def test_record_response_rejects_unknown_participant(
+        self, runtime_config, experiment_config, db, storage
+    ):
+        _seed_model(storage)
+        orch = AsyncOrchestrator(runtime_config, experiment_config, db, storage)
+        await orch.start()
+        try:
+            with pytest.raises(KeyError):
+                await orch.record_response("missing", 1, datetime(2026, 1, 1, tzinfo=UTC))
+        finally:
+            await orch.stop()
+
+    @pytest.mark.asyncio()
+    async def test_record_response_is_idempotent(
+        self, runtime_config, experiment_config, db, storage
+    ):
+        _seed_model(storage)
+        orch = AsyncOrchestrator(runtime_config, experiment_config, db, storage)
+        await orch.start()
+        try:
+            await orch.submit_and_assign("p1", {"age": 30})
+            first_time = datetime(2026, 1, 1, 0, 0, 1, tzinfo=UTC)
+            retry_time = datetime(2026, 1, 1, 0, 0, 2, tzinfo=UTC)
+
+            assert await orch.record_response("p1", [1, 0], first_time) is True
+            assert await orch.record_response("p1", [1, 0], retry_time) is False
+
+            row = db.get_participant("p1", ["response", "response_time"])
+            assert row == {
+                "response": "[1,0]",
+                "response_time": first_time.isoformat(),
+            }
+        finally:
+            await orch.stop()
+
+    @pytest.mark.asyncio()
+    async def test_record_response_rejects_conflicting_retry(
+        self, runtime_config, experiment_config, db, storage
+    ):
+        _seed_model(storage)
+        orch = AsyncOrchestrator(runtime_config, experiment_config, db, storage)
+        await orch.start()
+        try:
+            await orch.submit_and_assign("p1", {"age": 30})
+            response_time = datetime(2026, 1, 1, tzinfo=UTC)
+            await orch.record_response("p1", [1, 0], response_time)
+
+            with pytest.raises(ResponseConflictError):
+                await orch.record_response("p1", [0, 1], response_time)
         finally:
             await orch.stop()
 

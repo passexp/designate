@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -14,12 +13,13 @@ from designate.db import DatabaseBackend, connect_db
 from designate.storage import FilesystemStorage
 from designate.types import DiscreteAssignment
 from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from runner.config import RuntimeConfig
+from runner.config import RuntimeConfig, cors_allowed_origins_from_env
 from runner.metrics import Metrics
 from runner.middleware import RequestLoggingMiddleware
-from runner.orchestration import AsyncOrchestrator
+from runner.orchestration import AsyncOrchestrator, ResponseConflictError
 
 logger = logging.getLogger(__name__)
 
@@ -151,6 +151,15 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.add_middleware(RequestLoggingMiddleware)  # type: ignore[arg-type]  # BaseHTTPMiddleware subclass
+cors_allowed_origins = cors_allowed_origins_from_env()
+if cors_allowed_origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=list(cors_allowed_origins),
+        allow_methods=["GET", "POST"],
+        allow_headers=["Content-Type"],
+        expose_headers=["X-Request-ID"],
+    )
 
 
 # ── State accessors ───────────────────────────────────────────────
@@ -274,6 +283,7 @@ async def assign_treatment(
 async def assign(request: SubmitCovariatesRequest, raw: Request) -> TreatmentResponse:
     """Submit covariates and return the treatment assignment synchronously."""
     orch = _get_orchestrator(raw)
+    db = _get_db(raw)
     metrics = _get_metrics(raw)
     try:
         with metrics.time_assignment():
@@ -282,10 +292,12 @@ async def assign(request: SubmitCovariatesRequest, raw: Request) -> TreatmentRes
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     metrics.set_model_version(orch.model_version)
     treatment_str = result.label if isinstance(result, DiscreteAssignment) else str(result)
+    row = db.get_participant(request.participant_id, ["model_version"])
+    assignment_model_version = row.get("model_version") if row is not None else None
     return TreatmentResponse(
         participant_id=request.participant_id,
         treatment=treatment_str,
-        model_version=orch.model_version,
+        model_version=assignment_model_version,
     )
 
 
@@ -306,19 +318,28 @@ async def get_treatment(participant_id: str, request: Request) -> TreatmentRespo
 @app.post("/submit-response", status_code=204)
 async def submit_response(request: SubmitResponseRequest, raw: Request) -> None:
     """Record a participant's outcome response."""
-    db = _get_db(raw)
+    orch = _get_orchestrator(raw)
     metrics = _get_metrics(raw)
-    row = db.get_participant(request.participant_id, ["participant_id"])
-    if row is None:
+    response_time = request.response_time or datetime.now(UTC)
+    try:
+        recorded = await orch.record_response(
+            request.participant_id,
+            request.response,
+            response_time,
+        )
+    except KeyError:
         raise HTTPException(
             status_code=404, detail=f"Participant {request.participant_id!r} not found"
-        )
-    response_time = request.response_time or datetime.now(UTC)
-    db.upsert_participant(
-        request.participant_id,
-        {"response": json.dumps(request.response), "response_time": response_time.isoformat()},
-    )
-    metrics.record_response()
+        ) from None
+    except ResponseConflictError:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Participant {request.participant_id!r} already has a different response",
+        ) from None
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"Invalid response: {exc}") from None
+    if recorded:
+        metrics.record_response()
 
 
 @app.post("/train", response_model=TrainResponse)

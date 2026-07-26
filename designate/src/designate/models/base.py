@@ -156,6 +156,25 @@ class BaseModel(ABC):
             f"{self.__class__.__name__} does not support online updates via partial_fit"
         )
 
+    def validate_response(self, treatment: str, response: Any) -> None:
+        """Validate one response before it is persisted.
+
+        Models with structured treatments or outcomes can override this hook
+        to enforce their observation contract at ingestion time. The default
+        accepts any JSON-compatible response, preserving the existing runner
+        behavior for ordinary models.
+
+        This method must not mutate model state.
+
+        Args:
+            treatment: The participant's stored treatment.
+            response: The proposed response payload.
+
+        Raises:
+            ValueError: If the treatment/response observation is invalid.
+        """
+        return None
+
     @abstractmethod
     def compute_treatment_probs(self, processed_covariates: Covariates) -> dict[str, float]:
         """Compute treatment assignment probabilities (**pure query**).

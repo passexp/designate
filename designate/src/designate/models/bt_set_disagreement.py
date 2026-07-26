@@ -225,6 +225,10 @@ class BTSetDisagreementModel(BaseModel):
         self._is_trained = True
         self._update_metadata()
 
+    def validate_response(self, treatment: str, response: Any) -> None:
+        """Require one aligned binary response for every assigned pair."""
+        self._decode_observation(treatment, response)
+
     def compute_treatment_probs(
         self,
         processed_covariates: Covariates,
@@ -321,20 +325,28 @@ class BTSetDisagreementModel(BaseModel):
         return instance
 
     def _consume_batch(self, treatment: str, response: Any) -> None:
+        batch, outcomes = self._decode_observation(treatment, response)
+        for pair_id, outcome in zip(batch.pair_ids, outcomes, strict=True):
+            left, right = self.pairs[self._pair_index[pair_id]]
+            winner, loser = (left, right) if outcome == 1 else (right, left)
+            self.wins[winner, loser] += 1
+        self._probabilities_dirty = True
+
+    def _decode_observation(
+        self,
+        treatment: str,
+        response: Any,
+    ) -> tuple[BTBatchAssignment, tuple[int, ...]]:
         batch = decode_batch_assignment(treatment)
         if len(batch.pair_ids) != self.batch_size:
             raise ValueError(
                 f"BT treatment batch has {len(batch.pair_ids)} pairs; expected {self.batch_size}"
             )
         outcomes = decode_batch_response(response, expected_count=len(batch.pair_ids))
-        for pair_id, outcome in zip(batch.pair_ids, outcomes, strict=True):
-            try:
-                left, right = self.pairs[self._pair_index[pair_id]]
-            except KeyError as exc:
-                raise ValueError(f"Unknown BT pair ID {pair_id!r}") from exc
-            winner, loser = (left, right) if outcome == 1 else (right, left)
-            self.wins[winner, loser] += 1
-        self._probabilities_dirty = True
+        for pair_id in batch.pair_ids:
+            if pair_id not in self._pair_index:
+                raise ValueError(f"Unknown BT pair ID {pair_id!r}")
+        return batch, outcomes
 
     def _set_disagreement_probabilities(
         self,

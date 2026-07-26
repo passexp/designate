@@ -15,6 +15,7 @@ from designate.config.schema import (
     ExperimentConfig,
     MinMaxStep,
     MonitoringConfig,
+    MonitoringUpdateMode,
     Normalization,
     NormalizationConfig,
     NumericValidation,
@@ -412,12 +413,18 @@ def test_monitoring_defaults():
     mc = MonitoringConfig()
     assert mc.batch_size == 50
     assert mc.retrain_threshold == 500
+    assert mc.update_mode == MonitoringUpdateMode.POLLING
 
 
 def test_monitoring_custom_values():
-    mc = MonitoringConfig(batch_size=10, retrain_threshold=100)
+    mc = MonitoringConfig(
+        batch_size=10,
+        retrain_threshold=100,
+        update_mode=MonitoringUpdateMode.RESPONSE_BARRIER,
+    )
     assert mc.batch_size == 10
     assert mc.retrain_threshold == 100
+    assert mc.update_mode == MonitoringUpdateMode.RESPONSE_BARRIER
 
 
 def test_monitoring_retrain_must_exceed_batch():
@@ -442,17 +449,31 @@ def test_monitoring_optional_in_experiment_config():
 
 
 def test_monitoring_in_experiment_config():
-    data = _minimal_config(monitoring={"batch_size": 25, "retrain_threshold": 200})
+    data = _minimal_config(
+        monitoring={
+            "batch_size": 25,
+            "retrain_threshold": 200,
+            "update_mode": "response_barrier",
+        }
+    )
     config = ExperimentConfig.model_validate(data)
     assert config.monitoring is not None
     assert config.monitoring.batch_size == 25
     assert config.monitoring.retrain_threshold == 200
+    assert config.monitoring.update_mode == MonitoringUpdateMode.RESPONSE_BARRIER
 
 
 def test_monitoring_round_trip():
-    data = _minimal_config(monitoring={"batch_size": 10, "retrain_threshold": 100})
+    data = _minimal_config(
+        monitoring={
+            "batch_size": 10,
+            "retrain_threshold": 100,
+            "update_mode": "response_barrier",
+        }
+    )
     config = ExperimentConfig.model_validate(data)
     dumped = config.model_dump()
     config2 = ExperimentConfig.model_validate(dumped)
     assert config2.monitoring is not None
     assert config2.monitoring.batch_size == 10
+    assert config2.monitoring.update_mode == MonitoringUpdateMode.RESPONSE_BARRIER

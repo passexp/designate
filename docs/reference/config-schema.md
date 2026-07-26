@@ -11,7 +11,7 @@ experiment:
   name: string          # required
   description: string   # optional, default ""
 
-covariates:             # required, at least one
+covariates:             # required mapping; may be empty
   <name>:
     type: numeric | categorical | boolean | integer
     required: bool          # default false
@@ -43,6 +43,7 @@ balancer:                  # optional
 monitoring:                  # optional
   batch_size: int            # default 50
   retrain_threshold: int     # default 500
+  update_mode: polling | response_barrier  # default polling
 ```
 
 ## Covariates
@@ -328,16 +329,27 @@ Optional. Configures the training trigger thresholds used by `MonitorService`. W
 monitoring:
   batch_size: 25
   retrain_threshold: 200
+  update_mode: polling
 ```
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `batch_size` | int | `50` | Number of new responses that triggers a batch update |
 | `retrain_threshold` | int | `500` | Number of new responses that triggers a full retrain |
+| `update_mode` | `polling` or `response_barrier` | `polling` | Whether the runner polls in the background or checks synchronously after each response |
 
 `retrain_threshold` must be strictly greater than `batch_size`.
 
 This allows different experiments sharing a runner to have different thresholds, and lets you version-control training thresholds alongside the experiment definition.
+
+With `update_mode: response_barrier`, the runner persists a response, checks
+the thresholds, performs any required update, and loads the resulting model
+while holding the same coordination lock used by assignment. Once a response
+reaches a threshold, no later assignment can use the prior model version.
+This mode is appropriate when assignment distributions must change at exact
+completed-response boundaries. It also adds model-update latency to the
+threshold response request. The coordination lock is process-local, so deploy
+one runner replica when exact barriers are required.
 
 ## Complete Examples
 
