@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 
 import pytest
 from designate.db import connect_db
-from designate.db.base import Predicate
+from designate.db.base import ObservationPredicate, Predicate
 from designate.db.sqlite import SQLiteBackend
 
 
@@ -126,6 +126,67 @@ def test_count_with_filter(db: SQLiteBackend):
     db.upsert_participant("p1", {"response": "yes"})
     db.upsert_participant("p2", {})
     assert db.count_participants(where={Predicate.RESPONSE_IS_NOT_NULL: True}) == 1
+
+
+# ── Independent observations ──
+
+
+def test_observation_upsert_get_and_revision(db: SQLiteBackend):
+    db.upsert_participant(
+        "p1",
+        {"processed_data": {"age": 25.0}, "treatment": "assigned-batch"},
+    )
+    first_time = datetime(2026, 1, 1, tzinfo=UTC)
+    revised_time = datetime(2026, 1, 2, tzinfo=UTC)
+
+    db.upsert_observation("p1", "task-1", {"winner": 1}, first_time)
+    first = db.get_observation(
+        "p1",
+        "task-1",
+        ["participant_id", "observation_id", "response", "recorded_at", "treatment"],
+    )
+    assert first == {
+        "participant_id": "p1",
+        "observation_id": "task-1",
+        "response": {"winner": 1},
+        "recorded_at": first_time,
+        "treatment": "assigned-batch",
+    }
+
+    db.upsert_observation("p1", "task-1", {"winner": 0}, revised_time)
+    revised = db.get_observation("p1", "task-1", ["response", "recorded_at"])
+    assert revised == {"response": {"winner": 0}, "recorded_at": revised_time}
+    assert db.count_observations() == 1
+
+
+def test_observation_query_joins_participant_and_filters_time(db: SQLiteBackend):
+    db.upsert_participant(
+        "p1",
+        {"processed_data": {"age": 25.0}, "treatment": "batch"},
+    )
+    old_time = datetime(2026, 1, 1, tzinfo=UTC)
+    new_time = datetime(2026, 1, 3, tzinfo=UTC)
+    boundary = datetime(2026, 1, 2, tzinfo=UTC)
+    db.upsert_observation("p1", "old", 1, old_time)
+    db.upsert_observation("p1", "new", 0, new_time)
+
+    rows = db.query_observations(
+        ["observation_id", "response", "processed_data", "treatment"],
+        where={ObservationPredicate.RECORDED_AFTER: boundary},
+        order_by="recorded_at",
+    )
+
+    assert rows == [
+        {
+            "observation_id": "new",
+            "response": 0,
+            "processed_data": {"age": 25.0},
+            "treatment": "batch",
+        }
+    ]
+    assert (
+        db.count_observations(where={ObservationPredicate.RECORDED_BEFORE: boundary}) == 1
+    )
 
 
 # ── Checkpoints ──

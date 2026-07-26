@@ -11,8 +11,8 @@ The runner is configured entirely through environment variables. Set these in yo
 | `STORAGE_PATH` | string | `./model_storage` | Directory for serialized model artifacts |
 | `MONITOR_POLL_INTERVAL` | float | `30.0` | Seconds between threshold checks |
 | `MODEL_REFRESH_INTERVAL` | float | `30.0` | Seconds between model reload checks |
-| `BATCH_SIZE` | int | config or `50` | Number of responses that trigger a batch update |
-| `RETRAIN_THRESHOLD` | int | config or `500` | Number of responses that trigger a full retrain |
+| `BATCH_SIZE` | int | config or `50` | Number of outcome units that trigger a batch update |
+| `RETRAIN_THRESHOLD` | int | config or `500` | Number of outcome units that trigger a full retrain |
 | `MAX_WORKERS` | int | `4` | Thread pool size for async orchestrator |
 | `HOST` | string | `0.0.0.0` | Server bind address |
 | `PORT` | int | `8000` | Server bind port |
@@ -63,8 +63,8 @@ In Docker, this is backed by a named volume at `/data/model_storage`.
 ### `MONITOR_POLL_INTERVAL`
 
 How often the background monitor loop checks whether the model needs retraining. The monitor checks:
-- Whether `BATCH_SIZE` new responses have arrived → triggers a batch update
-- Whether `RETRAIN_THRESHOLD` total responses have arrived → triggers a full retrain
+- Whether `BATCH_SIZE` new outcome units have arrived → triggers a batch update
+- Whether `RETRAIN_THRESHOLD` new outcome units have arrived → triggers a full retrain
 
 ### `MODEL_REFRESH_INTERVAL`
 
@@ -72,11 +72,16 @@ How often the background refresh loop checks the storage directory for a newer m
 
 ### `BATCH_SIZE` and `RETRAIN_THRESHOLD`
 
-These control the model update schedule:
-- After every `BATCH_SIZE` new responses, the monitor triggers an incremental batch update
-- After `RETRAIN_THRESHOLD` total responses, the monitor triggers a full retrain from all data
+These control the model update schedule. An outcome unit is a participant
+response for ordinary models and an independently keyed observation for an
+observation-stream model:
 
-Set `RETRAIN_THRESHOLD` higher than `BATCH_SIZE` so the model receives several incremental batch updates between full retrains.
+- After every `BATCH_SIZE` new outcome units, the monitor triggers a batch update.
+- After `RETRAIN_THRESHOLD` new outcome units, the monitor triggers a full retrain from all data.
+
+Set `RETRAIN_THRESHOLD` higher than `BATCH_SIZE`. Ordinary outcome-time models
+may use incremental updates at the smaller threshold; observation-stream
+models replay the latest snapshot so revisions cannot be double-counted.
 
 **Priority:** These environment variables act as overrides. If the experiment config includes a [`monitoring`](config-schema.md#monitoring) section, those values are used by default. When the environment variables are explicitly set, they take precedence over the config file values. If neither is provided, the built-in defaults (50 / 500) apply.
 

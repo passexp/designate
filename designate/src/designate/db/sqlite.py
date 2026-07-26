@@ -25,12 +25,23 @@ CREATE TABLE IF NOT EXISTS model_checkpoints (
     version_time TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS observations (
+    participant_id TEXT NOT NULL,
+    observation_id TEXT NOT NULL,
+    response       TEXT NOT NULL,
+    recorded_at    TEXT NOT NULL,
+    PRIMARY KEY (participant_id, observation_id),
+    FOREIGN KEY (participant_id) REFERENCES participants(participant_id)
+);
+
 CREATE INDEX IF NOT EXISTS idx_participants_created_at
     ON participants(created_at);
 CREATE INDEX IF NOT EXISTS idx_participants_response_time
     ON participants(response_time);
 CREATE INDEX IF NOT EXISTS idx_model_checkpoints_version_time
     ON model_checkpoints(version_time);
+CREATE INDEX IF NOT EXISTS idx_observations_recorded_at
+    ON observations(recorded_at);
 """
 
 _DIALECT = Dialect(

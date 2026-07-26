@@ -27,6 +27,7 @@ from designate.models.bt_set_disagreement import (
 from designate.models.serialization import deserialize_model, serialize_model
 from designate.services.assignment import AssignmentService
 from designate.services.model_update import ModelUpdateService
+from designate.services.monitor import MonitorAction, MonitorService
 from designate.storage.memory import MemoryStorage
 
 
@@ -145,6 +146,33 @@ def test_model_validates_complete_response_without_mutating():
         model.validate_response(assignment.label, [1, 0])
     with pytest.raises(ValueError, match="only 0 or 1"):
         model.validate_response(assignment.label, [1, 0, 2])
+
+
+def test_observation_stream_validates_expands_and_trains_individual_pairs():
+    model = _model()
+    assignment = model.assign_treatment(np.empty(0))
+    batch = decode_batch_assignment(assignment.label)
+    unassigned_pair = next(pair for pair in model.pair_ids if pair not in batch.pair_ids)
+
+    model.validate_observation(assignment.label, batch.pair_ids[0], 1)
+    with pytest.raises(ValueError, match="not in the assigned batch"):
+        model.validate_observation(assignment.label, unassigned_pair, 1)
+    with pytest.raises(ValueError, match="must be 0 or 1"):
+        model.validate_observation(assignment.label, batch.pair_ids[0], 2)
+    assert model.expand_response(assignment.label, [1, 0, 1]) == list(
+        zip(batch.pair_ids, [1, 0, 1], strict=True)
+    )
+
+    partial_ids = [batch.pair_ids[0], batch.pair_ids[2]]
+    model.train_observations(
+        covariates=np.empty((2, 0)),
+        treatments=[assignment.label, assignment.label],
+        observation_ids=partial_ids,
+        responses=[1, 0],
+    )
+
+    assert model.metadata.n_training_samples == 2
+    assert model.wins.sum() == 2
 
 
 def test_initial_tasks_use_uniform_distribution():
@@ -274,3 +302,87 @@ def test_existing_participant_flow_stores_and_trains_one_vector_row():
 
     assert isinstance(trained, BTSetDisagreementModel)
     assert trained.metadata.n_training_samples == 3
+
+
+def test_partial_observations_drive_monitoring_and_training():
+    model = _model()
+    config = ExperimentConfig(
+        experiment=ExperimentMetadata(name="bt-observations"),
+        covariates={},
+        treatments=TreatmentConfig(labels=model.pair_ids),
+        model=ModelConfig(
+            type=ModelType.BT_SET_DISAGREEMENT,
+            hyperparameters={
+                "item_labels": model.item_labels,
+                "batch_size": model.batch_size,
+                "n_mc": model.n_mc,
+                "initial_uniform_tasks": model.initial_uniform_tasks,
+                "seed": model.seed,
+            },
+        ),
+    )
+    assignment = model.assign_treatment(np.empty(0))
+    batch = decode_batch_assignment(assignment.label)
+    db = SQLiteBackend(":memory:")
+    db.upsert_participant(
+        "partial-expert",
+        {"processed_data": {}, "treatment": assignment.label},
+    )
+    observed_at = datetime.now(UTC) - timedelta(seconds=1)
+    db.upsert_observation("partial-expert", batch.pair_ids[0], 1, observed_at)
+    db.upsert_observation("partial-expert", batch.pair_ids[1], 0, observed_at)
+
+    monitor = MonitorService(config, db, batch_size=2, retrain_threshold=5)
+    assert monitor.check_thresholds() == MonitorAction.BATCH_UPDATE
+
+    storage = MemoryStorage()
+    storage.save_model("v20260101T000000", serialize_model(model))
+    version = ModelUpdateService(config, db, storage).batch_update()
+    trained = deserialize_model(storage.load_model(version))
+
+    assert isinstance(trained, BTSetDisagreementModel)
+    assert trained.metadata.n_training_samples == 2
+    assert trained.wins.sum() == 2
+
+
+def test_independent_observation_overlays_legacy_complete_vector():
+    model = _model()
+    config = ExperimentConfig(
+        experiment=ExperimentMetadata(name="bt-observation-overlay"),
+        covariates={},
+        treatments=TreatmentConfig(labels=model.pair_ids),
+        model=ModelConfig(
+            type=ModelType.BT_SET_DISAGREEMENT,
+            hyperparameters={
+                "item_labels": model.item_labels,
+                "batch_size": model.batch_size,
+                "n_mc": model.n_mc,
+                "initial_uniform_tasks": model.initial_uniform_tasks,
+                "seed": model.seed,
+            },
+        ),
+    )
+    assignment = model.assign_treatment(np.empty(0))
+    batch = decode_batch_assignment(assignment.label)
+    db = SQLiteBackend(":memory:")
+    observed_at = datetime.now(UTC) - timedelta(seconds=1)
+    db.upsert_participant(
+        "legacy-expert",
+        {
+            "processed_data": {},
+            "treatment": assignment.label,
+            "response": json.dumps([1, 1, 1]),
+            "response_time": observed_at.isoformat(),
+        },
+    )
+    db.upsert_observation("legacy-expert", batch.pair_ids[0], 0, observed_at)
+    storage = MemoryStorage()
+
+    version = ModelUpdateService(config, db, storage).train()
+    trained = deserialize_model(storage.load_model(version))
+
+    assert isinstance(trained, BTSetDisagreementModel)
+    assert trained.metadata.n_training_samples == 3
+    first_left, first_right = trained.pairs[trained._pair_index[batch.pair_ids[0]]]
+    assert trained.wins[first_right, first_left] == 1
+    assert trained.wins[first_left, first_right] == 0

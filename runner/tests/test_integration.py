@@ -21,6 +21,10 @@ from designate.config.schema import (
 )
 from designate.db.sqlite import SQLiteBackend
 from designate.models import ModelType
+from designate.models.bt_set_disagreement import (
+    BTSetDisagreementModel,
+    decode_batch_assignment,
+)
 from designate.models.fixed import FixedProbabilityModel
 from designate.models.serialization import serialize_model
 from designate.storage.memory import MemoryStorage
@@ -68,6 +72,48 @@ def _make_test_app(tmp_path: str):
     app.state.pending = PendingAssignments()
 
     return app, orch, db, storage
+
+
+def _make_bt_test_app(tmp_path: str):
+    """Build a test app whose model owns a three-pair response batch."""
+    from runner.main import app
+
+    model = BTSetDisagreementModel(
+        item_labels=["R01", "R02", "R03", "R04"],
+        batch_size=3,
+        n_mc=10,
+        initial_uniform_tasks=300,
+        seed=17,
+    )
+    config = ExperimentConfig(
+        experiment=ExperimentMetadata(name="observation-stream-test"),
+        covariates={},
+        treatments=TreatmentConfig(labels=model.pair_ids),
+        model=ModelConfig(
+            type=ModelType.BT_SET_DISAGREEMENT,
+            hyperparameters={
+                "item_labels": model.item_labels,
+                "batch_size": model.batch_size,
+                "n_mc": model.n_mc,
+                "initial_uniform_tasks": model.initial_uniform_tasks,
+                "seed": model.seed,
+            },
+        ),
+    )
+    db = SQLiteBackend(tmp_path)
+    storage = MemoryStorage()
+    storage.save_model("v20260101T000000", serialize_model(model))
+    runtime = RuntimeConfig(
+        config_path=Path("/tmp/test.yaml"),
+        monitor_poll_interval=999,
+        model_refresh_interval=999,
+    )
+    orch = AsyncOrchestrator(runtime, config, db, storage)
+    app.state.orchestrator = orch
+    app.state.db = db
+    app.state.metrics = Metrics()
+    app.state.pending = PendingAssignments()
+    return app, orch, db
 
 
 class TestEndToEndFlow:
@@ -250,6 +296,109 @@ class TestEndToEndFlow:
         assert data["assignment_latency"]["count"] == 1
         assert data["assignment_latency"]["mean"] is not None
         assert data["assignment_latency"]["mean"] > 0
+
+
+class TestObservationStreamFlow:
+    """Test batch ingestion into independently idempotent observations."""
+
+    @pytest.fixture(autouse=True)
+    def setup(self, tmp_path):
+        self.app, self.orch, self.db = _make_bt_test_app(str(tmp_path / "observations.db"))
+        self.client = TestClient(self.app, raise_server_exceptions=False)
+        self.orch._assignment.load_model()
+        yield
+        self.app.state.orchestrator = None
+        self.app.state.db = None
+
+    def test_progressive_observations_and_complete_response_reconcile(self):
+        assigned = self.client.post(
+            "/assign",
+            json={"participant_id": "expert-1", "covariates": {}},
+        )
+        assert assigned.status_code == 200
+        batch = decode_batch_assignment(assigned.json()["treatment"])
+        first_pair = batch.pair_ids[0]
+
+        created = self.client.post(
+            "/submit-observations",
+            json={
+                "participant_id": "expert-1",
+                "observations": [{"observation_id": first_pair, "response": 1}],
+            },
+        )
+        retry = self.client.post(
+            "/submit-observations",
+            json={
+                "participant_id": "expert-1",
+                "observations": [{"observation_id": first_pair, "response": 1}],
+            },
+        )
+        revision = self.client.post(
+            "/submit-observations",
+            json={
+                "participant_id": "expert-1",
+                "observations": [{"observation_id": first_pair, "response": 0}],
+            },
+        )
+
+        assert created.json() == {
+            "participant_id": "expert-1",
+            "created": 1,
+            "updated": 0,
+            "unchanged": 0,
+        }
+        assert retry.json()["unchanged"] == 1
+        assert revision.json()["updated"] == 1
+        assert self.db.count_observations() == 1
+
+        complete = self.client.post(
+            "/submit-response",
+            json={"participant_id": "expert-1", "response": [0, 1, 0]},
+        )
+        assert complete.status_code == 204
+        assert self.db.count_observations() == 3
+        rows = self.db.query_observations(
+            ["observation_id", "response"],
+            order_by="observation_id",
+        )
+        assert {row["observation_id"]: row["response"] for row in rows} == dict(
+            zip(batch.pair_ids, [0, 1, 0], strict=True)
+        )
+
+    def test_observation_contract_rejects_unknown_pair_and_duplicate_ids(self):
+        assigned = self.client.post(
+            "/assign",
+            json={"participant_id": "expert-2", "covariates": {}},
+        )
+        batch = decode_batch_assignment(assigned.json()["treatment"])
+        all_pairs = [
+            f"pair:{left}:{right}"
+            for left in range(1, 5)
+            for right in range(left + 1, 5)
+        ]
+        unknown_pair = next(pair for pair in all_pairs if pair not in batch.pair_ids)
+
+        unknown = self.client.post(
+            "/submit-observations",
+            json={
+                "participant_id": "expert-2",
+                "observations": [{"observation_id": unknown_pair, "response": 1}],
+            },
+        )
+        duplicate = self.client.post(
+            "/submit-observations",
+            json={
+                "participant_id": "expert-2",
+                "observations": [
+                    {"observation_id": batch.pair_ids[0], "response": 1},
+                    {"observation_id": batch.pair_ids[0], "response": 0},
+                ],
+            },
+        )
+
+        assert unknown.status_code == 422
+        assert duplicate.status_code == 422
+        assert self.db.count_observations() == 0
 
 
 class TestConfigLoading:

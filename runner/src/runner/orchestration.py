@@ -7,7 +7,8 @@ import contextlib
 import json
 import logging
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 from designate.config.schema import ExperimentConfig, MonitoringUpdateMode
@@ -25,6 +26,15 @@ logger = logging.getLogger(__name__)
 
 class ResponseConflictError(ValueError):
     """Raised when a participant already has a different stored response."""
+
+
+@dataclass(frozen=True, slots=True)
+class ObservationWriteResult:
+    """Counts from one idempotent observation submission."""
+
+    created: int = 0
+    updated: int = 0
+    unchanged: int = 0
 
 
 class AsyncOrchestrator:
@@ -197,13 +207,102 @@ class AsyncOrchestrator:
                     await self._apply_update(action)
             return recorded
 
+    async def record_observations(
+        self,
+        participant_id: str,
+        observations: list[tuple[str, Any]],
+        recorded_at: datetime,
+    ) -> ObservationWriteResult:
+        """Persist one or more model-defined observations idempotently.
+
+        A request is validated in full before any row is written. Observation
+        IDs are unique within the request, identical retries are no-ops, and a
+        different value replaces the prior value for that participant/ID.
+        """
+        loop = asyncio.get_running_loop()
+        async with self._lock:
+            result = await loop.run_in_executor(
+                self._pool,
+                self._record_observations_sync,
+                participant_id,
+                observations,
+                recorded_at,
+            )
+            if self._response_barrier:
+                action = await loop.run_in_executor(self._pool, self._monitor.check_thresholds)
+                if action != MonitorAction.NONE:
+                    await self._apply_update(action)
+            return result
+
+    def _record_observations_sync(
+        self,
+        participant_id: str,
+        observations: list[tuple[str, Any]],
+        recorded_at: datetime,
+    ) -> ObservationWriteResult:
+        if not observations:
+            raise ValueError("At least one observation is required")
+        ids = [observation_id for observation_id, _ in observations]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Observation IDs must be unique within a submission")
+        row = self._db.get_participant(
+            participant_id,
+            ["participant_id", "treatment"],
+        )
+        if row is None or row.get("treatment") is None:
+            raise KeyError(participant_id)
+        if not self._assignment.uses_observation_stream:
+            raise ValueError("The configured model does not accept independent observations")
+        treatment = row["treatment"]
+        for observation_id, response in observations:
+            self._assignment.validate_observation(treatment, observation_id, response)
+        return self._persist_observations_sync(
+            participant_id,
+            observations,
+            recorded_at,
+        )
+
+    def _persist_observations_sync(
+        self,
+        participant_id: str,
+        observations: list[tuple[str, Any]],
+        recorded_at: datetime,
+    ) -> ObservationWriteResult:
+        created = updated = unchanged = 0
+        for observation_id, response in observations:
+            existing = self._db.get_observation(
+                participant_id,
+                observation_id,
+                ["response"],
+            )
+            if existing is not None and _canonical_json(existing["response"]) == _canonical_json(
+                response
+            ):
+                unchanged += 1
+                continue
+            self._db.upsert_observation(
+                participant_id,
+                observation_id,
+                response,
+                recorded_at,
+            )
+            if existing is None:
+                created += 1
+            else:
+                updated += 1
+        return ObservationWriteResult(
+            created=created,
+            updated=updated,
+            unchanged=unchanged,
+        )
+
     def _record_response_sync(
         self,
         participant_id: str,
         response: Any,
         response_time: datetime,
     ) -> bool:
-        serialized = json.dumps(response, sort_keys=True, separators=(",", ":"))
+        serialized = _canonical_json(response)
         row = self._db.get_participant(
             participant_id,
             ["participant_id", "treatment", "response"],
@@ -215,14 +314,25 @@ class AsyncOrchestrator:
             raise KeyError(participant_id)
         self._assignment.validate_response(treatment, response)
         existing = row.get("response")
+        if self._assignment.uses_observation_stream:
+            observations = self._assignment.expand_response(treatment, response)
+            self._persist_observations_sync(
+                participant_id,
+                observations,
+                datetime.now(UTC),
+            )
+            if existing is not None and _canonical_json(existing) == serialized:
+                return False
+            self._db.upsert_participant(
+                participant_id,
+                {
+                    "response": serialized,
+                    "response_time": response_time.isoformat(),
+                },
+            )
+            return True
         if existing is not None:
-            with contextlib.suppress(TypeError, json.JSONDecodeError):
-                existing = json.dumps(
-                    json.loads(existing),
-                    sort_keys=True,
-                    separators=(",", ":"),
-                )
-            if existing != serialized:
+            if _canonical_json(existing) != serialized:
                 raise ResponseConflictError(participant_id)
             return False
         self._db.upsert_participant(
@@ -321,3 +431,11 @@ class AsyncOrchestrator:
                 raise
             except Exception:
                 logger.exception("Error in model refresh loop")
+
+
+def _canonical_json(value: Any) -> str:
+    """Canonicalize a JSON value or an already serialized JSON value."""
+    if isinstance(value, str):
+        with contextlib.suppress(TypeError, json.JSONDecodeError):
+            value = json.loads(value)
+    return json.dumps(value, sort_keys=True, separators=(",", ":"))

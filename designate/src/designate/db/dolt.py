@@ -51,7 +51,7 @@ class DoltBackend(PostgresBackend):
     _valid_columns = PostgresBackend._valid_columns | frozenset(
         {"response_time_us", "version_time_us"}
     )
-    _valid_tables = frozenset({"participants", "model_checkpoints"})
+    _valid_tables = frozenset({"participants", "observations", "model_checkpoints"})
 
     def __init__(
         self,

@@ -129,6 +129,41 @@ If your model updates state inside `assign_treatment()` rather than `partial_fit
 
 Regardless of update semantics, `compute_treatment_probs` must remain a **pure query** — it must not mutate learned parameters or counters. State changes should only happen in `assign_treatment` (for `ASSIGNMENT_TIME` models) or `partial_fit` (for `OUTCOME_TIME` models). See [Update Semantics](#update-semantics) and [Mutation Contracts](#mutation-contracts) for details.
 
+## Independently persisted observations
+
+Most models use one treatment and one response per participant. A model-owned
+structured treatment can instead opt into repeated or partial outcomes:
+
+```python
+class MyRepeatedOutcomeModel(BaseModel):
+    uses_observation_stream = True
+
+    def validate_observation(self, treatment, observation_id, response):
+        ...
+
+    def expand_response(self, treatment, response):
+        return [("task-1", response[0]), ("task-2", response[1])]
+
+    def train_observations(
+        self, covariates, treatments, observation_ids, responses
+    ):
+        ...
+```
+
+The runner then accepts one or many units at `POST /submit-observations`.
+Designate stores the latest value under `(participant_id, observation_id)` and
+always uses the participant's stored treatment during validation and
+training. Clients cannot replace the assignment or its propensity data.
+
+`expand_response` maps the ordinary complete-response payload onto the same
+observation IDs. This preserves `/submit-response` as a final reconciliation
+route and lets legacy complete responses participate in replay.
+
+Monitoring thresholds count independent observation rows for opted-in models.
+Model updates replay the latest observation snapshot rather than applying
+blind incremental updates, so a revised observation cannot be counted twice.
+No additional experiment configuration is required.
+
 ## Example: Beta-Bernoulli with Bootstrap Thompson Sampling
 
 This model maintains *B* bootstrap replicas of Beta posteriors per arm. Each replica receives Gamma-reweighted updates, creating diversity without storing historical data. The mixin handles exploration, online updates, and batch training.

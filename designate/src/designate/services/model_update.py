@@ -7,9 +7,9 @@ from datetime import UTC, datetime
 from typing import Any
 
 from designate.config.schema import ExperimentConfig
-from designate.db.base import DatabaseBackend, Predicate
+from designate.db.base import DatabaseBackend, ObservationPredicate, Predicate
 from designate.models import get_model_class
-from designate.models.base import UpdateSemantics
+from designate.models.base import BaseModel, UpdateSemantics
 from designate.models.serialization import deserialize_model, serialize_model
 from designate.preprocessing import (
     covariates_batch_to_array,
@@ -80,6 +80,32 @@ class ModelUpdateService:
 
         model_cls = get_model_class(self._config.model.type)
         semantics = model_cls.update_semantics
+
+        if semantics == UpdateSemantics.OUTCOME_TIME and model_cls.uses_observation_stream:
+            model = model_cls(**self._config.model.hyperparameters)
+            rows = self._observation_training_rows(model, version_time)
+            if not rows:
+                msg = "No training data available"
+                raise RuntimeError(msg)
+            covariates = covariates_batch_to_array(
+                [row["processed_data"] for row in rows],
+                self._feature_order,
+            )
+            model.train_observations(
+                covariates=covariates,
+                treatments=[row["treatment"] for row in rows],
+                observation_ids=[row["observation_id"] for row in rows],
+                responses=[row["response"] for row in rows],
+            )
+            self._storage.save_model(version, serialize_model(model))
+            self._db.insert_checkpoint(version_time)
+            logger.info(
+                "Trained %s model version %s on %d independent observations",
+                self._config.model.type,
+                version,
+                len(rows),
+            )
+            return version
 
         match semantics:
             case UpdateSemantics.STATIC:
@@ -152,6 +178,11 @@ class ModelUpdateService:
         model_cls = get_model_class(self._config.model.type)
         semantics = model_cls.update_semantics
 
+        # Replaying the latest observation snapshot is the safe generic
+        # behavior when an observation may revise a previously counted value.
+        if semantics == UpdateSemantics.OUTCOME_TIME and model_cls.uses_observation_stream:
+            return self.train()
+
         match semantics:
             case UpdateSemantics.STATIC:
                 latest = self._storage.get_latest_version()
@@ -168,6 +199,70 @@ class ModelUpdateService:
             case _ as unreachable:
                 msg = f"Unhandled update semantics: {unreachable}"
                 raise ValueError(msg)
+
+    def _observation_training_rows(
+        self,
+        model: BaseModel,
+        version_time: datetime,
+    ) -> list[dict[str, Any]]:
+        """Return the latest observation snapshot, including legacy responses.
+
+        Complete participant responses written before observation-stream
+        support are expanded first. Independent observation rows then overlay
+        the same participant/observation keys.
+        """
+        latest: dict[tuple[str, str], dict[str, Any]] = {}
+        complete_rows = self._db.query_participants(
+            fields=[
+                "participant_id",
+                "processed_data",
+                "treatment",
+                "response",
+                "response_time",
+            ],
+            where={
+                Predicate.RESPONSE_IS_NOT_NULL: True,
+                Predicate.RESPONSE_TIME_BEFORE: version_time,
+            },
+            order_by="response_time",
+        )
+        for row in complete_rows:
+            for observation_id, response in model.expand_response(
+                row["treatment"],
+                row["response"],
+            ):
+                latest[(row["participant_id"], observation_id)] = {
+                    "participant_id": row["participant_id"],
+                    "processed_data": row["processed_data"],
+                    "treatment": row["treatment"],
+                    "observation_id": observation_id,
+                    "response": response,
+                    "recorded_at": row["response_time"],
+                }
+
+        independent_rows = self._db.query_observations(
+            fields=[
+                "participant_id",
+                "processed_data",
+                "treatment",
+                "observation_id",
+                "response",
+                "recorded_at",
+            ],
+            where={ObservationPredicate.RECORDED_BEFORE: version_time},
+            order_by="recorded_at",
+        )
+        for row in independent_rows:
+            latest[(row["participant_id"], row["observation_id"])] = row
+
+        return sorted(
+            latest.values(),
+            key=lambda row: (
+                _timestamp_sort_key(row["recorded_at"]),
+                row["participant_id"],
+                row["observation_id"],
+            ),
+        )
 
     def _incremental_outcome_update(self) -> str:
         """Incremental update path for outcome-time models."""
@@ -257,3 +352,7 @@ def _prepare_training_data(
     responses: list[float] | None = [row["response"] for row in rows] if has_responses else None
 
     return TrainingData(covariates, treatments, responses)
+
+
+def _timestamp_sort_key(value: Any) -> str:
+    return value.isoformat() if isinstance(value, datetime) else str(value)

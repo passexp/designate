@@ -323,7 +323,12 @@ balancer:
 
 ## Monitoring
 
-Optional. Configures the training trigger thresholds used by `MonitorService`. When present, these values are used instead of the built-in defaults. Environment variables (`BATCH_SIZE`, `RETRAIN_THRESHOLD`) override these when explicitly set.
+Optional. Configures the training trigger thresholds used by `MonitorService`.
+For ordinary models the unit is a participant response; for
+observation-stream models it is an independently keyed observation. When
+present, these values are used instead of the built-in defaults. Environment
+variables (`BATCH_SIZE`, `RETRAIN_THRESHOLD`) override these when explicitly
+set.
 
 ```yaml
 monitoring:
@@ -334,18 +339,19 @@ monitoring:
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `batch_size` | int | `50` | Number of new responses that triggers a batch update |
-| `retrain_threshold` | int | `500` | Number of new responses that triggers a full retrain |
-| `update_mode` | `polling` or `response_barrier` | `polling` | Whether the runner polls in the background or checks synchronously after each response |
+| `batch_size` | int | `50` | Number of new outcome units that triggers a batch update |
+| `retrain_threshold` | int | `500` | Number of new outcome units that triggers a full retrain |
+| `update_mode` | `polling` or `response_barrier` | `polling` | Whether the runner polls in the background or checks synchronously after ingestion |
 
 `retrain_threshold` must be strictly greater than `batch_size`.
 
 This allows different experiments sharing a runner to have different thresholds, and lets you version-control training thresholds alongside the experiment definition.
 
-With `update_mode: response_barrier`, the runner persists a response, checks
+With `update_mode: response_barrier`, the runner persists a response or
+observation batch, checks
 the thresholds, performs any required update, and loads the resulting model
-while holding the same coordination lock used by assignment. Once a response
-reaches a threshold, no later assignment can use the prior model version.
+while holding the same coordination lock used by assignment. Once an outcome
+unit reaches a threshold, no later assignment can use the prior model version.
 This mode is appropriate when assignment distributions must change at exact
 completed-response boundaries. It also adds model-update latency to the
 threshold response request. The coordination lock is process-local, so deploy

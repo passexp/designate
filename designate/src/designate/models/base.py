@@ -101,6 +101,7 @@ class BaseModel(ABC):
 
     supported_structures: ClassVar[frozenset[str]] = frozenset({"discrete"})
     update_semantics: ClassVar[UpdateSemantics] = UpdateSemantics.OUTCOME_TIME
+    uses_observation_stream: ClassVar[bool] = False
 
     def __init__(self):
         """Initialize the model with default metadata."""
@@ -174,6 +175,51 @@ class BaseModel(ABC):
             ValueError: If the treatment/response observation is invalid.
         """
         return None
+
+    def validate_observation(
+        self,
+        treatment: str,
+        observation_id: str,
+        response: Any,
+    ) -> None:
+        """Validate one independently persisted observation.
+
+        Models that set ``uses_observation_stream=True`` override this hook to
+        define how a model-owned structured treatment maps an observation ID
+        to one response. The stored participant treatment remains the source
+        of truth; clients submit only the ID and response.
+
+        This method must not mutate model state.
+        """
+        raise NotImplementedError(
+            f"{self.__class__.__name__} does not support observation-stream responses"
+        )
+
+    def expand_response(self, treatment: str, response: Any) -> list[tuple[str, Any]]:
+        """Expand a complete response into independently stored observations.
+
+        This lets the ordinary complete-response endpoint act as an
+        idempotent reconciliation path for observation-stream models.
+        """
+        raise NotImplementedError(
+            f"{self.__class__.__name__} does not support observation-stream responses"
+        )
+
+    def train_observations(
+        self,
+        covariates: CovariatesBatch,
+        treatments: list[str],
+        observation_ids: list[str],
+        responses: list[Any],
+    ) -> None:
+        """Rebuild model state from the latest independent observations.
+
+        Observation-stream models receive one aligned entry per stored
+        observation. A participant may therefore appear more than once.
+        """
+        raise NotImplementedError(
+            f"{self.__class__.__name__} does not support observation-stream training"
+        )
 
     @abstractmethod
     def compute_treatment_probs(self, processed_covariates: Covariates) -> dict[str, float]:

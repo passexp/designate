@@ -11,6 +11,7 @@ The designate runner exposes a REST API for participant assignment, outcome coll
 | GET | [`/assign-treatment/{id}`](#get-assign-treatmentid) | Wait for and return a pending assignment |
 | GET | [`/get-treatment/{id}`](#get-get-treatmentid) | Look up an existing treatment assignment |
 | POST | [`/submit-response`](#post-submit-response) | Record participant outcome |
+| POST | [`/submit-observations`](#post-submit-observations) | Record model-defined observation units |
 | POST | [`/train`](#post-train) | Manually trigger model retrain |
 | GET | [`/health`](#get-health) | Health check |
 | GET | [`/schema`](#get-schema) | Experiment config as JSON |
@@ -144,6 +145,47 @@ Submitting the same response again is idempotent and preserves the original
 `response_time`. A different second response for the same participant returns
 `409 Conflict`. Models may validate structured responses at ingestion; an
 invalid response returns `422 Unprocessable Entity` and is not persisted.
+For an observation-stream model, a changed complete response instead revises
+the same independently keyed observations and updates the stored final vector.
+
+---
+
+### POST `/submit-observations`
+
+Record one or more independently identified responses for a model that opts
+into observation-stream ingestion.
+
+```json
+{
+  "participant_id": "user-001",
+  "observations": [
+    {"observation_id": "task-1", "response": 1},
+    {"observation_id": "task-2", "response": 0}
+  ]
+}
+```
+
+The server records the current UTC ingestion time. The participant's stored
+treatment is authoritative: the model validates that every observation ID
+belongs to that assignment.
+
+**Response** (`200 OK`):
+
+```json
+{
+  "participant_id": "user-001",
+  "created": 2,
+  "updated": 0,
+  "unchanged": 0
+}
+```
+
+Rows are keyed by `(participant_id, observation_id)`. Identical retries are
+no-ops; changed responses replace the prior value. A complete
+`POST /submit-response` payload for the same model expands onto these same
+keys, providing an idempotent reconciliation path.
+
+Models that do not opt into this contract return `422 Unprocessable Entity`.
 
 ---
 
