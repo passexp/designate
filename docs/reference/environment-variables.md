@@ -17,6 +17,7 @@ The runner is configured entirely through environment variables. Set these in yo
 | `HOST` | string | `0.0.0.0` | Server bind address |
 | `PORT` | int | `8000` | Server bind port |
 | `LOG_LEVEL` | string | `INFO` | Python logging level (`DEBUG`, `INFO`, `WARNING`, `ERROR`) |
+| `CORS_ALLOWED_ORIGINS` | comma-separated URLs | empty | Exact browser origins allowed to call the API |
 
 ## Details
 
@@ -79,6 +80,19 @@ Set `RETRAIN_THRESHOLD` higher than `BATCH_SIZE` so the model receives several i
 
 **Priority:** These environment variables act as overrides. If the experiment config includes a [`monitoring`](config-schema.md#monitoring) section, those values are used by default. When the environment variables are explicitly set, they take precedence over the config file values. If neither is provided, the built-in defaults (50 / 500) apply.
 
+### `CORS_ALLOWED_ORIGINS`
+
+Comma-separated browser origins that may make cross-origin requests to the
+runner. Set this when a browser-hosted survey such as Qualtrics calls the API:
+
+```bash
+CORS_ALLOWED_ORIGINS=https://survey.example.org,https://preview.example.org
+```
+
+Use exact origins, including the `https://` scheme and excluding paths. Leave
+the variable unset to disable cross-origin access. Do not use `*` for a public
+deployment.
+
 ## Example Production Configuration
 
 These values are a reasonable starting point. Adjust polling intervals, batch sizes, and worker counts based on your experiment's traffic volume and infrastructure.
@@ -104,6 +118,7 @@ MAX_WORKERS=4
 HOST=0.0.0.0
 PORT=8000
 LOG_LEVEL=INFO
+CORS_ALLOWED_ORIGINS=https://survey.example.org
 ```
 
 For high-traffic experiments, consider lowering `MONITOR_POLL_INTERVAL` and raising `BATCH_SIZE` to reduce retraining frequency.

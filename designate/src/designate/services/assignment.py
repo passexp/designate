@@ -235,6 +235,18 @@ class AssignmentService:
         logger.info("Assigned %s to participant %s", result, participant_id)
         return result
 
+    def validate_response(self, treatment: str, response: Any) -> None:
+        """Validate an observation using the currently loaded model.
+
+        The model hook is read-only and runs under the assignment-service lock
+        so validation cannot race with a model reload.
+        """
+        if self._model is None:
+            msg = "No model loaded — call load_model() first"
+            raise RuntimeError(msg)
+        with self._lock:
+            self._model.validate_response(treatment, response)
+
     def save_normalizer(self, version: str | None = None) -> None:
         """Persist the current normalizer state to storage.
 

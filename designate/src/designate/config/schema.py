@@ -55,6 +55,13 @@ class TreatmentStructure(StrEnum):
     CONTINUOUS = "continuous"
 
 
+class MonitoringUpdateMode(StrEnum):
+    """How the runner triggers threshold-based model updates."""
+
+    POLLING = "polling"
+    RESPONSE_BARRIER = "response_barrier"
+
+
 class NumericValidation(BaseModel):
     """Validation rules for numeric covariates."""
 
@@ -273,10 +280,14 @@ class MonitoringConfig(BaseModel):
     When present in the experiment config, these values are used as defaults
     by ``MonitorService``.  Environment variables (``BATCH_SIZE``,
     ``RETRAIN_THRESHOLD``) in the runner override these when explicitly set.
+    ``update_mode="response_barrier"`` makes the runner evaluate thresholds
+    synchronously after response persistence and hold new assignments until
+    any resulting model update is loaded.
     """
 
     batch_size: int = Field(default=50, ge=1)
     retrain_threshold: int = Field(default=500, ge=1)
+    update_mode: MonitoringUpdateMode = MonitoringUpdateMode.POLLING
 
     @model_validator(mode="after")
     def check_retrain_gt_batch(self) -> MonitoringConfig:

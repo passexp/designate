@@ -133,6 +133,20 @@ def test_response_vector_updates_canonical_pair_wins():
     assert model.metadata.n_training_samples == 3
 
 
+def test_model_validates_complete_response_without_mutating():
+    model = _model()
+    assignment = model.assign_treatment(np.empty(0))
+    wins_before = model.wins.copy()
+
+    model.validate_response(assignment.label, [1, 0, 1])
+
+    assert np.array_equal(model.wins, wins_before)
+    with pytest.raises(ValueError, match="expected 3"):
+        model.validate_response(assignment.label, [1, 0])
+    with pytest.raises(ValueError, match="only 0 or 1"):
+        model.validate_response(assignment.label, [1, 0, 2])
+
+
 def test_initial_tasks_use_uniform_distribution():
     model = _model(initial_uniform_tasks=300)
 
