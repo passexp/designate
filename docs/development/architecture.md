@@ -55,7 +55,7 @@ stateDiagram-v2
 
 1. **Create** — On startup, if no model exists in storage, the runner seeds one from the experiment config (model type + hyperparameters)
 2. **Assign** — `AssignmentService` loads the latest model version and uses it to compute treatment probabilities for each incoming participant
-3. **Monitor** — `MonitorService` polls the database to check if enough new responses have accumulated (controlled by `batch_size` and `retrain_threshold`)
+3. **Monitor** — `MonitorService` polls the database to check if enough new responses have accumulated (or independent observations for models that opt into that contract), controlled by `batch_size` and `retrain_threshold`
 4. **Retrain** — `ModelUpdateService` pulls training data from the database, fits the model, and saves a new version to storage
 5. **Refresh** — `AssignmentService` periodically checks storage for newer model versions and hot-swaps them in
 
@@ -91,13 +91,18 @@ The three core services in designate-core orchestrate the assignment pipeline:
 - `FilesystemStorage` — Writes model versions as files to a directory
 - `MemoryStorage` — In-memory dict for testing
 
-**Database backends** persist participant records and checkpoints:
+**Database backends** persist participant records, optional independently
+keyed observations, and checkpoints:
 
 - `SQLiteBackend` — Thread-safe via per-thread connections; stores JSON as TEXT, timestamps as ISO strings
 - `PostgresBackend` — Uses psycopg v3; JSONB columns, native TIMESTAMPTZ, autocommit mode
 - `DoltBackend` — Extends PostgresBackend for DoltgreSQL with Git-style versioning, time-travel queries, and auto-commit on checkpoint
 
-Both backends share a common `DatabaseBackend` base class with a `Dialect` system that abstracts differences in placeholders (`?` vs `%s`), JSON handling (TEXT vs JSONB), and datetime serialization.
+All backends share a common `DatabaseBackend` base class with a `Dialect`
+system that abstracts differences in placeholders (`?` vs `%s`), JSON
+handling (TEXT vs JSONB), and datetime serialization. Observation rows are
+keyed by `(participant_id, observation_id)` and join back to the authoritative
+participant assignment.
 
 ## Key Design Decisions
 

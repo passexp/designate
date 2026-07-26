@@ -135,6 +135,8 @@ class BTSetDisagreementModel(BaseModel):
     * stochastic sampling without replacement within a respondent batch.
     """
 
+    uses_observation_stream = True
+
     def __init__(
         self,
         item_labels: list[str],
@@ -228,6 +230,46 @@ class BTSetDisagreementModel(BaseModel):
     def validate_response(self, treatment: str, response: Any) -> None:
         """Require one aligned binary response for every assigned pair."""
         self._decode_observation(treatment, response)
+
+    def validate_observation(
+        self,
+        treatment: str,
+        observation_id: str,
+        response: Any,
+    ) -> None:
+        """Require a binary response for one pair in the assigned batch."""
+        batch = self._decode_treatment(treatment)
+        if observation_id not in batch.pair_ids:
+            raise ValueError(f"BT observation ID {observation_id!r} is not in the assigned batch")
+        _decode_binary_response(response)
+
+    def expand_response(self, treatment: str, response: Any) -> list[tuple[str, Any]]:
+        """Expand a complete aligned vector into pair-ID observations."""
+        batch, outcomes = self._decode_observation(treatment, response)
+        return list(zip(batch.pair_ids, outcomes, strict=True))
+
+    def train_observations(
+        self,
+        covariates: CovariatesBatch,
+        treatments: list[str],
+        observation_ids: list[str],
+        responses: list[Any],
+    ) -> None:
+        """Rebuild pairwise win counts from independently stored comparisons."""
+        count = len(treatments)
+        if len(observation_ids) != count or len(responses) != count:
+            raise ValueError("BT observation training vectors must have equal lengths")
+        self.wins.fill(0)
+        for treatment, observation_id, response in zip(
+            treatments,
+            observation_ids,
+            responses,
+            strict=True,
+        ):
+            self._consume_observation(treatment, observation_id, response)
+        self._probabilities_dirty = True
+        self._is_trained = True
+        self._update_metadata()
 
     def compute_treatment_probs(
         self,
@@ -327,25 +369,42 @@ class BTSetDisagreementModel(BaseModel):
     def _consume_batch(self, treatment: str, response: Any) -> None:
         batch, outcomes = self._decode_observation(treatment, response)
         for pair_id, outcome in zip(batch.pair_ids, outcomes, strict=True):
-            left, right = self.pairs[self._pair_index[pair_id]]
-            winner, loser = (left, right) if outcome == 1 else (right, left)
-            self.wins[winner, loser] += 1
+            self._record_pair_outcome(pair_id, outcome)
         self._probabilities_dirty = True
+
+    def _consume_observation(
+        self,
+        treatment: str,
+        observation_id: str,
+        response: Any,
+    ) -> None:
+        self.validate_observation(treatment, observation_id, response)
+        self._record_pair_outcome(observation_id, _decode_binary_response(response))
+        self._probabilities_dirty = True
+
+    def _record_pair_outcome(self, pair_id: str, outcome: int) -> None:
+        left, right = self.pairs[self._pair_index[pair_id]]
+        winner, loser = (left, right) if outcome == 1 else (right, left)
+        self.wins[winner, loser] += 1
+
+    def _decode_treatment(self, treatment: str) -> BTBatchAssignment:
+        batch = decode_batch_assignment(treatment)
+        if len(batch.pair_ids) != self.batch_size:
+            raise ValueError(
+                f"BT treatment batch has {len(batch.pair_ids)} pairs; expected {self.batch_size}"
+            )
+        for pair_id in batch.pair_ids:
+            if pair_id not in self._pair_index:
+                raise ValueError(f"Unknown BT pair ID {pair_id!r}")
+        return batch
 
     def _decode_observation(
         self,
         treatment: str,
         response: Any,
     ) -> tuple[BTBatchAssignment, tuple[int, ...]]:
-        batch = decode_batch_assignment(treatment)
-        if len(batch.pair_ids) != self.batch_size:
-            raise ValueError(
-                f"BT treatment batch has {len(batch.pair_ids)} pairs; expected {self.batch_size}"
-            )
+        batch = self._decode_treatment(treatment)
         outcomes = decode_batch_response(response, expected_count=len(batch.pair_ids))
-        for pair_id in batch.pair_ids:
-            if pair_id not in self._pair_index:
-                raise ValueError(f"Unknown BT pair ID {pair_id!r}")
         return batch, outcomes
 
     def _set_disagreement_probabilities(
@@ -483,10 +542,24 @@ class BTSetDisagreementModel(BaseModel):
         self.metadata.additional_info = {
             "uses_covariates": False,
             "pairwise_comparisons": True,
+            "uses_observation_stream": True,
             "n_items": len(self.item_labels),
             "n_pairs": len(self.pairs),
             "response_encoding": "1=first canonical item wins, 0=second wins",
         }
+
+
+def _decode_binary_response(value: Any) -> int:
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except json.JSONDecodeError as exc:
+            raise ValueError("BT observation response must be valid JSON") from exc
+    if isinstance(value, bool):
+        value = int(value)
+    if not isinstance(value, (int, float)) or value not in {0, 1}:
+        raise ValueError("BT observation response must be 0 or 1")
+    return int(value)
 
 
 def _ordered_difference(left: np.ndarray, right: np.ndarray) -> list[int]:

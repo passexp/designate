@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any, Protocol
 
@@ -33,6 +33,13 @@ class Predicate(StrEnum):
     CREATED_AFTER = "created_after"
 
 
+class ObservationPredicate(StrEnum):
+    """Named predicates for observation queries."""
+
+    RECORDED_BEFORE = "recorded_before"
+    RECORDED_AFTER = "recorded_after"
+
+
 # Columns that store JSON data (serialized as TEXT in SQLite, JSONB in Postgres)
 JSON_COLUMNS = frozenset({"raw_data", "processed_data", "assignment_probs"})
 
@@ -51,6 +58,17 @@ VALID_COLUMNS = frozenset(
         "response_time",
     }
 )
+
+OBSERVATION_COLUMNS = frozenset(
+    {
+        "participant_id",
+        "observation_id",
+        "response",
+        "recorded_at",
+    }
+)
+OBSERVATION_JOIN_COLUMNS = OBSERVATION_COLUMNS | frozenset({"processed_data", "treatment"})
+OBSERVATION_JSON_COLUMNS = frozenset({"response", "processed_data"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,6 +129,18 @@ class DatabaseBackend(ABC):
     def _validate_columns(self, columns: list[str] | tuple[str, ...], *, context: str) -> None:
         """Raise ValueError if any column name is not in the whitelist."""
         invalid = set(columns) - self._valid_columns
+        if invalid:
+            msg = f"Invalid column name(s) in {context}: {invalid}"
+            raise ValueError(msg)
+
+    def _validate_observation_columns(
+        self,
+        columns: list[str] | tuple[str, ...],
+        *,
+        context: str,
+    ) -> None:
+        """Raise ValueError for columns outside the observation join contract."""
+        invalid = set(columns) - OBSERVATION_JOIN_COLUMNS
         if invalid:
             msg = f"Invalid column name(s) in {context}: {invalid}"
             raise ValueError(msg)
@@ -234,6 +264,114 @@ class DatabaseBackend(ABC):
         row = self._conn.execute(sql, params).fetchone()
         return row[0]
 
+    # ── Observation CRUD ──
+
+    def upsert_observation(
+        self,
+        participant_id: str,
+        observation_id: str,
+        response: Any,
+        recorded_at: datetime,
+    ) -> None:
+        """Insert or replace one independently identified observation.
+
+        Idempotency and revision detection are handled by the service layer.
+        This method persists the already validated latest value.
+        """
+        d = self._dialect
+        timestamp = _canonical_utc(recorded_at)
+        response_value = json.dumps(response, sort_keys=True, separators=(",", ":"))
+        values: list[Any] = [participant_id, observation_id, response_value, timestamp]
+        placeholders = [
+            d.placeholder,
+            d.placeholder,
+            d.json_placeholder,
+            d.placeholder,
+        ]
+        if d.use_excluded:
+            updates = "response = EXCLUDED.response, recorded_at = EXCLUDED.recorded_at"
+            all_values = values
+        else:
+            updates = f"response = {d.json_placeholder}, recorded_at = {d.placeholder}"
+            all_values = values + [response_value, timestamp]
+        sql = (
+            "INSERT INTO observations "
+            "(participant_id, observation_id, response, recorded_at) "
+            f"VALUES ({', '.join(placeholders)}) "
+            f"ON CONFLICT (participant_id, observation_id) DO UPDATE SET {updates}"
+        )
+        self._conn.execute(sql, all_values)
+        self._commit()
+
+    def get_observation(
+        self,
+        participant_id: str,
+        observation_id: str,
+        fields: list[str],
+    ) -> dict[str, Any] | None:
+        """Retrieve fields for one participant observation."""
+        self._validate_observation_columns(fields, context="get_observation fields")
+        expressions = self._observation_select_expressions(fields)
+        ph = self._dialect.placeholder
+        row = self._conn.execute(
+            "SELECT "
+            + ", ".join(expressions)
+            + " FROM observations AS o "
+            "JOIN participants AS p ON p.participant_id = o.participant_id "
+            f"WHERE o.participant_id = {ph} AND o.observation_id = {ph}",
+            (participant_id, observation_id),
+        ).fetchone()
+        if row is None:
+            return None
+        return self._observation_row_to_dict(row, fields)
+
+    def query_observations(
+        self,
+        fields: list[str],
+        where: dict[ObservationPredicate, Any] | None = None,
+        order_by: str | None = None,
+        limit: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """Query independent observations joined to participant assignments."""
+        self._validate_observation_columns(fields, context="query_observations fields")
+        if order_by:
+            self._validate_observation_columns(
+                [order_by],
+                context="query_observations order_by",
+            )
+        expressions = self._observation_select_expressions(fields)
+        sql = (
+            "SELECT "
+            + ", ".join(expressions)
+            + " FROM observations AS o "
+            "JOIN participants AS p ON p.participant_id = o.participant_id"
+        )
+        params: list[Any] = []
+        if where:
+            clauses, params = self._build_observation_where(where)
+            sql += " WHERE " + " AND ".join(clauses)
+        if order_by:
+            owner = "p" if order_by in {"processed_data", "treatment"} else "o"
+            sql += f" ORDER BY {owner}.{order_by}"
+        if limit is not None:
+            sql += f" LIMIT {self._dialect.placeholder}"
+            params.append(limit)
+        rows = self._conn.execute(sql, params).fetchall()
+        return [self._observation_row_to_dict(row, fields) for row in rows]
+
+    def count_observations(
+        self,
+        where: dict[ObservationPredicate, Any] | None = None,
+    ) -> int:
+        """Count independently stored observations."""
+        sql = "SELECT COUNT(*) FROM observations AS o"
+        params: list[Any] = []
+        if where:
+            clauses, params = self._build_observation_where(where)
+            sql += " WHERE " + " AND ".join(clauses)
+        row = self._conn.execute(sql, params).fetchone()
+        return row[0]
+
     # ── Model checkpoints ──
 
     def insert_checkpoint(self, version_time: datetime) -> None:
@@ -295,6 +433,51 @@ class DatabaseBackend(ABC):
 
         return clauses, params
 
+    def _build_observation_where(
+        self,
+        predicates: dict[ObservationPredicate, Any],
+    ) -> tuple[list[str], list[Any]]:
+        """Map observation timestamp predicates to canonical TEXT comparisons."""
+        clauses: list[str] = []
+        params: list[Any] = []
+        mapping = {
+            ObservationPredicate.RECORDED_BEFORE: "o.recorded_at <",
+            ObservationPredicate.RECORDED_AFTER: "o.recorded_at >",
+        }
+        for key, value in predicates.items():
+            fragment = mapping.get(key)
+            if fragment is None:
+                msg = f"Unknown observation predicate: {key}"
+                raise ValueError(msg)
+            if not isinstance(value, datetime):
+                msg = f"Observation timestamp predicate {key} requires a datetime"
+                raise TypeError(msg)
+            clauses.append(f"{fragment} {self._dialect.placeholder}")
+            params.append(_canonical_utc(value))
+        return clauses, params
+
+    def _observation_select_expressions(self, fields: list[str]) -> list[str]:
+        expressions: list[str] = []
+        for field in fields:
+            owner = "p" if field in {"processed_data", "treatment"} else "o"
+            expressions.append(f"{owner}.{field}")
+        return expressions
+
+    def _observation_row_to_dict(self, row: Any, fields: list[str]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for index, field in enumerate(fields):
+            value = row[field] if self._dialect.row_key_access else row[index]
+            if (
+                self._dialect.deserialize_json
+                and field in OBSERVATION_JSON_COLUMNS
+                and isinstance(value, str)
+            ):
+                value = json.loads(value)
+            if field == "recorded_at" and isinstance(value, str):
+                value = datetime.fromisoformat(value)
+            result[field] = value
+        return result
+
     def _row_to_dict(self, row: Any, fields: list[str]) -> dict[str, Any]:
         """Convert a database row to a dict, deserializing JSON columns if needed."""
         if self._dialect.row_key_access:
@@ -326,3 +509,10 @@ _PREDICATE_COLUMNS: dict[Predicate, str] = {
     Predicate.CREATED_BEFORE: "created_at <",
     Predicate.CREATED_AFTER: "created_at >",
 }
+
+
+def _canonical_utc(value: datetime) -> str:
+    """Serialize an aware datetime into a lexically sortable UTC string."""
+    if value.tzinfo is None:
+        raise ValueError("Observation timestamps must be timezone-aware")
+    return value.astimezone(UTC).isoformat()

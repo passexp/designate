@@ -52,6 +52,7 @@ class Metrics:
         training_duration: Histogram of model training durations (seconds).
         assignments_total: Total number of assignments made.
         responses_total: Total number of responses recorded.
+        observations_total: Total number of created or revised observations.
         training_runs_total: Total number of training runs.
         current_model_version: Currently loaded model version string.
         active_participants: Number of participants with assignments but no response.
@@ -61,6 +62,7 @@ class Metrics:
     training_duration: _Histogram = field(default_factory=_Histogram)
     assignments_total: int = 0
     responses_total: int = 0
+    observations_total: int = 0
     training_runs_total: int = 0
     current_model_version: str | None = None
     active_participants: int = 0
@@ -76,6 +78,11 @@ class Metrics:
         """Record a completed response submission."""
         with self._lock:
             self.responses_total += 1
+
+    def record_observations(self, count: int) -> None:
+        """Record independently created or revised observations."""
+        with self._lock:
+            self.observations_total += count
 
     def record_training(self, duration_s: float) -> None:
         """Record a completed training run and its duration."""
@@ -117,6 +124,7 @@ class Metrics:
             return {
                 "assignments_total": self.assignments_total,
                 "responses_total": self.responses_total,
+                "observations_total": self.observations_total,
                 "training_runs_total": self.training_runs_total,
                 "current_model_version": self.current_model_version,
                 "active_participants": self.active_participants,

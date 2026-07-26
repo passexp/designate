@@ -247,6 +247,33 @@ class AssignmentService:
         with self._lock:
             self._model.validate_response(treatment, response)
 
+    @property
+    def uses_observation_stream(self) -> bool:
+        """Whether the loaded model accepts independently stored observations."""
+        with self._lock:
+            return bool(self._model and self._model.uses_observation_stream)
+
+    def validate_observation(
+        self,
+        treatment: str,
+        observation_id: str,
+        response: Any,
+    ) -> None:
+        """Validate one model-defined observation without mutating model state."""
+        if self._model is None:
+            msg = "No model loaded — call load_model() first"
+            raise RuntimeError(msg)
+        with self._lock:
+            self._model.validate_observation(treatment, observation_id, response)
+
+    def expand_response(self, treatment: str, response: Any) -> list[tuple[str, Any]]:
+        """Expand a complete response using the loaded model's contract."""
+        if self._model is None:
+            msg = "No model loaded — call load_model() first"
+            raise RuntimeError(msg)
+        with self._lock:
+            return self._model.expand_response(treatment, response)
+
     def save_normalizer(self, version: str | None = None) -> None:
         """Persist the current normalizer state to storage.
 

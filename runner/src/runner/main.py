@@ -43,6 +43,23 @@ class SubmitResponseRequest(BaseModel):
     response_time: datetime | None = None
 
 
+class ObservationInput(BaseModel):
+    observation_id: str
+    response: Any
+
+
+class SubmitObservationsRequest(BaseModel):
+    participant_id: str
+    observations: list[ObservationInput]
+
+
+class ObservationReceipt(BaseModel):
+    participant_id: str
+    created: int
+    updated: int
+    unchanged: int
+
+
 class TrainResponse(BaseModel):
     version: str
 
@@ -340,6 +357,38 @@ async def submit_response(request: SubmitResponseRequest, raw: Request) -> None:
         raise HTTPException(status_code=422, detail=f"Invalid response: {exc}") from None
     if recorded:
         metrics.record_response()
+
+
+@app.post("/submit-observations", response_model=ObservationReceipt)
+async def submit_observations(
+    request: SubmitObservationsRequest,
+    raw: Request,
+) -> ObservationReceipt:
+    """Record one or more independently identified model observations."""
+    orch = _get_orchestrator(raw)
+    metrics = _get_metrics(raw)
+    try:
+        result = await orch.record_observations(
+            request.participant_id,
+            [
+                (observation.observation_id, observation.response)
+                for observation in request.observations
+            ],
+            datetime.now(UTC),
+        )
+    except KeyError:
+        raise HTTPException(
+            status_code=404, detail=f"Participant {request.participant_id!r} not found"
+        ) from None
+    except (NotImplementedError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=f"Invalid observations: {exc}") from None
+    metrics.record_observations(result.created + result.updated)
+    return ObservationReceipt(
+        participant_id=request.participant_id,
+        created=result.created,
+        updated=result.updated,
+        unchanged=result.unchanged,
+    )
 
 
 @app.post("/train", response_model=TrainResponse)

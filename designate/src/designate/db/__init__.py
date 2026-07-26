@@ -1,13 +1,15 @@
 """Database backends for participant and checkpoint storage."""
 
-from designate.db.base import DatabaseBackend, Dialect
+from designate.db.base import DatabaseBackend, Dialect, ObservationPredicate, Predicate
 from designate.db.sqlite import SQLiteBackend
 
 __all__ = [
     "DatabaseBackend",
     "Dialect",
     "DoltBackend",
+    "ObservationPredicate",
     "PostgresBackend",
+    "Predicate",
     "SQLiteBackend",
     "connect_db",
 ]

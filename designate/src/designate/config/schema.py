@@ -280,6 +280,8 @@ class MonitoringConfig(BaseModel):
     When present in the experiment config, these values are used as defaults
     by ``MonitorService``.  Environment variables (``BATCH_SIZE``,
     ``RETRAIN_THRESHOLD``) in the runner override these when explicitly set.
+    Thresholds count participant responses for ordinary models and independent
+    observation rows for models that opt into observation-stream ingestion.
     ``update_mode="response_barrier"`` makes the runner evaluate thresholds
     synchronously after response persistence and hold new assignments until
     any resulting model update is loaded.

@@ -11,7 +11,7 @@ import json
 from datetime import UTC, datetime
 from unittest.mock import MagicMock, patch
 
-from designate.db.base import DatabaseBackend, Predicate
+from designate.db.base import DatabaseBackend, ObservationPredicate, Predicate
 
 # ── Helpers ──
 
@@ -109,6 +109,34 @@ class TestUpsert:
         sql = mock_conn.execute.call_args[0][0]
         assert "ON CONFLICT (participant_id) DO UPDATE SET" in sql
         assert "EXCLUDED" in sql
+
+
+class TestObservations:
+    def test_upsert_uses_composite_key_and_jsonb(self):
+        backend, mock_conn = _make_mock_postgres()
+        recorded_at = datetime(2026, 1, 1, tzinfo=UTC)
+
+        backend.upsert_observation("p1", "task-1", {"winner": 1}, recorded_at)
+
+        sql = mock_conn.execute.call_args[0][0]
+        params = mock_conn.execute.call_args[0][1]
+        assert "ON CONFLICT (participant_id, observation_id)" in sql
+        assert "%s::jsonb" in sql
+        assert json.loads(params[2]) == {"winner": 1}
+        assert params[3] == recorded_at.isoformat()
+
+    def test_query_uses_canonical_text_timestamp(self):
+        backend, mock_conn = _make_mock_postgres()
+        mock_conn.execute.return_value.fetchall.return_value = []
+        boundary = datetime(2026, 1, 1, tzinfo=UTC)
+
+        backend.query_observations(
+            ["participant_id", "response"],
+            where={ObservationPredicate.RECORDED_AFTER: boundary},
+        )
+
+        params = mock_conn.execute.call_args[0][1]
+        assert params == [boundary.isoformat()]
 
 
 # ── Get participant (positional row access) ──
