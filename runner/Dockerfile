@@ -11,6 +11,7 @@ COPY pyproject.toml ./
 COPY onorm/ onorm/
 COPY designate/ designate/
 COPY runner/ runner/
+COPY analysis/ analysis/
 
 # Install runner and all workspace dependencies
 RUN --mount=type=cache,target=/root/.cache/uv \
