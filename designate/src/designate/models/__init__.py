@@ -4,6 +4,7 @@ from enum import StrEnum
 from typing import Any
 
 from designate.models.base import BaseModel, ModelMetadata, UpdateSemantics
+from designate.models.bt_set_disagreement import BTSetDisagreementModel
 from designate.models.bwd_model import BWDModel
 from designate.models.dts import DoubleThompsonSamplingModel
 from designate.models.fixed import FixedProbabilityModel
@@ -23,6 +24,7 @@ class ModelType(StrEnum):
     BWD = "bwd"
     TSALLIS_INF = "tsallis_inf"
     LINEAR_THOMPSON_SAMPLING = "linear_thompson_sampling"
+    BT_SET_DISAGREEMENT = "bt_set_disagreement"
 
 
 _MODEL_REGISTRY: dict[ModelType, type[BaseModel]] = {
@@ -32,6 +34,7 @@ _MODEL_REGISTRY: dict[ModelType, type[BaseModel]] = {
     ModelType.BWD: BWDModel,
     ModelType.TSALLIS_INF: TsallisInfModel,
     ModelType.LINEAR_THOMPSON_SAMPLING: LinearThompsonSamplingModel,
+    ModelType.BT_SET_DISAGREEMENT: BTSetDisagreementModel,
 }
 
 # Mapping from class name (as written by to_dict) to concrete class.
@@ -42,6 +45,7 @@ _CLASS_REGISTRY: dict[str, type[BaseModel]] = {
     "BWDModel": BWDModel,
     "TsallisInfModel": TsallisInfModel,
     "LinearThompsonSamplingModel": LinearThompsonSamplingModel,
+    "BTSetDisagreementModel": BTSetDisagreementModel,
 }
 
 
@@ -100,6 +104,7 @@ def model_from_dict(data: dict[str, Any]) -> BaseModel:
 
 __all__ = [
     "BWDModel",
+    "BTSetDisagreementModel",
     "BaseModel",
     "BootstrapTSMixin",
     "DoubleThompsonSamplingModel",
