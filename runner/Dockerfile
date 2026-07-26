@@ -3,8 +3,9 @@ FROM ghcr.io/astral-sh/uv:0.10-python3.12-trixie-slim AS builder
 
 WORKDIR /app
 
-# Copy workspace root config
-COPY pyproject.toml uv.lock ./
+# Copy workspace root config. This library workspace intentionally does not
+# commit uv.lock, so deployment images resolve from the committed manifests.
+COPY pyproject.toml ./
 
 # Copy all workspace packages (needed for workspace resolution)
 COPY onorm/ onorm/
@@ -13,7 +14,7 @@ COPY runner/ runner/
 
 # Install runner and all workspace dependencies
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --frozen --no-dev --package designate-runner
+    uv sync --no-dev --package designate-runner
 
 # ── Runtime stage ─────────────────────────────────────────────────
 FROM python:3.12-slim-trixie
