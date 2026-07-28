@@ -276,7 +276,10 @@ class DatabaseBackend(ABC):
         """Insert or replace one independently identified observation.
 
         Idempotency and revision detection are handled by the service layer.
-        This method persists the already validated latest value.
+        This method persists the already validated latest value. ``recorded_at``
+        is the time the independent observation was first stored; revisions
+        replace the response while preserving that time so monitoring thresholds
+        count each observation unit once.
         """
         d = self._dialect
         timestamp = _canonical_utc(recorded_at)
@@ -289,11 +292,11 @@ class DatabaseBackend(ABC):
             d.placeholder,
         ]
         if d.use_excluded:
-            updates = "response = EXCLUDED.response, recorded_at = EXCLUDED.recorded_at"
+            updates = "response = EXCLUDED.response"
             all_values = values
         else:
-            updates = f"response = {d.json_placeholder}, recorded_at = {d.placeholder}"
-            all_values = values + [response_value, timestamp]
+            updates = f"response = {d.json_placeholder}"
+            all_values = values + [response_value]
         sql = (
             "INSERT INTO observations "
             "(participant_id, observation_id, response, recorded_at) "
