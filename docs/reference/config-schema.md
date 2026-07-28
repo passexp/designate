@@ -352,6 +352,8 @@ observation batch, checks
 the thresholds, performs any required update, and loads the resulting model
 while holding the same coordination lock used by assignment. Once an outcome
 unit reaches a threshold, no later assignment can use the prior model version.
+For observation-stream models, changed values replace existing independently
+keyed observations without advancing the outcome-unit count again.
 This mode is appropriate when assignment distributions must change at exact
 completed-response boundaries. It also adds model-update latency to the
 threshold response request. The coordination lock is process-local, so deploy

@@ -155,7 +155,7 @@ def test_observation_upsert_get_and_revision(db: SQLiteBackend):
 
     db.upsert_observation("p1", "task-1", {"winner": 0}, revised_time)
     revised = db.get_observation("p1", "task-1", ["response", "recorded_at"])
-    assert revised == {"response": {"winner": 0}, "recorded_at": revised_time}
+    assert revised == {"response": {"winner": 0}, "recorded_at": first_time}
     assert db.count_observations() == 1
 
 

@@ -345,6 +345,62 @@ def test_partial_observations_drive_monitoring_and_training():
     assert trained.wins.sum() == 2
 
 
+def test_revised_observation_does_not_advance_the_task_threshold():
+    model = _model()
+    config = ExperimentConfig(
+        experiment=ExperimentMetadata(name="bt-observation-revision-clock"),
+        covariates={},
+        treatments=TreatmentConfig(labels=model.pair_ids),
+        model=ModelConfig(
+            type=ModelType.BT_SET_DISAGREEMENT,
+            hyperparameters={
+                "item_labels": model.item_labels,
+                "batch_size": model.batch_size,
+                "n_mc": model.n_mc,
+                "initial_uniform_tasks": model.initial_uniform_tasks,
+                "seed": model.seed,
+            },
+        ),
+    )
+    assignment = model.assign_treatment(np.empty(0))
+    batch = decode_batch_assignment(assignment.label)
+    db = SQLiteBackend(":memory:")
+    db.upsert_participant(
+        "revising-expert",
+        {"processed_data": {}, "treatment": assignment.label},
+    )
+    first_recorded_at = datetime(2026, 1, 1, tzinfo=UTC)
+    checkpoint_at = datetime(2026, 1, 2, tzinfo=UTC)
+    revised_at = datetime(2026, 1, 3, tzinfo=UTC)
+    db.upsert_observation(
+        "revising-expert",
+        batch.pair_ids[0],
+        1,
+        first_recorded_at,
+    )
+    db.insert_checkpoint(checkpoint_at)
+
+    db.upsert_observation(
+        "revising-expert",
+        batch.pair_ids[0],
+        0,
+        revised_at,
+    )
+
+    assert MonitorService(
+        config,
+        db,
+        batch_size=1,
+        retrain_threshold=2,
+    ).check_thresholds() == MonitorAction.NONE
+    stored = db.get_observation(
+        "revising-expert",
+        batch.pair_ids[0],
+        ["response", "recorded_at"],
+    )
+    assert stored == {"response": 0, "recorded_at": first_recorded_at}
+
+
 def test_independent_observation_overlays_legacy_complete_vector():
     model = _model()
     config = ExperimentConfig(

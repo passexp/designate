@@ -165,9 +165,9 @@ into observation-stream ingestion.
 }
 ```
 
-The server records the current UTC ingestion time. The participant's stored
-treatment is authoritative: the model validates that every observation ID
-belongs to that assignment.
+The server records the current UTC ingestion time when an observation key is
+first stored. The participant's stored treatment is authoritative: the model
+validates that every observation ID belongs to that assignment.
 
 **Response** (`200 OK`):
 
@@ -181,9 +181,10 @@ belongs to that assignment.
 ```
 
 Rows are keyed by `(participant_id, observation_id)`. Identical retries are
-no-ops; changed responses replace the prior value. A complete
-`POST /submit-response` payload for the same model expands onto these same
-keys, providing an idempotent reconciliation path.
+no-ops; changed responses replace the prior value while preserving its
+first-recorded time, so a revision does not advance monitoring thresholds. A
+complete `POST /submit-response` payload for the same model expands onto these
+same keys, providing an idempotent reconciliation path.
 
 Models that do not opt into this contract return `422 Unprocessable Entity`.
 

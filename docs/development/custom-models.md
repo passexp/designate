@@ -161,8 +161,10 @@ route and lets legacy complete responses participate in replay.
 
 Monitoring thresholds count independent observation rows for opted-in models.
 Model updates replay the latest observation snapshot rather than applying
-blind incremental updates, so a revised observation cannot be counted twice.
-No additional experiment configuration is required.
+blind incremental updates. A revision replaces the stored response but
+preserves the observation's first-recorded time, so it does not advance a later
+monitoring threshold or count the observation twice. No additional experiment
+configuration is required.
 
 ## Example: Beta-Bernoulli with Bootstrap Thompson Sampling
 

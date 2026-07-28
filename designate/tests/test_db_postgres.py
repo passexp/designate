@@ -122,6 +122,7 @@ class TestObservations:
         params = mock_conn.execute.call_args[0][1]
         assert "ON CONFLICT (participant_id, observation_id)" in sql
         assert "%s::jsonb" in sql
+        assert "recorded_at = EXCLUDED.recorded_at" not in sql
         assert json.loads(params[2]) == {"winner": 1}
         assert params[3] == recorded_at.isoformat()
 
