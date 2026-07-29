@@ -43,6 +43,7 @@ balancer:                  # optional
 monitoring:                  # optional
   batch_size: int            # default 50
   retrain_threshold: int     # default 500
+  final_update_at: int       # optional cumulative final milestone
   update_mode: polling | response_barrier  # default polling
 ```
 
@@ -263,6 +264,19 @@ model:
     seed: 42        # Optional random seed
 ```
 
+### `bt_set_disagreement`
+
+Assigns distinct comparison-pair batches using a ridge Bradley--Terry posterior
+set-disagreement rule. See
+[BT Set-Disagreement](../guides/models/bt-set-disagreement.md).
+
+### `pairwise_rank_then_evaluate`
+
+Uses BT set-disagreement during selection, freezes a ridge Bradley--Terry
+ranking at a cumulative observation milestone, and then assigns balanced
+selected--challenger matchings. See
+[Pairwise Rank Then Evaluate](../guides/models/pairwise-rank-then-evaluate.md).
+
 ### `bwd`
 
 Balancing Walk Design for covariate-adaptive treatment assignment. See [BWD](../guides/models/bwd.md) for details.
@@ -334,6 +348,7 @@ set.
 monitoring:
   batch_size: 25
   retrain_threshold: 200
+  final_update_at: 1425
   update_mode: polling
 ```
 
@@ -341,6 +356,7 @@ monitoring:
 |-------|------|---------|-------------|
 | `batch_size` | int | `50` | Number of new outcome units that triggers a batch update |
 | `retrain_threshold` | int | `500` | Number of new outcome units that triggers a full retrain |
+| `final_update_at` | positive int or null | `null` | Cumulative outcome-unit milestone that forces one final update and disables later threshold updates |
 | `update_mode` | `polling` or `response_barrier` | `polling` | Whether the runner polls in the background or checks synchronously after ingestion |
 
 `retrain_threshold` must be strictly greater than `batch_size`.
@@ -352,6 +368,9 @@ observation batch, checks
 the thresholds, performs any required update, and loads the resulting model
 while holding the same coordination lock used by assignment. Once an outcome
 unit reaches a threshold, no later assignment can use the prior model version.
+When `final_update_at` is configured, reaching that cumulative count triggers
+an update even if it is not a `batch_size` boundary. Once that update has been
+checkpointed, later outcomes do not trigger additional updates.
 For observation-stream models, changed values replace existing independently
 keyed observations without advancing the outcome-unit count again.
 This mode is appropriate when assignment distributions must change at exact

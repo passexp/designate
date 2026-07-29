@@ -290,6 +290,7 @@ class MonitoringConfig(BaseModel):
     batch_size: int = Field(default=50, ge=1)
     retrain_threshold: int = Field(default=500, ge=1)
     update_mode: MonitoringUpdateMode = MonitoringUpdateMode.POLLING
+    final_update_at: int | None = Field(default=None, ge=1)
 
     @model_validator(mode="after")
     def check_retrain_gt_batch(self) -> MonitoringConfig:

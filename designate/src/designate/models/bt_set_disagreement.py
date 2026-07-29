@@ -122,6 +122,49 @@ def _validate_batch_vectors(batch: BTBatchAssignment) -> None:
             raise ValueError("BT batch probabilities must be finite and in (0, 1]")
 
 
+def fit_bt_laplace(
+    wins: np.ndarray,
+    *,
+    ridge_lambda: float,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Fit the sum-to-zero ridge Bradley--Terry Laplace approximation."""
+    win_matrix = np.asarray(wins, dtype=np.float64)
+    if win_matrix.ndim != 2 or win_matrix.shape[0] != win_matrix.shape[1]:
+        raise ValueError("BT win counts must be a square matrix")
+    if not np.isfinite(ridge_lambda) or ridge_lambda <= 0:
+        raise ValueError("ridge_lambda must be positive and finite")
+
+    item_count = win_matrix.shape[0]
+    pairs = list(combinations(range(item_count), 2))
+    transform = np.vstack((np.eye(item_count - 1), -np.ones((1, item_count - 1))))
+    design = np.vstack([transform[left] - transform[right] for left, right in pairs])
+    pair_wins = np.array([win_matrix[left, right] for left, right in pairs])
+    trials = np.array([win_matrix[left, right] + win_matrix[right, left] for left, right in pairs])
+    beta = np.zeros(item_count - 1)
+    penalty = transform.T @ transform * ridge_lambda
+    for _ in range(100):
+        eta = design @ beta
+        probability = _sigmoid(eta)
+        weight = trials * probability * (1 - probability)
+        score = design.T @ (pair_wins - trials * probability) - penalty @ beta
+        information = design.T @ (design * weight[:, None]) + penalty
+        step = _solve(information, score)
+        next_beta = beta + step
+        if np.max(np.abs(next_beta - beta)) < 1e-9:
+            beta = next_beta
+            break
+        beta = next_beta
+
+    eta = design @ beta
+    probability = _sigmoid(eta)
+    weight = trials * probability * (1 - probability)
+    information = design.T @ (design * weight[:, None]) + penalty
+    covariance_beta = _inverse(information)
+    theta = transform @ beta
+    covariance = transform @ covariance_beta @ transform.T
+    return theta, (covariance + covariance.T) / 2
+
+
 class BTSetDisagreementModel(BaseModel):
     """Ridge-Laplace Bradley--Terry set-disagreement assignment.
 
@@ -458,36 +501,7 @@ class BTSetDisagreementModel(BaseModel):
         return np.random.default_rng(sequence)
 
     def _fit_bt_laplace(self) -> tuple[np.ndarray, np.ndarray]:
-        item_count = len(self.item_labels)
-        transform = np.vstack((np.eye(item_count - 1), -np.ones((1, item_count - 1))))
-        design = np.vstack([transform[left] - transform[right] for left, right in self.pairs])
-        wins = np.array([self.wins[left, right] for left, right in self.pairs])
-        trials = np.array(
-            [self.wins[left, right] + self.wins[right, left] for left, right in self.pairs]
-        )
-        beta = np.zeros(item_count - 1)
-        penalty = transform.T @ transform * self.ridge_lambda
-        for _ in range(100):
-            eta = design @ beta
-            probability = _sigmoid(eta)
-            weight = trials * probability * (1 - probability)
-            score = design.T @ (wins - trials * probability) - penalty @ beta
-            information = design.T @ (design * weight[:, None]) + penalty
-            step = _solve(information, score)
-            next_beta = beta + step
-            if np.max(np.abs(next_beta - beta)) < 1e-9:
-                beta = next_beta
-                break
-            beta = next_beta
-
-        eta = design @ beta
-        probability = _sigmoid(eta)
-        weight = trials * probability * (1 - probability)
-        information = design.T @ (design * weight[:, None]) + penalty
-        covariance_beta = _inverse(information)
-        theta = transform @ beta
-        covariance = transform @ covariance_beta @ transform.T
-        return theta, (covariance + covariance.T) / 2
+        return fit_bt_laplace(self.wins, ridge_lambda=self.ridge_lambda)
 
     def _posterior_rankings(
         self,

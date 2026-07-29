@@ -9,7 +9,7 @@ from typing import Any
 from onorm.normalization_base import Normalizer
 
 from designate.config.schema import ExperimentConfig
-from designate.db.base import DatabaseBackend
+from designate.db.base import DatabaseBackend, Predicate
 from designate.models.base import BaseModel
 from designate.models.serialization import deserialize_model
 from designate.preprocessing import (
@@ -214,7 +214,21 @@ class AssignmentService:
             # update (BWD) override assign_treatment directly; bandit models
             # use the default compute_treatment_probs → random.choices path.
             covariates_array = covariates_to_array(processed, self._feature_order)
-            result = self._model.assign_treatment(covariates_array)
+            if self._model.uses_assignment_index:
+                if self._model_version is None:
+                    raise RuntimeError("Indexed assignment requires a loaded model version")
+                assignment_index = self._db.count_participants(
+                    where={
+                        Predicate.MODEL_VERSION_EQUALS: self._model_version,
+                        Predicate.TREATMENT_IS_NOT_NULL: True,
+                    }
+                )
+                result = self._model.assign_treatment_at(
+                    covariates_array,
+                    assignment_index,
+                )
+            else:
+                result = self._model.assign_treatment(covariates_array)
             assignment_probs = self._model.last_assignment_probs
 
             # Extract the storable label from the typed result

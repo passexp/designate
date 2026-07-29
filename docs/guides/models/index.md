@@ -1,6 +1,7 @@
 # Choosing a Model
 
-Designate includes six assignment models. Use this guide to pick the right one for your experiment.
+Designate includes assignment models for ordinary, contextual, and pairwise
+experiments. Use this guide to pick the right one for your experiment.
 
 ## Comparison
 
@@ -9,6 +10,8 @@ Designate includes six assignment models. Use this guide to pick the right one f
 | [Fixed Probability](fixed-probability.md) | Never | — | No | No | Standard A/B tests, straightforward inference |
 | [Thompson Sampling](thompson-sampling.md) | Outcome time | `partial_fit` | Yes | No | Minimizing regret, quickly finding the best arm |
 | [Double Thompson Sampling](double-thompson-sampling.md) | Outcome time | `partial_fit` | Yes | No | Pairwise comparisons, relative preferences |
+| [BT Set-Disagreement](bt-set-disagreement.md) | Outcome time | observation replay | Yes | No | Batched pairwise ranking and top-set learning |
+| [Pairwise Rank Then Evaluate](pairwise-rank-then-evaluate.md) | Outcome time, then frozen | observation replay | Selection only | No | Adaptive selection followed by balanced held-out evaluation |
 | [Balancing Walk Design](bwd.md) | Assignment time | `assign_treatment` | No | Yes | Covariate balance and improved precision (clinical trials) |
 | [Linear Thompson Sampling](linear-thompson-sampling.md) | Outcome time | `partial_fit` | Yes | Yes | Personalised treatment based on participant covariates |
 | [Tsallis-INF](tsallis-inf.md) | Outcome time | `partial_fit` | Yes | No | Non-stationary or adversarial environments |
@@ -26,6 +29,11 @@ Use [Thompson Sampling](thompson-sampling.md). The model shifts probability towa
 
 **"I'm comparing alternatives through pairwise preferences."**
 Use [Double Thompson Sampling](double-thompson-sampling.md). Best when the outcome is naturally a comparison (A vs B) rather than an absolute score.
+
+For batched pairwise comparisons aimed at learning a top set, use
+[BT Set-Disagreement](bt-set-disagreement.md). When the design must freeze a
+ranking and switch to balanced non-adaptive evaluation, use
+[Pairwise Rank Then Evaluate](pairwise-rank-then-evaluate.md).
 
 **"I need balanced groups and better precision for treatment effect estimation."**
 Use [Balancing Walk Design](bwd.md). BWD actively maintains multivariate covariate balance, which improves the precision of treatment effect estimates compared to pure randomization — important when covariates vary in scale and you need comparable groups (e.g., clinical trials).
@@ -58,6 +66,7 @@ All models implement the `BaseModel` interface:
 class BaseModel(ABC):
     def train(self, covariates, treatments, responses=None, **kw): ...
     def compute_treatment_probs(self, processed_covariates) -> dict[str, float]: ...
+    def assign_treatment_at(self, covariates, assignment_index): ...
     def to_dict(self) -> dict: ...
     @classmethod
     def from_dict(cls, data) -> BaseModel: ...

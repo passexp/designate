@@ -228,6 +228,58 @@ class TestMonitorService:
         assert svc._batch_size == 50
         assert svc._retrain_threshold == 500
 
+    def test_final_observation_milestone_triggers_once_and_stops_updates(self, db):
+        cfg = ExperimentConfig(
+            experiment=ExperimentMetadata(name="test"),
+            covariates={},
+            treatments=TreatmentConfig(labels=["pair:1:2", "pair:1:3"]),
+            model=ModelConfig(
+                type=ModelType.BT_SET_DISAGREEMENT,
+                hyperparameters={
+                    "item_labels": ["R01", "R02", "R03"],
+                    "batch_size": 1,
+                },
+            ),
+            monitoring=MonitoringConfig(
+                batch_size=3,
+                retrain_threshold=20,
+                final_update_at=5,
+            ),
+        )
+        for index in range(3):
+            participant_id = f"old-{index}"
+            db.upsert_participant(participant_id, {"treatment": "unused"})
+            db.upsert_observation(
+                participant_id,
+                f"pair:{index}",
+                1,
+                datetime(2026, 1, 1, tzinfo=UTC),
+            )
+        db.insert_checkpoint(datetime(2026, 1, 2, tzinfo=UTC))
+        for index in range(2):
+            participant_id = f"new-{index}"
+            db.upsert_participant(participant_id, {"treatment": "unused"})
+            db.upsert_observation(
+                participant_id,
+                f"pair:{index}",
+                1,
+                datetime(2026, 1, 3, tzinfo=UTC),
+            )
+
+        svc = MonitorService(cfg, db)
+        assert svc.check_thresholds() == MonitorAction.BATCH_UPDATE
+
+        db.insert_checkpoint(datetime(2026, 1, 4, tzinfo=UTC))
+        participant_id = "after-final"
+        db.upsert_participant(participant_id, {"treatment": "unused"})
+        db.upsert_observation(
+            participant_id,
+            "pair:after",
+            1,
+            datetime(2026, 1, 5, tzinfo=UTC),
+        )
+        assert svc.check_thresholds() == MonitorAction.NONE
+
 
 @pytest.fixture()
 def ts_config() -> ExperimentConfig:

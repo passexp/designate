@@ -102,6 +102,7 @@ class BaseModel(ABC):
     supported_structures: ClassVar[frozenset[str]] = frozenset({"discrete"})
     update_semantics: ClassVar[UpdateSemantics] = UpdateSemantics.OUTCOME_TIME
     uses_observation_stream: ClassVar[bool] = False
+    uses_assignment_index: ClassVar[bool] = False
 
     def __init__(self):
         """Initialize the model with default metadata."""
@@ -266,6 +267,21 @@ class BaseModel(ABC):
         rng: np.random.Generator = getattr(self, "_rng", np.random.default_rng())
         label = treatments[int(rng.choice(len(treatments), p=weights / weights.sum()))]
         return DiscreteAssignment(label=label)
+
+    def assign_treatment_at(
+        self,
+        covariates: Covariates,
+        assignment_index: int,
+    ) -> AssignmentResult:
+        """Assign using a durable zero-based position within a model version.
+
+        Models with a prespecified sequence can set ``uses_assignment_index`` and
+        override this method. Other models retain their ordinary assignment
+        behavior.
+        """
+        if assignment_index < 0:
+            raise ValueError("assignment_index must be nonnegative")
+        return self.assign_treatment(covariates)
 
     @abstractmethod
     def to_dict(self) -> dict[str, Any]:

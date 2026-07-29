@@ -62,9 +62,7 @@ class MonitorService:
     ) -> None:
         self._config = config
         self._db = db
-        self._uses_observation_stream = get_model_class(
-            config.model.type
-        ).uses_observation_stream
+        self._uses_observation_stream = get_model_class(config.model.type).uses_observation_stream
         monitoring = config.monitoring
         self._batch_size = (
             batch_size
@@ -76,6 +74,7 @@ class MonitorService:
             if retrain_threshold is not None
             else (monitoring.retrain_threshold if monitoring else _DEFAULT_RETRAIN_THRESHOLD)
         )
+        self._final_update_at = monitoring.final_update_at if monitoring else None
 
     def check_thresholds(self) -> MonitorAction:
         """Check how many new response or observation units exist since checkpoint.
@@ -88,21 +87,48 @@ class MonitorService:
         last_checkpoint = self._db.get_latest_checkpoint()
 
         if self._uses_observation_stream:
+            total_count = self._db.count_observations()
+            checkpoint_count = (
+                self._db.count_observations(
+                    where={ObservationPredicate.RECORDED_BEFORE: last_checkpoint}
+                )
+                if last_checkpoint is not None
+                else 0
+            )
             where = (
                 {ObservationPredicate.RECORDED_AFTER: last_checkpoint}
                 if last_checkpoint is not None
                 else None
             )
             new_count = self._db.count_observations(where=where)
-        elif last_checkpoint is not None:
-            new_count = self._db.count_participants(
-                where={
-                    Predicate.RESPONSE_IS_NOT_NULL: True,
-                    Predicate.RESPONSE_TIME_AFTER: last_checkpoint,
-                }
-            )
         else:
-            new_count = self._db.count_participants(where={Predicate.RESPONSE_IS_NOT_NULL: True})
+            total_count = self._db.count_participants(where={Predicate.RESPONSE_IS_NOT_NULL: True})
+            checkpoint_count = (
+                self._db.count_participants(
+                    where={
+                        Predicate.RESPONSE_IS_NOT_NULL: True,
+                        Predicate.RESPONSE_TIME_BEFORE: last_checkpoint,
+                    }
+                )
+                if last_checkpoint is not None
+                else 0
+            )
+            new_count = (
+                self._db.count_participants(
+                    where={
+                        Predicate.RESPONSE_IS_NOT_NULL: True,
+                        Predicate.RESPONSE_TIME_AFTER: last_checkpoint,
+                    }
+                )
+                if last_checkpoint is not None
+                else total_count
+            )
+
+        if self._final_update_at is not None:
+            if checkpoint_count >= self._final_update_at:
+                return MonitorAction.NONE
+            if total_count >= self._final_update_at:
+                return MonitorAction.BATCH_UPDATE
 
         if new_count >= self._retrain_threshold:
             return MonitorAction.FULL_RETRAIN
