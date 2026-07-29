@@ -31,6 +31,8 @@ class Predicate(StrEnum):
     RESPONSE_TIME_AFTER = "response_time_after"
     CREATED_BEFORE = "created_before"
     CREATED_AFTER = "created_after"
+    MODEL_VERSION_EQUALS = "model_version_equals"
+    TREATMENT_IS_NOT_NULL = "treatment_is_not_null"
 
 
 class ObservationPredicate(StrEnum):
@@ -317,9 +319,7 @@ class DatabaseBackend(ABC):
         expressions = self._observation_select_expressions(fields)
         ph = self._dialect.placeholder
         row = self._conn.execute(
-            "SELECT "
-            + ", ".join(expressions)
-            + " FROM observations AS o "
+            "SELECT " + ", ".join(expressions) + " FROM observations AS o "
             "JOIN participants AS p ON p.participant_id = o.participant_id "
             f"WHERE o.participant_id = {ph} AND o.observation_id = {ph}",
             (participant_id, observation_id),
@@ -344,9 +344,7 @@ class DatabaseBackend(ABC):
             )
         expressions = self._observation_select_expressions(fields)
         sql = (
-            "SELECT "
-            + ", ".join(expressions)
-            + " FROM observations AS o "
+            "SELECT " + ", ".join(expressions) + " FROM observations AS o "
             "JOIN participants AS p ON p.participant_id = o.participant_id"
         )
         params: list[Any] = []
@@ -422,6 +420,8 @@ class DatabaseBackend(ABC):
         for key, value in predicates.items():
             if key == Predicate.RESPONSE_IS_NOT_NULL and value:
                 clauses.append("response IS NOT NULL")
+            elif key == Predicate.TREATMENT_IS_NOT_NULL and value:
+                clauses.append("treatment IS NOT NULL")
             elif key in _PREDICATE_COLUMNS:
                 clauses.append(f"{_PREDICATE_COLUMNS[key]} {d.placeholder}")
                 bound = (
@@ -511,6 +511,7 @@ _PREDICATE_COLUMNS: dict[Predicate, str] = {
     Predicate.RESPONSE_TIME_AFTER: "response_time >",
     Predicate.CREATED_BEFORE: "created_at <",
     Predicate.CREATED_AFTER: "created_at >",
+    Predicate.MODEL_VERSION_EQUALS: "model_version =",
 }
 
 

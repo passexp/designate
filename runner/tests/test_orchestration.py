@@ -6,6 +6,7 @@ import asyncio
 import tempfile
 from collections.abc import Generator
 from datetime import UTC, datetime
+from itertools import combinations
 from pathlib import Path
 
 import pytest
@@ -21,8 +22,10 @@ from designate.config.schema import (
 )
 from designate.db.sqlite import SQLiteBackend
 from designate.models import ModelType
+from designate.models.bt_set_disagreement import decode_batch_assignment
 from designate.models.fixed import FixedProbabilityModel
-from designate.models.serialization import serialize_model
+from designate.models.pairwise_rank_then_evaluate import PairwiseRankThenEvaluateModel
+from designate.models.serialization import deserialize_model, serialize_model
 from designate.storage.memory import MemoryStorage
 from designate.types import DiscreteAssignment
 from runner.config import RuntimeConfig
@@ -258,6 +261,97 @@ class TestAsyncOrchestrator:
         try:
             assert restarted.model_version != "v20260101T000000"
             assert len(storage.list_versions()) == 2
+        finally:
+            await restarted.stop()
+
+    @pytest.mark.asyncio()
+    async def test_final_observation_milestone_switches_to_balanced_evaluation(
+        self, runtime_config, db, storage
+    ):
+        item_labels = ["R01", "R02", "R03", "R04"]
+        pair_ids = [
+            f"pair:{left + 1}:{right + 1}"
+            for left, right in combinations(range(len(item_labels)), 2)
+        ]
+        hyperparameters = {
+            "item_labels": item_labels,
+            "batch_size": 3,
+            "n_mc": 20,
+            "initial_uniform_tasks": 0,
+            "transition_after_observations": 6,
+            "selected_count": 2,
+            "challenger_count": 2,
+            "seed": 8217,
+        }
+        config = ExperimentConfig(
+            experiment=ExperimentMetadata(name="pairwise-transition"),
+            covariates={},
+            treatments=TreatmentConfig(labels=pair_ids),
+            model=ModelConfig(
+                type=ModelType.PAIRWISE_RANK_THEN_EVALUATE,
+                hyperparameters=hyperparameters,
+            ),
+            monitoring=MonitoringConfig(
+                batch_size=4,
+                retrain_threshold=20,
+                final_update_at=6,
+                update_mode=MonitoringUpdateMode.RESPONSE_BARRIER,
+            ),
+        )
+        initial = PairwiseRankThenEvaluateModel(**hyperparameters)
+        storage.save_model("v20260101T000000", serialize_model(initial))
+        runtime = RuntimeConfig(
+            config_path=runtime_config.config_path,
+            monitor_poll_interval=runtime_config.monitor_poll_interval,
+            model_refresh_interval=runtime_config.model_refresh_interval,
+        )
+        orchestrator = AsyncOrchestrator(runtime, config, db, storage)
+        await orchestrator.start()
+        try:
+            for participant_id in ("selection-1", "selection-2"):
+                assignment = await orchestrator.submit_and_assign(participant_id, {})
+                batch = decode_batch_assignment(assignment.label)
+                for pair_id in batch.pair_ids:
+                    await orchestrator.record_observations(
+                        participant_id,
+                        [(pair_id, 1)],
+                        datetime.now(UTC),
+                    )
+
+            final_version = orchestrator.model_version
+            assert len(storage.list_versions()) == 3
+            frozen = deserialize_model(storage.load_model(final_version))
+            assert isinstance(frozen, PairwiseRankThenEvaluateModel)
+            assert frozen.phase == "evaluation"
+
+            third_assignment = await orchestrator.submit_and_assign("evaluation-1", {})
+            third = decode_batch_assignment(third_assignment.label)
+            for pair_id in third.pair_ids:
+                await orchestrator.record_observations(
+                    "evaluation-1",
+                    [(pair_id, 1)],
+                    datetime.now(UTC),
+                )
+            assert orchestrator.model_version == final_version
+        finally:
+            await orchestrator.stop()
+
+        restarted = AsyncOrchestrator(runtime, config, db, storage)
+        await restarted.start()
+        try:
+            fourth_assignment = await restarted.submit_and_assign("evaluation-2", {})
+            fourth = decode_batch_assignment(fourth_assignment.label)
+            finalists = frozen.frozen_ranking[:2]
+            internal_pair = frozen._pair_id(*finalists)
+            expected_crossing = {
+                frozen._pair_id(finalist, challenger)
+                for finalist in frozen.frozen_ranking[:2]
+                for challenger in frozen.frozen_ranking[2:4]
+            }
+            assert (
+                set(third.pair_ids) - {internal_pair} | (set(fourth.pair_ids) - {internal_pair})
+                == expected_crossing
+            )
         finally:
             await restarted.stop()
 

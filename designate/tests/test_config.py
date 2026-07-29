@@ -414,6 +414,7 @@ def test_monitoring_defaults():
     assert mc.batch_size == 50
     assert mc.retrain_threshold == 500
     assert mc.update_mode == MonitoringUpdateMode.POLLING
+    assert mc.final_update_at is None
 
 
 def test_monitoring_custom_values():
@@ -421,10 +422,12 @@ def test_monitoring_custom_values():
         batch_size=10,
         retrain_threshold=100,
         update_mode=MonitoringUpdateMode.RESPONSE_BARRIER,
+        final_update_at=95,
     )
     assert mc.batch_size == 10
     assert mc.retrain_threshold == 100
     assert mc.update_mode == MonitoringUpdateMode.RESPONSE_BARRIER
+    assert mc.final_update_at == 95
 
 
 def test_monitoring_retrain_must_exceed_batch():

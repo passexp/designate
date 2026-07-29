@@ -620,16 +620,22 @@ Threshold resolution (highest priority first):
 `check_thresholds() → MonitorAction` (import: `from designate.services import MonitorAction`):
 
 1. Gets the latest checkpoint timestamp from the database.
-2. Counts participants with responses since that checkpoint (or all responses if no checkpoint exists).
+2. Counts participant responses, or independent observations for an
+   observation-stream model, since that checkpoint.
 3. Returns a `MonitorAction`:
 
 | Condition | Action |
 |-----------|--------|
+| Final cumulative milestone reached, but not yet checkpointed | `BATCH_UPDATE` |
+| Final cumulative milestone already checkpointed | `NONE` |
 | `count >= retrain_threshold` | `FULL_RETRAIN` |
 | `count >= batch_size` | `BATCH_UPDATE` |
 | Otherwise | `NONE` |
 
-The retrain threshold takes priority — if both are met, only `FULL_RETRAIN` is returned.
+The optional `monitoring.final_update_at` milestone takes priority over the
+ordinary cadence. It forces one final update and then disables later
+threshold-triggered updates. Without a final milestone, the retrain threshold
+takes priority.
 
 ### AsyncOrchestrator
 

@@ -73,6 +73,8 @@ Models implement the `BaseModel` interface. See [Choosing a Model](../guides/mod
 | `BWDModel` | `bwd` | Covariate-adaptive assignment via Balancing Walk Design |
 | `TsallisInfModel` | `tsallis_inf` | Adversarial bandit with Tsallis-1/2 entropy regularization |
 | `LinearThompsonSamplingModel` | `linear_thompson_sampling` | Contextual bandit with per-arm Bayesian linear regression |
+| `BTSetDisagreementModel` | `bt_set_disagreement` | Batched pairwise ranking with posterior set disagreement |
+| `PairwiseRankThenEvaluateModel` | `pairwise_rank_then_evaluate` | Adaptive pairwise selection followed by frozen balanced evaluation |
 
 Custom models can be registered via `register_model(ModelType("name"), MyModelClass)`.
 

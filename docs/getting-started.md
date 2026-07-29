@@ -235,7 +235,7 @@ Designate runs in two ways: as a **Python library** (everything in-process, no s
 
 - [End-to-End Experiment](examples/end-to-end.ipynb) — the full lifecycle: assign, collect outcomes, retrain, analyze
 - [Examples](examples/index.md) — runnable notebooks organized by task
-- [Choosing a Model](guides/models/index.md) — compare the six assignment models
+- [Choosing a Model](guides/models/index.md) — compare the built-in assignment models
 - [Configuring Experiments](guides/configuration.md) — annotated config examples
 - [Deployment](guides/deployment.md) — Docker, PostgreSQL, and production setup
 - [REST API Reference](reference/rest-api.md) — full endpoint documentation

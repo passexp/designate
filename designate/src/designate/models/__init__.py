@@ -10,6 +10,7 @@ from designate.models.dts import DoubleThompsonSamplingModel
 from designate.models.fixed import FixedProbabilityModel
 from designate.models.linear_thompson_sampling import LinearThompsonSamplingModel
 from designate.models.mixins import BootstrapTSMixin, EpsGreedyMixin, JoblibMixin
+from designate.models.pairwise_rank_then_evaluate import PairwiseRankThenEvaluateModel
 from designate.models.serialization import deserialize_model, peek_envelope, serialize_model
 from designate.models.thompson_sampling import ThompsonSamplingModel
 from designate.models.tsallis_inf import TsallisInfModel
@@ -25,6 +26,7 @@ class ModelType(StrEnum):
     TSALLIS_INF = "tsallis_inf"
     LINEAR_THOMPSON_SAMPLING = "linear_thompson_sampling"
     BT_SET_DISAGREEMENT = "bt_set_disagreement"
+    PAIRWISE_RANK_THEN_EVALUATE = "pairwise_rank_then_evaluate"
 
 
 _MODEL_REGISTRY: dict[ModelType, type[BaseModel]] = {
@@ -35,6 +37,7 @@ _MODEL_REGISTRY: dict[ModelType, type[BaseModel]] = {
     ModelType.TSALLIS_INF: TsallisInfModel,
     ModelType.LINEAR_THOMPSON_SAMPLING: LinearThompsonSamplingModel,
     ModelType.BT_SET_DISAGREEMENT: BTSetDisagreementModel,
+    ModelType.PAIRWISE_RANK_THEN_EVALUATE: PairwiseRankThenEvaluateModel,
 }
 
 # Mapping from class name (as written by to_dict) to concrete class.
@@ -46,6 +49,7 @@ _CLASS_REGISTRY: dict[str, type[BaseModel]] = {
     "TsallisInfModel": TsallisInfModel,
     "LinearThompsonSamplingModel": LinearThompsonSamplingModel,
     "BTSetDisagreementModel": BTSetDisagreementModel,
+    "PairwiseRankThenEvaluateModel": PairwiseRankThenEvaluateModel,
 }
 
 
@@ -114,6 +118,7 @@ __all__ = [
     "LinearThompsonSamplingModel",
     "ModelMetadata",
     "ModelType",
+    "PairwiseRankThenEvaluateModel",
     "ThompsonSamplingModel",
     "TsallisInfModel",
     "UpdateSemantics",
