@@ -335,7 +335,7 @@ class MyJsonModel(EpsGreedyMixin, BaseModel):
 
 ## Registration
 
-Custom models must be registered to be used in config-driven experiments or deserialized from storage:
+Register a custom model so that saved artifacts can be restored from storage:
 
 ```python
 from designate.models import register_model
@@ -343,15 +343,38 @@ from designate.models import register_model
 register_model("my_model", MyModel)
 ```
 
-After registration, the model can be referenced in experiment config:
+`register_model` writes two entries: the name into the model-type registry, and `MyModel.__name__`
+into the class registry that `model_from_dict` uses when deserializing. The second is what makes
+round-tripping a custom model through `StorageBackend` work.
 
-```yaml
-model:
-  type: my_model
-  hyperparameters:
-    epsilon: 0.1
-    n_estimators: 200
-```
+!!! warning "Custom types cannot be named in a config file"
+
+    `ModelConfig.type` is typed as the `ModelType` enum, which is closed over the six built-in
+    models. `register_model` does not extend it — the call succeeds at runtime, but loading a config
+    with `type: my_model` fails Pydantic validation:
+
+    ```
+    Input should be 'fixed_probability', 'double_thompson_sampling', 'thompson_sampling',
+    'bwd', 'tsallis_inf' or 'linear_thompson_sampling'
+    ```
+
+    So the YAML below does **not** work, and neither does running a custom model under the FastAPI
+    runner, which builds its model from `config.model.type`:
+
+    ```yaml
+    # Not supported — fails config validation
+    model:
+      type: my_model
+      hyperparameters:
+        epsilon: 0.1
+        n_estimators: 200
+    ```
+
+    What does work today: constructing your model directly in Python, driving it through the service
+    layer yourself, and persisting/restoring it via `serialize_model` / `deserialize_model` after
+    calling `register_model`. Adding a genuinely config-selectable model requires editing the
+    `ModelType` enum in `designate/src/designate/models/__init__.py` — that is,
+    [adding a built-in](#adding-a-built-in-model), not registering an external one.
 
 ## Covariate Data Format
 
@@ -416,6 +439,8 @@ class BaseModel(ABC):
 
 **`partial_fit(covariates, treatment, response=None)`** — Online learning entry point for a single observation. Covariates are a 1-D `np.ndarray`. The default raises `NotImplementedError`. Models that are naturally online (Thompson Sampling, BWD) should override this. `ModelUpdateService` catches `NotImplementedError` and falls back to full retrain automatically.
 
+A model that needs the propensity under which the treatment was assigned (e.g. `TsallisInfModel`, which importance-weights by it) sets the class variable `uses_logged_propensity = True` and accepts a fourth argument, `propensity: float | None = None`. `ModelUpdateService` then selects the persisted `assignment_probs` column, replays in `created_at` order, and passes the factual probability of the assigned arm as `propensity=` (`None` for rows with no recorded probability). Models that leave `uses_logged_propensity = False` are never called with that argument.
+
 **`assign_treatment(covariates) → AssignmentResult`** — The default implementation calls `compute_treatment_probs` and samples from the distribution. Models where assignment is inseparable from state update (e.g., BWD's random walk) should override `assign_treatment` to combine sampling with state update. BWD also provides a read-only `compute_treatment_probs` for inspection without mutating walk state.
 
 #### Class Variables
@@ -430,7 +455,7 @@ class BaseModel(ABC):
 |-------|---------|---------------|----------------------|
 | `STATIC` | Never updates | N/A | N/A |
 | `ASSIGNMENT_TIME` | Updates in `assign_treatment()` | `created_at` | Yes |
-| `OUTCOME_TIME` | Updates in `partial_fit()` | `response_time` | No |
+| `OUTCOME_TIME` | Updates in `partial_fit()` | `response_time` (`created_at` when `uses_logged_propensity`) | No |
 
 Defaults to `OUTCOME_TIME`. Models that update state during assignment (like BWD) must override to `ASSIGNMENT_TIME`. Static models (like FixedProbability) should set `STATIC`.
 

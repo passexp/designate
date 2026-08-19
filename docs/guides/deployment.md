@@ -3,6 +3,39 @@
 This guide covers the full process of deploying the designate runner — from
 provisioning infrastructure through to a running production service.
 
+!!! danger "The runner has no security boundary of its own — you must supply one"
+
+    Designate's runner is an **unauthenticated internal service**. Before exposing it to anything, be
+    explicit about what it does not do:
+
+    - **No authentication.** There is no API key, token, session, or credential check on any
+      endpoint. Every route is open to anyone who can reach the port.
+    - **No authorization.** There are no roles or scopes. Any caller who can assign a treatment can
+      also read participant data, trigger a retrain via `POST /train`, and read the full experiment
+      config from `GET /schema`.
+    - **No rate limiting.** Nothing bounds request volume from a single client. `POST /train` is
+      expensive and can be called in a loop.
+
+    Treat reaching the runner's port as equivalent to full control of the experiment. Deploy it on a
+    private network and put authentication, authorization, and rate limiting in a reverse proxy or
+    gateway in front of it. Do not bind it to a public interface.
+
+    Provide the same protection for the database port: DoltgreSQL in the shipped Compose file has no
+    password set.
+
+!!! warning "Beta operational limitations"
+
+    Beyond the security boundary, the following are not covered and are your responsibility:
+
+    | Area | Status |
+    |------|--------|
+    | Multiple runner replicas | Not safe — see [Scaling](#scaling-and-replicas) |
+    | Backup and restore | Manual `pg_dump` only; no tested restore procedure |
+    | Rollback | No supported procedure for reverting a model version |
+    | Schema migrations | No migration tooling; schema changes are manual |
+    | Model-artifact/database consistency | Not transactional across the two stores |
+    | Health checks | Do not verify model readiness — see [Monitoring](#monitoring) |
+
 !!! note "DevOps experience expected"
     This guide assumes you can provision a server, point DNS, and read Docker
     logs. That is the expected experience for the beta; easier deployment
@@ -61,8 +94,31 @@ Set these in your `.env` file. See [Environment Variables](../reference/environm
 Required:
 - `DESIGNATE_CONFIG` — path to experiment config (inside container: `/app/config/experiment.yaml`)
 
-!!! warning "Database Authentication"
-    DoltgreSQL runs without authentication by default.  For production deployments, set `DOLT_PASSWORD` in `.env` and configure DoltgreSQL to require it.  Without a password, any process that can reach port 5432 on the database container has full read/write access to experiment data.
+!!! warning "Database authentication is not configured for you"
+    DoltgreSQL runs without authentication. Any process that can reach port 5432 on the database
+    container has full read/write access to experiment data.
+
+    Setting `DOLT_PASSWORD` in `.env` is **not sufficient on its own**. That variable is only
+    interpolated into the runner's `DATABASE_URL`; the shipped `doltgresql` service sets
+    `DOLTGRES_DB` and nothing else, so the database itself never starts requiring a password. You
+    must configure DoltgreSQL to demand one as well, and until you do, the only real protection is
+    keeping port 5432 off any reachable network.
+
+!!! warning "`DATABASE_URL` in `.env` is silently ignored"
+    `runner/docker-compose.yml` sets `DATABASE_URL` under the `environment:` key. Compose gives
+    `environment:` precedence over `env_file:`, so setting `DATABASE_URL` in `.env` has **no effect**
+    — the container always receives the `dolt://...@doltgresql:5432/designate` value from the compose
+    file.
+
+    This matters for [Using a Managed PostgreSQL](#using-a-managed-postgresql) below, where you must
+    edit or override the compose file rather than `.env`. The same `DATABASE_URL` line appears in
+    `analysis/docker-compose.yml` and behaves the same way.
+
+    Verify what the container actually got:
+
+    ```bash
+    docker compose exec runner printenv DATABASE_URL
+    ```
 
 ### Experiment Config
 
@@ -300,11 +356,17 @@ with Docker installed.
 
 To use an external PostgreSQL instance without Dolt versioning (e.g., AWS RDS, Cloud SQL, Supabase):
 
-1. Remove the `doltgresql` service from `docker-compose.yml` or override it.
-2. Set `DATABASE_URL` directly in `.env`:
+1. Remove the `doltgresql` service from `docker-compose.yml`, along with the runner's `depends_on`
+   block that waits for it.
+2. Change `DATABASE_URL` in the `environment:` block of `docker-compose.yml` — **not** in `.env`,
+   which the compose file overrides:
+   ```yaml
+   runner:
+     environment:
+       DATABASE_URL: postgresql://user:password@your-host:5432/designate
    ```
-   DATABASE_URL=postgresql://user:password@your-host:5432/designate
-   ```
+   Alternatively delete the `DATABASE_URL` line from `environment:` entirely, after which the value
+   in `.env` takes effect.
 3. Apply the schema manually:
    ```bash
    psql $DATABASE_URL < database/01-init-schema.sql
@@ -357,6 +419,23 @@ docker compose exec doltgresql pg_dump -U postgres designate > backup.sql
 docker compose cp runner:/data/model_storage ./model_storage_backup
 ```
 
+!!! warning "These two backups are not consistent with each other"
+    Participant data lives in the database and model artifacts live on a volume, with no transaction
+    spanning them. A backup taken while the runner is serving traffic can capture a checkpoint whose
+    model artifact is missing, or an artifact for a checkpoint the database does not have.
+
+    Designate ships no restore procedure and no rollback command. Before relying on these backups:
+
+    1. Stop the runner (`docker compose stop runner`) before taking both snapshots, so the pair is
+       consistent.
+    2. Test the restore path end to end on a scratch environment. An untested backup is not a backup.
+    3. To revert to an earlier model, stop the runner and remove the newer artifacts from
+       `STORAGE_PATH` — the runner loads the latest version present. There is no supported command
+       for this, and the database checkpoint rows will still reference the removed versions.
+
+    There is also no schema migration tooling. Upgrades that change the database schema require
+    manual `ALTER` statements against `database/01-init-schema.sql`.
+
 ## Monitoring
 
 ### Health Endpoint
@@ -367,8 +446,42 @@ curl http://localhost:8000/health
 ```
 
 Status values:
-- `healthy` — database connected, model loaded
-- `degraded` — database check failed
+- `healthy` — the database health check passed
+- `degraded` — the database health check failed (returned as HTTP 503)
+
+!!! warning "`healthy` does not mean the runner can assign"
+    The check tests the database connection only. `model_version` is reported but not validated: if
+    no model has loaded, the endpoint still returns `healthy` with `"model_version": null`, and
+    assignment requests will fail.
+
+    If you use `/health` as a load-balancer or orchestrator probe, also assert that `model_version`
+    is non-null, or the platform will route traffic to a runner that cannot serve it:
+
+    ```bash
+    curl -sf http://localhost:8000/health | jq -e '.model_version != null' > /dev/null
+    ```
+
+## Scaling and Replicas
+
+!!! danger "Run one runner replica per experiment"
+    The runner keeps state in-process that is not shared across replicas — most importantly the
+    normalizer state that `AssignmentService` updates on every assignment. Two replicas normalize the
+    same covariate stream against divergent running statistics, so identical participants can receive
+    different assignment probabilities depending on which replica served them, and the logged
+    propensities become inconsistent with each other.
+
+    `MODEL_REFRESH_INTERVAL` lets replicas pick up new model artifacts from shared storage, but that
+    only synchronizes serialized models — not normalizer state, and not the monitor loop, which will
+    run independently on every replica and can trigger concurrent conflicting updates.
+
+    Scale vertically (`MAX_WORKERS`, larger instance) rather than horizontally until this is
+    addressed.
+
+!!! warning "One experiment per runner and storage namespace"
+    A runner is bound to a single `DESIGNATE_CONFIG`, and models are stored by version timestamp with
+    no experiment identifier. Pointing two runners with different experiment configs at the same
+    `STORAGE_PATH` or database causes them to load each other's model artifacts. Give every
+    experiment its own database and storage volume.
 
 ### Metrics Endpoint
 

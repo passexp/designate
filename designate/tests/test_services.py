@@ -21,6 +21,7 @@ from designate.db.sqlite import SQLiteBackend
 from designate.models import ModelType
 from designate.models.fixed import FixedProbabilityModel
 from designate.models.serialization import deserialize_model, serialize_model
+from designate.models.tsallis_inf import TsallisInfModel
 from designate.services.assignment import AssignmentService
 from designate.services.model_update import ModelUpdateService
 from designate.services.monitor import MonitorAction, MonitorService
@@ -426,6 +427,124 @@ class TestModelUpdateServiceBWD:
         version = svc.batch_update()
         assert version.startswith("v")
         assert storage.get_latest_version() == version
+
+
+@pytest.fixture()
+def tsallis_config() -> ExperimentConfig:
+    """Tsallis-INF config — an outcome-time model that uses logged propensities."""
+    return ExperimentConfig(
+        experiment=ExperimentMetadata(name="tsallis-test"),
+        covariates={
+            "age": CovariateConfig(type=CovariateType.NUMERIC),
+        },
+        treatments=TreatmentConfig(labels=["A", "B"]),
+        model=ModelConfig(
+            type=ModelType.TSALLIS_INF,
+            hyperparameters={
+                "treatment_labels": ["A", "B"],
+                "outcome_mode": "loss",
+                "seed": 42,
+            },
+        ),
+    )
+
+
+class TestModelUpdateServiceLoggedPropensity:
+    """ModelUpdateService must pass persisted assignment_probs through."""
+
+    @staticmethod
+    def _insert(db, pid, treatment, response, probs, created_at, response_time):
+        fields = {
+            "processed_data": {"age": 30.0},
+            "treatment": treatment,
+            "response": str(response),
+            "created_at": created_at,
+            "response_time": response_time,
+        }
+        if probs is not None:
+            fields["assignment_probs"] = probs
+        db.upsert_participant(pid, fields)
+
+    def test_train_uses_logged_propensities(self, tsallis_config, db, storage):
+        # Both units were assigned under p = 0.25 for their arm; with loss mode
+        # the importance-weighted losses are response / 0.25.
+        self._insert(
+            db,
+            "p0",
+            "A",
+            0.0,
+            {"A": 0.25, "B": 0.75},
+            "2025-01-01T00:00:00.000Z",
+            "2026-01-01T00:00:00.000Z",
+        )
+        self._insert(
+            db,
+            "p1",
+            "B",
+            1.0,
+            {"A": 0.75, "B": 0.25},
+            "2025-01-02T00:00:00.000Z",
+            "2026-01-02T00:00:00.000Z",
+        )
+
+        svc = ModelUpdateService(tsallis_config, db, storage)
+        version = svc.train()
+        model = deserialize_model(storage.load_model(version))
+        assert isinstance(model, TsallisInfModel)
+
+        assert model.cumulative_losses["A"] == pytest.approx(0.0)
+        assert model.cumulative_losses["B"] == pytest.approx(4.0)
+
+    def test_train_without_logged_probs_falls_back(self, tsallis_config, db, storage):
+        """Legacy rows with no assignment_probs reconstruct the probability."""
+        self._insert(
+            db,
+            "p0",
+            "B",
+            1.0,
+            None,
+            "2025-01-01T00:00:00.000Z",
+            "2026-01-01T00:00:00.000Z",
+        )
+
+        svc = ModelUpdateService(tsallis_config, db, storage)
+        model = deserialize_model(storage.load_model(svc.train()))
+        assert isinstance(model, TsallisInfModel)
+        # Reconstructed p = 0.5 for the first round with K = 2.
+        assert model.cumulative_losses["B"] == pytest.approx(2.0)
+
+    def test_batch_update_uses_logged_propensities(self, tsallis_config, db, storage):
+        import time
+
+        self._insert(
+            db,
+            "p0",
+            "A",
+            0.0,
+            {"A": 0.5, "B": 0.5},
+            "2025-01-01T00:00:00.000Z",
+            "2025-01-01T00:00:00.000Z",
+        )
+        svc = ModelUpdateService(tsallis_config, db, storage)
+        v1 = svc.train()
+        time.sleep(1.1)
+
+        now = datetime.now(UTC).isoformat()
+        self._insert(db, "p1", "B", 1.0, {"A": 0.9, "B": 0.1}, now, now)
+
+        # Fail loudly if the incremental path silently falls back to a retrain.
+        def _no_retrain() -> str:
+            raise AssertionError("batch_update fell back to a full retrain")
+
+        svc.train = _no_retrain  # type: ignore[method-assign]
+        v2 = svc.batch_update()
+        assert v2 != v1
+
+        model = deserialize_model(storage.load_model(v2))
+        assert isinstance(model, TsallisInfModel)
+        # Incremental update weighted the new observation by the logged 0.1.
+        assert model.cumulative_losses["B"] == pytest.approx(10.0)
+        assert model.t == 2
 
 
 class TestModelUpdateServiceStatic:

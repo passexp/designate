@@ -176,7 +176,7 @@ treatments:
 
 At least two labels are required. Labels are strings used throughout the system to identify treatment arms.
 
-### Factorial
+### Factorial (reserved — not supported)
 
 ```yaml
 treatments:
@@ -188,7 +188,22 @@ treatments:
 
 Each factor must have at least two levels. The treatment space is the Cartesian product of all factor levels.
 
-### Continuous
+!!! warning "Validated but not usable"
+
+    No assignment model accepts factorial treatments. The `Experiment` API raises `TypeError`
+    (`Model requires discrete treatment labels`) from `_discrete_labels`, and every model's
+    `treatment_labels` hyperparameter is a flat list of strings. Use `structure: discrete` with the
+    Cartesian product written out as explicit labels instead:
+
+    ```yaml
+    treatments:
+      labels: ["low_morning", "low_evening", "high_morning", "high_evening"]
+    ```
+
+    You lose the factor structure, so any factor-level analysis has to be done by parsing labels
+    yourself downstream.
+
+### Continuous (reserved — not supported)
 
 ```yaml
 treatments:
@@ -198,6 +213,11 @@ treatments:
 ```
 
 `range` specifies the `[min, max]` interval. `name` defaults to `"treatment"`.
+
+!!! warning "Validated but not usable"
+
+    All assignment models are finite-armed and assign one label from a discrete set. Continuous
+    treatments are rejected on the same path as factorial ones. Discretize the range into arms.
 
 ## Outcome
 
@@ -234,12 +254,15 @@ model:
 
 ### `thompson_sampling`
 
-Standard Thompson Sampling with Beta-Binomial posteriors. Adapts assignment probabilities based on observed outcomes.
+Monte Carlo probability matching over per-arm Beta posteriors. Adapts assignment probabilities based
+on observed outcomes. See [Thompson Sampling](../guides/models/thompson-sampling.md) for what the
+continuous-outcome update does and does not guarantee.
 
 ```yaml
 model:
   type: thompson_sampling
   hyperparameters:
+    treatment_labels: ["Control", "Treatment"]   # required via config
     prior_alpha: 1.0    # Beta prior shape (default 1.0)
     prior_beta: 1.0     # Beta prior shape (default 1.0)
     outcome_min: 0.0    # For rescaling continuous outcomes (default 0.0)
@@ -249,7 +272,7 @@ model:
 
 Continuous outcomes are rescaled to [0, 1] using `(y - outcome_min) / (outcome_max - outcome_min)`.
 
-### `double_thompson_sampling`
+### `double_thompson_sampling` (experimental)
 
 Dueling bandits via pairwise comparisons. Maintains Beta posteriors over win/loss ratios between treatment pairs.
 
@@ -262,6 +285,14 @@ model:
     seed: 42        # Optional random seed
 ```
 
+!!! danger "Cannot be configured for a live experiment"
+
+    There is no `treatment_labels` hyperparameter. A DTS model built from config alone has an empty
+    arm set and cannot assign any label from `treatments.labels`; arms are only ever populated by
+    `train()` reading historical treatment data. DTS also requires pairwise preference feedback that
+    the service does not collect. See
+    [Double Thompson Sampling](../guides/models/double-thompson-sampling.md).
+
 ### `bwd`
 
 Balancing Walk Design for covariate-adaptive treatment assignment. See [BWD](../guides/models/bwd.md) for details.
@@ -270,7 +301,8 @@ Balancing Walk Design for covariate-adaptive treatment assignment. See [BWD](../
 model:
   type: bwd
   hyperparameters:
-    D: 3              # Covariate dimension (required)
+    treatment_labels: ["Control", "Treatment"]   # required
+    D: 3              # Processed feature count, excluding intercept (required)
     delta: 0.05       # Imbalance tolerance (default 0.05)
     q: 0.5            # Target assignment probability (default 0.5)
     intercept: true   # Add intercept term (default true)
@@ -278,6 +310,11 @@ model:
     seed: 42          # Optional random seed
     initial_N: 128    # Initial horizon (default 128)
 ```
+
+`D` counts processed features, not config covariates: one-hot categoricals expand to one column per
+allowed value and hashed categoricals to `n_features_out` columns. Compute it with
+`len(get_feature_order(config))` from `designate.preprocessing`. Exclude the intercept; the model adds
+it when `intercept: true`.
 
 ### `tsallis_inf`
 
@@ -287,6 +324,7 @@ Adversarial bandit using Tsallis-1/2 entropy regularization. See [Tsallis-INF](.
 model:
   type: tsallis_inf
   hyperparameters:
+    treatment_labels: ["Control", "Treatment"]   # required
     outcome_mode: reward    # "reward" or "loss" (default "reward")
     outcome_min: 0.0        # For rescaling outcomes (default 0.0)
     outcome_max: 1.0        # For rescaling outcomes (default 1.0)
@@ -301,6 +339,8 @@ Contextual bandit with per-arm Bayesian linear regression. See [Linear Thompson 
 model:
   type: linear_thompson_sampling
   hyperparameters:
+    treatment_labels: ["Control", "Treatment"]   # required
+    D: 3               # Processed feature count, excluding intercept (required)
     alpha: 1.0         # Exploration parameter (default 1.0)
     lam: 1.0           # Ridge regularization (default 1.0)
     intercept: true    # Add bias term (default true)
@@ -310,15 +350,38 @@ model:
     seed: 42           # Optional random seed
 ```
 
-## Balancer
-
-Optional. Configures a covariate-adaptive balancer.
+## Balancer (reserved — not consumed)
 
 ```yaml
 balancer:
   type: string       # Balancer type
   params: {}         # Balancer-specific parameters
 ```
+
+!!! warning "Validated but ignored"
+
+    The `balancer` block is accepted by the schema and then never read. No service, model, or runner
+    code path consumes it, so setting it has no effect on assignment. For covariate-adaptive
+    assignment, use the [`bwd`](#bwd) model instead.
+
+## Reserved and unsupported configuration
+
+The schema accepts more than the runtime implements. These fields validate successfully and then
+either raise later or do nothing:
+
+| Field | Status | Use instead |
+|-------|--------|-------------|
+| `treatments.structure: factorial` | Rejected by every model | Discrete labels for the Cartesian product |
+| `treatments.structure: continuous` | Rejected by every model | Discretized arms |
+| `balancer` | Never read | The `bwd` model |
+| `model.type` outside the built-in list | Rejected by the `ModelType` enum | No supported extension point — see [Custom Models](../development/custom-models.md) |
+
+### Model hyperparameters are not derived from the config
+
+`ModelUpdateService` constructs models with `model_cls(**config.model.hyperparameters)` and passes
+nothing else. Treatment labels and covariate dimensions must be repeated inside `hyperparameters`
+even though they also appear under `treatments` and `covariates`. The Python `Experiment` API does
+derive them; this applies to the YAML/JSON path only.
 
 ## Monitoring
 
@@ -332,10 +395,15 @@ monitoring:
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `batch_size` | int | `50` | Number of new responses that triggers a batch update |
-| `retrain_threshold` | int | `500` | Number of new responses that triggers a full retrain |
+| `batch_size` | int | `50` | Responses since the last checkpoint that trigger a batch update |
+| `retrain_threshold` | int | `500` | Responses since the last checkpoint that trigger a full retrain |
 
 `retrain_threshold` must be strictly greater than `batch_size`.
+
+Both thresholds read the **same** counter — responses since the most recent checkpoint — and every
+completed update writes a checkpoint. `retrain_threshold` therefore does not fire under steady
+polling; see
+[`BATCH_SIZE` and `RETRAIN_THRESHOLD`](environment-variables.md#batch_size-and-retrain_threshold).
 
 This allows different experiments sharing a runner to have different thresholds, and lets you version-control training thresholds alongside the experiment definition.
 
@@ -358,6 +426,8 @@ treatments:
 
 model:
   type: fixed_probability
+  hyperparameters:
+    treatments: ["Control", "NewDesign"]
 ```
 
 ### Adaptive Trial with Covariate Balancing
@@ -393,6 +463,7 @@ outcome:
 model:
   type: thompson_sampling
   hyperparameters:
+    treatment_labels: ["Placebo", "LowDose", "HighDose"]
     prior_alpha: 1.0
     prior_beta: 1.0
     outcome_min: 0

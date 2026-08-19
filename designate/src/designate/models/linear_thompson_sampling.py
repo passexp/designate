@@ -212,6 +212,7 @@ class LinearThompsonSamplingModel(BaseModel):
         covariates: Covariates,
         treatment: str,
         response: Response = None,
+        propensity: float | None = None,  # unused; kept for interface parity
     ) -> None:
         """Update state with a single (context, treatment, reward) observation."""
         if response is None:

@@ -4,6 +4,22 @@ Designate experiments are defined in YAML or JSON config files. This guide provi
 
 For the full field-by-field schema, see the [Config Schema Reference](../reference/config-schema.md).
 
+!!! important "Model hyperparameters must repeat the treatment labels"
+
+    The runtime builds the model from `model.hyperparameters` alone — see
+    `ModelUpdateService` in
+    [`model_update.py`](https://github.com/passexp/designate/blob/main/designate/src/designate/services/model_update.py).
+    It does **not** read `treatments.labels` or the covariate list when constructing the model.
+
+    Every example below therefore repeats the treatment labels inside `hyperparameters`, and models
+    that take a covariate dimension repeat that too. If you omit them, the model falls back to its
+    own defaults: `fixed_probability` silently assigns the built-in labels
+    `["Control", "Treatment1", "Treatment2"]`, and the adaptive models either raise at construction
+    or fail at assignment time.
+
+    The Python [`Experiment`](../getting-started.md) API does derive these values from the
+    experiment definition. This duplication requirement applies to the YAML/JSON config path only.
+
 ## Config Structure
 
 Every config has four required sections and two optional ones:
@@ -14,8 +30,11 @@ covariates:       # Required — participant features
 treatments:       # Required — treatment arm labels (min 2)
 model:            # Required — assignment model type and hyperparameters
 outcome:          # Optional — response variable type and bounds
-balancer:         # Optional — covariate-adaptive balancer type and params
+balancer:         # Reserved — accepted by the schema but not consumed by any service
 ```
+
+The `balancer` block is validated but never read at runtime. See
+[Reserved configuration](../reference/config-schema.md#reserved-and-unsupported-configuration).
 
 ---
 
@@ -44,12 +63,18 @@ outcome:
 
 model:
   type: fixed_probability
-  # No hyperparameters needed — defaults to equal probability
+  hyperparameters:
+    treatments: ["control", "new_design"]  # Required — not derived from treatments.labels
 ```
 
 **Behavior:** Every participant gets `control` or `new_design` with 50/50 probability, regardless of covariates or outcomes. The model never adapts. This is a standard randomized controlled trial.
 
-**When to use:** You want a clean, unbiased estimate of the treatment effect and don't need to minimize regret during the experiment.
+Omitting `hyperparameters.treatments` does not produce a 50/50 split over these two labels. It
+produces a uniform split over `Control`, `Treatment1`, and `Treatment2`, and the experiment's own
+`treatments.labels` are never assigned.
+
+**When to use:** You want an unbiased treatment-effect estimate under known, constant assignment
+probabilities, and minimizing regret during the experiment is not a goal.
 
 ---
 
@@ -84,6 +109,7 @@ outcome:
 model:
   type: thompson_sampling
   hyperparameters:
+    treatment_labels: ["price_9", "price_19", "price_29", "price_49"]  # Must match treatments.labels
     prior_alpha: 1.0       # Uniform Beta(1,1) prior — no initial bias
     prior_beta: 1.0
     outcome_min: 0         # Outcomes are rescaled to [0,1] internally
@@ -145,8 +171,25 @@ outcome:
 model:
   type: bwd
   hyperparameters:
+    treatment_labels: ["placebo", "treatment"]  # Required
+    D: 5         # Required — processed feature count, before the intercept column
     delta: 0.05  # Imbalance tolerance
     q: 0.5       # Target assignment probability
+```
+
+`D` counts **processed** features, not config covariates. One-hot categoricals expand to one column
+per allowed value, so the four covariates above become five features:
+`age`, `bmi`, `severity_score`, `sex_M`, `sex_F`. Hashed categoricals contribute
+`hashing.n_features_out` columns. Do not include the intercept — `BWDModel` adds that itself when
+`intercept: true`.
+
+To confirm the count for your own config:
+
+```python
+from designate.config.loader import load_config
+from designate.preprocessing import get_feature_order
+
+print(len(get_feature_order(load_config("experiment.yaml"))))
 ```
 
 **Behavior:** Incoming covariates are normalized incrementally (z-score for age, winsorization for BMI, min-max for severity). The BWD algorithm uses normalized covariates to make assignment decisions that maintain multivariate balance across treatment arms. No raw covariate data is stored in the normalizers — only running statistics.
@@ -155,7 +198,19 @@ model:
 
 ---
 
-## Example 4: Dueling Bandits with Double Thompson Sampling
+## Example 4: Double Thompson Sampling (experimental)
+
+!!! danger "Not usable through the YAML config path"
+
+    `DoubleThompsonSamplingModel.__init__` accepts only `alpha`, `n_mc`, and `seed`. There is no
+    hyperparameter that carries treatment labels, so a model built from config alone starts with an
+    empty arm set and cannot assign any of the labels in `treatments.labels`. DTS only acquires arms
+    from `train()`, which reads them off historical treatment data.
+
+    DTS also expects pairwise preference feedback, which the service does not collect — see
+    [Double Thompson Sampling](models/double-thompson-sampling.md) for the full gap between the
+    implementation and the published method. The example below is kept for reference. Do not use it
+    for a live experiment.
 
 Pairwise comparison model that explores through confidence bounds and exploits through Thompson sampling.
 
@@ -190,15 +245,23 @@ model:
     seed: 42
 ```
 
-**Behavior:** DTS maintains pairwise win/loss statistics between all treatment pairs. In each round, it selects a "champion" based on upper confidence bounds, then selects a "challenger" based on the probability of beating the champion (estimated via Monte Carlo Thompson samples). This two-phase approach is effective when outcomes are relative rather than absolute.
+**Behavior:** DTS maintains pairwise win/loss statistics between all treatment pairs. In each round it
+selects a champion by upper confidence bound, then a challenger by the Monte Carlo probability of
+beating the champion.
 
-**When to use:** You're comparing alternatives where the outcome is naturally a preference or ranking rather than an absolute score.
+In Designate, `train()` derives the arm set from observed treatments and forms comparisons by pairing
+**adjacent rows** of the training data — participants who happen to be next to each other in
+assignment order, not participants who were shown a duel. `partial_fit` likewise synthesizes a
+comparison from consecutive responses.
+
+**When to use:** Not in production. See the warning above.
 
 ---
 
 ## Weighted Assignment
 
-For fixed-probability models, you can specify unequal assignment weights:
+For fixed-probability models, you can specify unequal assignment weights. `treatments` and the keys of
+`treatment_probs` must be identical sets, or construction raises `ValueError`:
 
 ```yaml
 model:

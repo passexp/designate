@@ -113,6 +113,7 @@ class ThompsonSamplingModel(BaseModel):
         covariates: Covariates,
         treatment: str,
         response: Response = None,
+        propensity: float | None = None,  # unused; kept for interface parity
     ) -> None:
         """Update posteriors with a single observation.
 

@@ -192,6 +192,7 @@ class BootstrapTSMixin:
         covariates: Covariates,
         treatment: str,
         response: Response = None,
+        propensity: float | None = None,  # unused; kept for interface parity
     ) -> None:
         """Update every replica with a Gamma(1, 1)-reweighted observation.
 

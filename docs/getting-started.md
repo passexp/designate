@@ -144,6 +144,8 @@ Designate runs in two ways: as a **Python library** (everything in-process, no s
 
     model:
       type: fixed_probability
+      hyperparameters:
+        treatments: ["control", "treatment"]
     ```
 
     This configures:
@@ -151,6 +153,16 @@ Designate runs in two ways: as a **Python library** (everything in-process, no s
     - **Two covariates**: `age` (numeric, z-score normalized) and `country` (categorical)
     - **Two treatment arms**: `control` and `treatment` with equal probability
     - **Continuous outcome** on a 0–100 scale
+
+    !!! important "Repeat the treatment labels under `hyperparameters`"
+
+        The runtime constructs the model from `model.hyperparameters` alone; it does not read
+        `treatments.labels`. Dropping `hyperparameters.treatments` here does not give you a
+        `control`/`treatment` coin flip — `FixedProbabilityModel` falls back to its built-in labels
+        `["Control", "Treatment1", "Treatment2"]` and assigns those instead, with no error.
+
+        Models taking a covariate dimension (`bwd`, `linear_thompson_sampling`) need `D` spelled out
+        the same way. See [Configuring Experiments](guides/configuration.md).
 
     ### Run the API server
 

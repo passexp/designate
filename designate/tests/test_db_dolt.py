@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import sys
 from datetime import UTC, datetime
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -38,6 +38,7 @@ _mock_psycopg.errors.UniqueViolation = _UniqueViolation
 _original_psycopg = sys.modules.get("psycopg")
 sys.modules["psycopg"] = _mock_psycopg
 
+from designate.db import dolt as _dolt_mod  # noqa: E402
 from designate.db.base import DatabaseBackend, Predicate  # noqa: E402
 from designate.db.dolt import DoltBackend  # noqa: E402
 
@@ -48,27 +49,52 @@ else:
     del sys.modules["psycopg"]
 
 
+@pytest.fixture(autouse=True)
+def _mock_dolt_module_globals():
+    """Bind ``dolt.py``'s psycopg globals to the mock for every test here.
+
+    ``dolt.py`` resolves ``psycopg.errors.*`` and ``sql.*`` from its own module
+    globals, bound to whichever psycopg was in ``sys.modules`` when it was first
+    imported.  That is the mock above only when this module happens to be
+    imported first; in a full-suite run another module imports it against the
+    real psycopg, and then the exception classes these tests raise are not the
+    ones ``dolt.py`` catches and ``sql.SQL`` builds real ``Composed`` objects
+    instead of mocks.  Patching explicitly makes the tests order-independent.
+    """
+    with (
+        patch.object(_dolt_mod, "psycopg", _mock_psycopg),
+        patch.object(_dolt_mod, "sql", _mock_psycopg.sql),
+    ):
+        yield
+
+
 def _make_mock_dolt(
     *, autocommit: bool = True, auto_commit_on_checkpoint: bool = True
 ) -> tuple[DoltBackend, MagicMock]:
     """Build a DoltBackend with a mocked psycopg connection.
 
-    Sets up mock_conn *before* construction so that psycopg.connect()
-    returns it during __init__, then verifies that _conn points to it.
+    ``DoltBackend`` opens its connection through ``PostgresBackend``, which
+    calls ``psycopg.connect`` resolved from the ``designate.db.postgres``
+    module globals.  Patch that attribute directly rather than assuming it is
+    still the ``_mock_psycopg`` installed at import time above: other test
+    modules (``test_db_postgres``) reload ``designate.db.postgres`` and rebind
+    its ``psycopg`` global, so which object is in place depends on collection
+    order.  Patching the live module keeps these tests order-independent.
     """
     mock_conn = MagicMock()
     mock_conn.transaction.return_value.__enter__ = MagicMock(return_value=None)
     mock_conn.transaction.return_value.__exit__ = MagicMock(return_value=False)
+    mock_conn.closed = False
 
-    # The module-level psycopg in postgres.py is _mock_psycopg (set above).
-    # Configure it to return our mock_conn.
-    _mock_psycopg.connect.return_value = mock_conn
+    import designate.db.postgres as pg_mod
 
-    backend = DoltBackend(
-        "host=localhost dbname=test",
-        autocommit=autocommit,
-        auto_commit_on_checkpoint=auto_commit_on_checkpoint,
-    )
+    with patch.object(pg_mod, "psycopg") as mock_psycopg:
+        mock_psycopg.connect.return_value = mock_conn
+        backend = DoltBackend(
+            "host=localhost dbname=test",
+            autocommit=autocommit,
+            auto_commit_on_checkpoint=auto_commit_on_checkpoint,
+        )
 
     return backend, mock_conn
 
