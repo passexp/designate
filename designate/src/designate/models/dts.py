@@ -98,6 +98,7 @@ class DoubleThompsonSamplingModel(BaseModel):
         covariates: Covariates,
         treatment: str,
         response: Response = None,
+        propensity: float | None = None,  # unused; kept for interface parity
     ) -> None:
         """Update with a single pairwise comparison result.
 

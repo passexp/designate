@@ -153,21 +153,98 @@ Pass `version` to load a specific snapshot:
 normalizer = load_normalizer(storage, version="v20260215T120000")
 ```
 
-## Why Replay?
+## Logged assignments and factual propensities
 
-In adaptive experiments, treatment assignment probabilities depend on the order
-participants arrive. A participant assigned early sees different model state
-than one assigned late. This makes raw assignment probabilities
-order-dependent and unsuitable for causal estimators like inverse probability
-weighting (IPW).
+Every assignment records the probability vector that was in force at the moment it was made. This is
+written to the `assignment_probs` column from `BaseModel.last_assignment_probs`, before any state
+update triggered by that assignment.
 
-Replay solves this by running many replications — each with a different random
-participant ordering and model seed — and averaging the resulting probabilities.
-The output is an order-independent marginal probability for each participant and
-treatment, suitable for IPW and sensitivity analysis.
+These logged values are the **factual propensities**: for participant $i$ assigned treatment $A_i$,
+$e_i = \Pr(A_i \mid \mathcal{H}_{i-1}, X_i)$ conditional on the history that actually preceded them.
+They are what IPW and AIPW estimators for adaptive experiments require
+([Hadad et al. 2021](https://doi.org/10.1214/21-AOS2060);
+[Zhan et al. 2021](https://arxiv.org/abs/2106.02029)).
 
-The typical workflow loads data from the experiment database and passes it
-directly to the replay engine:
+```python
+participants = load_participants(db, extra_columns=["assignment_probs"])
+
+probs = participants.extra["assignment_probs"]
+e = [p[t] for p, t in zip(probs, participants.treatments)]   # factual propensity per participant
+```
+
+For BWD these values are exact. `_compute_tree_probs` reads each node's pre-update state, and only
+nodes on the assignment path advance, so the recorded probability is the true conditional assignment
+probability rather than an approximation. For Thompson Sampling and Linear Thompson Sampling the
+vector is a Monte Carlo estimate over `n_mc` posterior draws, so propensities are quantized to
+multiples of `1/n_mc`; check for zero or near-zero values before inverting them.
+
+!!! warning "Check positivity before weighting"
+
+    Adaptive models can drive an arm's probability arbitrarily close to zero. `_factual_propensity`
+    in the service layer rejects values outside $(0, 1]$ and returns `None`; your analysis should
+    apply a comparable rule. Inverting a propensity of $10^{-4}$ gives one participant a weight of
+    10,000 and will dominate any estimate.
+
+### A worked estimator
+
+The normalized (Hájek) estimator of the mean outcome under arm $a$:
+
+$$\hat{\mu}_a^{\text{H\'ajek}} = \frac{\sum_i \mathbb{1}\{A_i = a\}\, Y_i / e_i}{\sum_i \mathbb{1}\{A_i = a\}\, / e_i}$$
+
+```python
+import numpy as np
+
+Y = np.array(participants.responses, dtype=float)
+A = np.array(participants.treatments)
+e = np.array([p[t] for p, t in zip(probs, A)], dtype=float)
+
+for label in set(A):
+    m = (A == label) & np.isfinite(Y)
+    w = 1.0 / e[m]
+    hajek = np.average(Y[m], weights=w)          # normalized — weights sum to 1
+    ht = (Y[m] * w).sum() / len(Y)               # Horvitz-Thompson — divides by total N
+    print(label, hajek, ht)
+```
+
+The two differ. **Horvitz–Thompson** divides by the total sample size and is unbiased for
+$E[Y(a)]$ under correct propensities, but has high variance when some $e_i$ are small.
+**Hájek** divides by the sum of weights; it is only consistent, not unbiased, but is far more stable
+and is invariant to a constant rescaling of the weights. `np.average(..., weights=...)` computes the
+Hájek estimator — label it as such rather than calling it Horvitz–Thompson.
+
+Both target $E[Y(a)]$ under consistency, positivity, and sequential ignorability given the recorded
+history. Under adaptive assignment the classical variance formulas do not apply; use the
+adaptively-weighted constructions of Hadad et al. or Zhan et al. for confidence intervals.
+
+## What replay is for
+
+Replay re-runs the assignment mechanism under fresh random draws and, optionally, permuted arrival
+orders. It answers questions about the **design**:
+
+- How much does a participant's assignment probability depend on when they arrived?
+- How much covariate imbalance would BWD have produced across orderings?
+- How would a different configuration have behaved on this covariate stream?
+
+!!! danger "Do not use replay output as propensities for IPW"
+
+    Earlier versions of this page recommended replay's marginal probabilities as the weights for IPW.
+    That guidance was wrong and has been removed.
+
+    Within a replication, `run_replication` samples a **counterfactual** treatment
+    (`model.assign_treatment(...)`) and then feeds the participant's **factual** observed response to
+    `partial_fit` under that counterfactual treatment. The model is therefore updated with an
+    outcome that was never observed under the arm it is being attributed to. Doing this is only
+    justified under a sharp null ($Y_i(a) = Y_i$ for all $a$) or an explicit potential-outcome model,
+    and Designate assumes neither.
+
+    The averaged `marginal_probs` are consequently not the propensities any adaptive-inference result
+    is stated for. Hadad et al. and Zhan et al. both condition on the realized history; averaging
+    over counterfactual histories targets a different quantity, and one whose relationship to
+    $E[Y(a)]$ is undefined without further assumptions.
+
+    Use the logged `assignment_probs` described above instead.
+
+The workflow for loading data and running replications:
 
 ```python
 from analysis.data import connect_db, load_participants
@@ -189,10 +266,11 @@ The replay engine handles different model types automatically based on their
 - **Assignment-time models** (BWD) update state during each assignment call.
   Shuffling arrival order produces different walk states, which is exactly
   what's needed to integrate out order dependence.
-- **Outcome-time models** (Thompson Sampling, DTS, Tsallis-INF, Linear Thompson Sampling) receive outcome
+- **Outcome-time models** (Thompson Sampling, Tsallis-INF, Linear Thompson Sampling) receive outcome
   feedback after each assignment within the replication ("immediate outcome"
-  model). Different orderings produce different outcome histories, yielding
-  order-independent marginal probabilities suitable for IPW.
+  model). Note that the response fed back is the participant's factual response paired with a
+  counterfactual treatment — see the warning above. It also assumes outcomes arrive immediately,
+  which no real experiment with delayed feedback satisfies.
 - **Static models** (Fixed Probability) never update. Probabilities are constant
   across all orderings.
 
@@ -287,8 +365,8 @@ print(result.marginal_probs.shape)
 ### Shuffle Modes
 
 - **`shuffle=True`** (default): varies both participant order and model seed
-  each replication. Produces order-independent marginal probabilities — the
-  standard choice for IPW estimators.
+  each replication. Produces order-averaged marginal probabilities, for
+  characterizing how order-sensitive the design is. Not propensities for IPW.
 - **`shuffle=False`**: fixed original order, varies only the model seed.
   Useful for analyzing the assignment mechanism itself (e.g., how BWD
   probabilities evolve along a fixed sequence).
@@ -309,7 +387,7 @@ for t, label in enumerate(result.treatment_labels):
 ax.set_xlabel("Participant index")
 ax.set_ylabel("Marginal probability")
 ax.legend()
-ax.set_title("Treatment assignment probabilities (1000 replications)")
+ax.set_title("Order-averaged assignment probabilities (1000 replications)")
 plt.show()
 ```
 

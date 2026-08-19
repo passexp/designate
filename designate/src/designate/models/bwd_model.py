@@ -79,8 +79,10 @@ class _Walker:
         self.phi = phi
         self.seed = seed
         self._rng = np.random.default_rng(seed)
-        self._value_plus = 1.0 - q
-        self._value_minus = -q
+        # Update magnitudes follow the reference implementation's convention:
+        # w accumulates 2 * (T_i - q) * x_i.
+        self._value_plus = 2.0 * (1.0 - q)
+        self._value_minus = -2.0 * q
         self.w = np.zeros(self.D)
         self.iterations = 0
         self.alpha = self._compute_alpha(N)
@@ -88,9 +90,15 @@ class _Walker:
     # ── Alpha / restart ──────────────────────────────────────────
 
     def _compute_alpha(self, remaining: int) -> float:
+        """Normalising constant for the remaining sample, per Arbour et al. (2022).
+
+        Uses the constant from the paper's Corollary 2, matching the reference
+        implementation: ``log(2N/delta) * min(1/q, 9.32)``.  Note this is
+        dimension-free — it does not depend on ``D``.
+        """
         if remaining <= 0:
             return float("inf")
-        return math.sqrt(2.0 * self.D * math.log(2.0 * remaining / self.delta))
+        return math.log(2.0 * remaining / self.delta) * min(1.0 / self.q, 9.32)
 
     def _expand_x(self, x: np.ndarray) -> np.ndarray:
         """Prepend intercept if configured."""
@@ -148,10 +156,18 @@ class _Walker:
         return assignment
 
     def forced_update(self, x: np.ndarray, go_right: bool) -> None:
-        """Update walk state as if a specific direction was chosen."""
+        """Update walk state as if a specific direction was chosen.
+
+        Consumes one draw from the walker's RNG, exactly as
+        ``assign_and_update`` would have.  Replaying a history therefore
+        restores both the walk state *and* the RNG stream position, so a
+        retrained model continues the same random stream instead of
+        restarting it from the seed.
+        """
         self._ensure_capacity()
         xf = self._expand_x(x)
         self._maybe_restart(xf)
+        self._rng.random()  # keep the RNG stream aligned with live assignment
         if go_right:
             self.w += self._value_plus * xf
         else:
@@ -393,6 +409,7 @@ class BWDModel(BaseModel):
         covariates: Covariates,
         treatment: str,
         response: Response = None,
+        propensity: float | None = None,  # unused; kept for interface parity
     ) -> None:
         """No-op — BWD state is updated inside ``assign_treatment``."""
 

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import pytest
 from designate.models import ModelType, get_model_class, model_from_dict, register_model
 from designate.models.base import BaseModel, ModelMetadata, UpdateSemantics
-from designate.models.bwd_model import BWDModel
+from designate.models.bwd_model import BWDModel, _Walker
 from designate.models.dts import DoubleThompsonSamplingModel
 from designate.models.fixed import FixedProbabilityModel
 from designate.models.linear_thompson_sampling import LinearThompsonSamplingModel
@@ -824,7 +826,8 @@ class TestTsallisInfModel:
             m.partial_fit(np.array([]), "A")
 
     def test_partial_fit_discovers_new_arm(self):
-        m = TsallisInfModel(treatment_labels=["A", "B"], seed=42)
+        # Labels were not fixed at construction, so new arms are admitted.
+        m = TsallisInfModel(seed=42)
         m.partial_fit(np.array([]), "A", response=0.5)
         m.partial_fit(np.array([]), "C", response=0.5)  # new arm
         assert "C" in m.treatment_labels
@@ -884,3 +887,307 @@ class TestTsallisInfModel:
             m.partial_fit(np.array([]), "B", response=0.0)
         probs = m.compute_treatment_probs(np.array([]))
         assert probs["A"] > probs["B"]
+
+
+def _tsallis_reference_probs(losses: dict[str, float], t: int) -> dict[str, float]:
+    """Independent closed-form reference for Tsallis-1/2 FTRL weights.
+
+    With ηₜ = 2/√t (Theorem 1, Zimmert & Seldin 2021) the solution is
+    pᵢ = (2/ηₜ)² / (L̂ᵢ + λ)² = t / (L̂ᵢ + λ)², with λ set by Σᵢ pᵢ = 1.
+    """
+    arms = list(losses)
+    values = [losses[a] for a in arms]
+    c_sq = float(max(t, 1))
+
+    def total(lam: float) -> float:
+        return sum(c_sq / (v + lam) ** 2 for v in values)
+
+    lo = -min(values) + 1e-12
+    hi = lo + 1.0
+    while total(hi) > 1.0:
+        hi *= 2.0
+    for _ in range(200):
+        mid = (lo + hi) / 2.0
+        if total(mid) > 1.0:
+            lo = mid
+        else:
+            hi = mid
+    lam = (lo + hi) / 2.0
+    return {a: c_sq / (losses[a] + lam) ** 2 for a in arms}
+
+
+class TestTsallisInfPaperConformance:
+    """Pin the learning rate to Theorem 1 of Zimmert & Seldin (2021):
+    ηₜ = 2/√t for the importance-weighted estimator, i.e. C² = t."""
+
+    def test_closed_form_matches_eta_two_over_sqrt_t(self):
+        losses = {"A": 0.0, "B": 1.0, "C": 3.5}
+        for t in (1, 7, 64):
+            m = TsallisInfModel(treatment_labels=list(losses), seed=0)
+            m.cumulative_losses = dict(losses)
+            m.t = t - 1  # probabilities are computed for round t = self.t + 1
+            m._is_trained = True
+
+            probs = m.compute_treatment_probs(np.array([]))
+            expected = _tsallis_reference_probs(losses, t)
+            for arm in losses:
+                assert probs[arm] == pytest.approx(expected[arm], rel=1e-9)
+
+    def test_constant_is_t_not_four_t(self):
+        """The old C² = 4t constant gives materially different weights."""
+        losses = {"A": 0.0, "B": 1.0}
+        m = TsallisInfModel(treatment_labels=list(losses), seed=0)
+        m.cumulative_losses = dict(losses)
+        m.t = 0
+        m._is_trained = True
+
+        probs = m.compute_treatment_probs(np.array([]))
+        wrong = _tsallis_reference_probs(losses, 4)  # C² = 4t at t = 1
+        assert probs["A"] == pytest.approx(_tsallis_reference_probs(losses, 1)["A"], rel=1e-9)
+        assert abs(probs["A"] - wrong["A"]) > 0.05
+        # Less mass on the suboptimal arm than under the doubled learning rate.
+        assert probs["B"] < wrong["B"]
+
+    def test_lagrange_identity_holds(self):
+        """sqrt(C²/pᵢ) − L̂ᵢ is the same λ for every arm, with C² = t."""
+        m = TsallisInfModel(treatment_labels=["A", "B", "C"], seed=0)
+        for _ in range(5):
+            m.partial_fit(np.array([]), "A", response=0.9)
+            m.partial_fit(np.array([]), "B", response=0.4)
+            m.partial_fit(np.array([]), "C", response=0.1)
+
+        t = m.t + 1
+        probs = m.compute_treatment_probs(np.array([]))
+        lams = [math.sqrt(t / probs[a]) - m.cumulative_losses[a] for a in m.treatment_labels]
+        assert lams == pytest.approx([lams[0]] * len(lams), rel=1e-6)
+
+
+class TestTsallisInfLoggedPropensity:
+    """Importance weights must use the factual logged propensity."""
+
+    def test_model_declares_logged_propensity_support(self):
+        assert TsallisInfModel.uses_logged_propensity is True
+        assert ThompsonSamplingModel.uses_logged_propensity is False
+
+    def test_partial_fit_uses_supplied_propensity(self):
+        m = TsallisInfModel(treatment_labels=["A", "B"], seed=42)
+        # reward mode: response 0.0 → loss 1.0; weight 1/0.25 = 4
+        m.partial_fit(np.array([]), "A", response=0.0, propensity=0.25)
+        assert m.cumulative_losses["A"] == pytest.approx(4.0)
+        assert m.cumulative_losses["B"] == pytest.approx(0.0)
+
+    def test_partial_fit_reconstructs_when_propensity_missing(self):
+        """Fallback: probability recomputed from current state (0.5 for K=2)."""
+        m = TsallisInfModel(treatment_labels=["A", "B"], seed=42)
+        m.partial_fit(np.array([]), "A", response=0.0)
+        assert m.cumulative_losses["A"] == pytest.approx(2.0)
+
+    def test_partial_fit_rejects_out_of_range_propensity(self):
+        m = TsallisInfModel(treatment_labels=["A", "B"], seed=42)
+        for bad in (0.0, -0.1, 1.5):
+            with pytest.raises(ValueError, match="propensity must lie"):
+                m.partial_fit(np.array([]), "A", response=0.5, propensity=bad)
+
+    def test_train_uses_logged_propensities(self):
+        m = TsallisInfModel(treatment_labels=["A", "B"], seed=42)
+        m.train(
+            covariates=np.empty((3, 0)),
+            treatments=["A", "B", "A"],
+            responses=[0.0, 1.0, 0.0],
+            propensities=[0.25, 0.5, 0.1],
+        )
+        # losses: A → 1/0.25 + 1/0.1 = 14, B → 0/0.5 = 0
+        assert m.cumulative_losses["A"] == pytest.approx(14.0)
+        assert m.cumulative_losses["B"] == pytest.approx(0.0)
+        assert m.t == 3
+
+    def test_train_with_logged_propensities_is_order_invariant(self):
+        treatments = ["A", "B", "A", "B", "A"]
+        responses = [0.0, 1.0, 0.2, 0.8, 0.0]
+        propensities = [0.5, 0.5, 0.3, 0.7, 0.2]
+
+        m1 = TsallisInfModel(treatment_labels=["A", "B"], seed=42)
+        m1.train(
+            covariates=np.empty((5, 0)),
+            treatments=treatments,
+            responses=responses,
+            propensities=propensities,
+        )
+
+        order = [3, 0, 4, 1, 2]
+        m2 = TsallisInfModel(treatment_labels=["A", "B"], seed=42)
+        m2.train(
+            covariates=np.empty((5, 0)),
+            treatments=[treatments[i] for i in order],
+            responses=[responses[i] for i in order],
+            propensities=[propensities[i] for i in order],
+        )
+
+        assert m2.cumulative_losses == pytest.approx(m1.cumulative_losses)
+
+    def test_train_mixed_missing_propensities_falls_back(self):
+        """A ``None`` entry reconstructs that round's probability instead."""
+        m = TsallisInfModel(treatment_labels=["A", "B"], seed=42)
+        m.train(
+            covariates=np.empty((2, 0)),
+            treatments=["A", "B"],
+            responses=[0.0, 0.0],
+            propensities=[None, 0.25],
+        )
+        # A: reconstructed p = 0.5 → 2.0;  B: logged p = 0.25 → 4.0
+        assert m.cumulative_losses["A"] == pytest.approx(2.0)
+        assert m.cumulative_losses["B"] == pytest.approx(4.0)
+
+    def test_train_propensities_length_mismatch_raises(self):
+        m = TsallisInfModel(treatment_labels=["A", "B"], seed=42)
+        with pytest.raises(ValueError, match="propensities"):
+            m.train(
+                covariates=np.empty((2, 0)),
+                treatments=["A", "B"],
+                responses=[0.0, 1.0],
+                propensities=[0.5],
+            )
+
+    def test_batched_feedback_weights_are_unbiased(self):
+        """Under batched feedback every unit was assigned by the *same* policy.
+
+        Replaying with the logged propensities reproduces the estimator
+        exactly; reconstructing from evolving model state does not.
+        """
+        treatments = ["A", "B"] * 25
+        responses = [1.0, 0.0] * 25  # A good, B bad (reward mode)
+        propensities = [0.5] * 50  # all assigned under the initial uniform policy
+
+        factual = TsallisInfModel(treatment_labels=["A", "B"], seed=0)
+        factual.train(
+            covariates=np.empty((50, 0)),
+            treatments=treatments,
+            responses=responses,
+            propensities=propensities,
+        )
+        reconstructed = TsallisInfModel(treatment_labels=["A", "B"], seed=0)
+        reconstructed.train(
+            covariates=np.empty((50, 0)),
+            treatments=treatments,
+            responses=responses,
+        )
+
+        # A always earned loss 0, B always loss 1, each with weight 1/0.5.
+        assert factual.cumulative_losses["A"] == pytest.approx(0.0)
+        assert factual.cumulative_losses["B"] == pytest.approx(25 * 1.0 / 0.5)
+        assert reconstructed.cumulative_losses["B"] != pytest.approx(factual.cumulative_losses["B"])
+
+
+class TestTsallisInfArmAdditions:
+    """Mid-experiment arm additions are rejected or seeded conservatively."""
+
+    def test_unknown_label_raises_when_labels_fixed(self):
+        m = TsallisInfModel(treatment_labels=["A", "B"], seed=42)
+        m.partial_fit(np.array([]), "A", response=0.5)
+        with pytest.raises(ValueError, match="Unknown treatment label"):
+            m.partial_fit(np.array([]), "C", response=0.5)
+        assert "C" not in m.treatment_labels
+
+    def test_train_with_unknown_label_raises_when_labels_fixed(self):
+        m = TsallisInfModel(treatment_labels=["A", "B"], seed=42)
+        with pytest.raises(ValueError, match="Unknown treatment label"):
+            m.train(
+                covariates=np.empty((2, 0)),
+                treatments=["A", "C"],
+                responses=[0.5, 0.5],
+            )
+
+    def test_discovered_arm_starts_at_minimum_loss(self):
+        m = TsallisInfModel(seed=42)  # labels inferred → additions allowed
+        m.partial_fit(np.array([]), "A", response=1.0)  # loss 0
+        m.partial_fit(np.array([]), "B", response=0.0)  # loss > 0
+        min_loss = min(m.cumulative_losses.values())
+        assert min_loss > 0.0 or m.cumulative_losses["A"] == 0.0
+
+        m.partial_fit(np.array([]), "C", response=0.5, propensity=0.5)
+        # C entered at the pre-existing minimum, then took its own loss.
+        expected_entry = min(m.cumulative_losses["A"], m.cumulative_losses["B"])
+        assert m.cumulative_losses["C"] == pytest.approx(expected_entry + 0.5 / 0.5)
+
+    def test_discovered_arm_does_not_dominate(self):
+        m = TsallisInfModel(seed=42)
+        for _ in range(20):
+            m.partial_fit(np.array([]), "A", response=1.0, propensity=0.5)
+            m.partial_fit(np.array([]), "B", response=0.0, propensity=0.5)
+
+        before = m.compute_treatment_probs(np.array([]))
+        m.partial_fit(np.array([]), "C", response=0.5, propensity=0.05)
+        after = m.compute_treatment_probs(np.array([]))
+
+        # The new arm never exceeds the incumbent leader's probability, which
+        # a zero-loss initialisation would have guaranteed it did.
+        assert after["C"] <= after["A"] + 1e-9
+        assert before["A"] > before["B"]
+
+    def test_labels_fixed_flag_survives_roundtrip(self):
+        fixed = TsallisInfModel(treatment_labels=["A", "B"], seed=42)
+        fixed.partial_fit(np.array([]), "A", response=0.5)
+        restored_fixed = TsallisInfModel.from_dict(fixed.to_dict())
+        assert restored_fixed.treatment_labels_fixed is True
+        with pytest.raises(ValueError, match="Unknown treatment label"):
+            restored_fixed.partial_fit(np.array([]), "C", response=0.5)
+
+        inferred = TsallisInfModel(seed=42)
+        inferred.partial_fit(np.array([]), "A", response=0.5)
+        restored_inferred = TsallisInfModel.from_dict(inferred.to_dict())
+        assert restored_inferred.treatment_labels_fixed is False
+        restored_inferred.partial_fit(np.array([]), "C", response=0.5)
+        assert "C" in restored_inferred.treatment_labels
+
+    def test_legacy_payload_without_flag_treats_labels_as_fixed(self):
+        m = TsallisInfModel(treatment_labels=["A", "B"], seed=42)
+        m.partial_fit(np.array([]), "A", response=0.5)
+        payload = m.to_dict()
+        del payload["config"]["treatment_labels_fixed"]
+        restored = TsallisInfModel.from_dict(payload)
+        assert restored.treatment_labels_fixed is True
+
+
+class TestBWDPaperConformance:
+    """Pin the constants and update convention to Arbour et al. (2022) and the
+    reference implementation (ddimmery/balancer-package)."""
+
+    @staticmethod
+    def _root(m: BWDModel) -> _Walker:
+        root = m._nodes[0]
+        assert isinstance(root, _Walker)
+        return root
+
+    def test_alpha_matches_paper_constant(self):
+        """alpha = log(2N/delta) * min(1/q, 9.32) — dimension-free."""
+        for d, q, n, delta in [(3, 0.5, 2000, 0.05), (10, 0.3, 500, 0.1)]:
+            m = BWDModel(treatment_labels=["A", "B"], D=d, q=q, delta=delta, seed=0, initial_N=n)
+            expected = math.log(2.0 * n / delta) * min(1.0 / q, 9.32)
+            assert self._root(m).alpha == pytest.approx(expected)
+
+    def test_walk_update_magnitudes(self):
+        """w accumulates 2 * (T_i - q) * x_i."""
+        q = 0.3
+        walker = self._root(BWDModel(treatment_labels=["A", "B"], D=2, q=q, seed=0))
+        assert walker._value_plus == pytest.approx(2.0 * (1.0 - q))
+        assert walker._value_minus == pytest.approx(-2.0 * q)
+
+    def test_retrain_preserves_rng_stream(self):
+        """Replaying a history through train() restores both the walk state and
+        the RNG position, so a retrained model does not reuse draws already
+        spent during live assignment."""
+        d = 4
+        xs = np.random.default_rng(1).standard_normal((200, d))
+        labels = ["A", "B", "C"]
+        qs = [0.5, 0.25, 0.25]
+        live = BWDModel(treatment_labels=labels, D=d, q=qs, seed=42, initial_N=200)
+        history = [_label(live.assign_treatment(xs[i])) for i in range(200)]
+
+        retrained = BWDModel(treatment_labels=labels, D=d, q=qs, seed=42, initial_N=200)
+        retrained.train(covariates=xs, treatments=history)
+
+        live_nodes = live.to_dict()["state"]["nodes"]
+        retrained_nodes = retrained.to_dict()["state"]["nodes"]
+        assert live_nodes.keys() == retrained_nodes.keys()
+        for idx, live_state in live_nodes.items():
+            assert live_state == retrained_nodes[idx]

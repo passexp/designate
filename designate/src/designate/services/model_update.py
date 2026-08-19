@@ -80,6 +80,7 @@ class ModelUpdateService:
 
         model_cls = get_model_class(self._config.model.type)
         semantics = model_cls.update_semantics
+        use_propensity = model_cls.uses_logged_propensity
 
         match semantics:
             case UpdateSemantics.STATIC:
@@ -98,12 +99,12 @@ class ModelUpdateService:
 
             case UpdateSemantics.OUTCOME_TIME:
                 rows = self._db.query_participants(
-                    fields=["participant_id", "processed_data", "treatment", "response"],
+                    fields=_outcome_fields(use_propensity),
                     where={
                         Predicate.RESPONSE_IS_NOT_NULL: True,
                         Predicate.RESPONSE_TIME_BEFORE: version_time,
                     },
-                    order_by="response_time",
+                    order_by=_outcome_order(use_propensity),
                 )
 
             case _ as unreachable:
@@ -116,8 +117,17 @@ class ModelUpdateService:
 
         covariates, treatments, responses = _prepare_training_data(rows, self._feature_order)
 
+        train_kwargs: dict[str, Any] = {}
+        if use_propensity:
+            train_kwargs["propensities"] = [_factual_propensity(row) for row in rows]
+
         model = model_cls(**self._config.model.hyperparameters)
-        model.train(covariates=covariates, treatments=treatments, responses=responses)
+        model.train(
+            covariates=covariates,
+            treatments=treatments,
+            responses=responses,
+            **train_kwargs,
+        )
 
         # Persist via envelope serialization
         self._storage.save_model(version, serialize_model(model))
@@ -182,19 +192,20 @@ class ModelUpdateService:
 
         data = self._storage.load_model(latest_version)
         model = deserialize_model(data)
+        use_propensity = type(model).uses_logged_propensity
 
         version_time = datetime.now(UTC)
         version = f"v{version_time.strftime('%Y%m%dT%H%M%S%f')}"
 
         # Query only new data since the last checkpoint
         rows = self._db.query_participants(
-            fields=["participant_id", "processed_data", "treatment", "response"],
+            fields=_outcome_fields(use_propensity),
             where={
                 Predicate.RESPONSE_IS_NOT_NULL: True,
                 Predicate.RESPONSE_TIME_AFTER: last_checkpoint,
                 Predicate.RESPONSE_TIME_BEFORE: version_time,
             },
-            order_by="response_time",
+            order_by=_outcome_order(use_propensity),
         )
 
         if not rows:
@@ -205,10 +216,14 @@ class ModelUpdateService:
         try:
             for row in rows:
                 covariates_array = covariates_to_array(row["processed_data"], self._feature_order)
+                extra: dict[str, Any] = (
+                    {"propensity": _factual_propensity(row)} if use_propensity else {}
+                )
                 model.partial_fit(
                     covariates=covariates_array,
                     treatment=row.get("treatment", "unknown"),
                     response=row.get("response"),
+                    **extra,
                 )
         except NotImplementedError:
             logger.info(
@@ -235,6 +250,45 @@ class ModelUpdateService:
             len(rows),
         )
         return version
+
+
+def _outcome_fields(use_propensity: bool) -> list[str]:
+    """Fields to select for an outcome-time replay query."""
+    fields = ["participant_id", "processed_data", "treatment", "response"]
+    if use_propensity:
+        fields.append("assignment_probs")
+    return fields
+
+
+def _outcome_order(use_propensity: bool) -> str:
+    """Replay ordering for an outcome-time query.
+
+    Outcome-time models normally replay in ``response_time`` order.  Models
+    that importance-weight by the logged propensity are order-invariant in the
+    factual part of their update, and their fallback (reconstructing the
+    probability from model state) is only meaningful in the order the
+    treatments were actually assigned — so replay them in assignment order.
+    """
+    return "created_at" if use_propensity else "response_time"
+
+
+def _factual_propensity(row: dict[str, Any]) -> float | None:
+    """Extract the logged probability of the arm this row was assigned.
+
+    Returns ``None`` when ``assignment_probs`` is absent, malformed, or does
+    not contain a usable probability for the assigned treatment (e.g. rows
+    written before probabilities were persisted).
+    """
+    probs = row.get("assignment_probs")
+    if not isinstance(probs, dict):
+        return None
+    value = probs.get(row.get("treatment"))
+    if not isinstance(value, int | float) or isinstance(value, bool):
+        return None
+    p = float(value)
+    if not 0.0 < p <= 1.0:
+        return None
+    return p
 
 
 def _prepare_training_data(

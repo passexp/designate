@@ -49,3 +49,11 @@ uv run pytest onorm/tests/  # Run package-specific tests
 - **Workspace CI:** Runs on all PRs (full lint, format, type check, all tests)
 - **PyPI publishing:** Tag-triggered (`onorm-v*`, `designate-core-v*`, `designate-runner-v*`, `designate-analysis-v*`) via trusted publishers
 - **Pre-commit:** ruff (check + format) and ty hooks configured in `.pre-commit-config.yaml`
+
+## TODO list
+
+`TODO.md` at the repo root tracks granular, ready-to-act tasks. Each task is a
+`##` title plus a 1–3 sentence description naming files/lines and the expected
+outcome. **Delete the entry when complete** — do not check it off. Add new
+tasks here whenever a follow-up surfaces that is specific enough to act on
+without further scoping.

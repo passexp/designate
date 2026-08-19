@@ -42,7 +42,9 @@ class UpdateSemantics(StrEnum):
 
     ``OUTCOME_TIME`` — state updates via ``partial_fit()`` when an outcome
     arrives.  Training replay must use ``response_time`` ordering and include
-    only units with observed responses.
+    only units with observed responses.  Models that additionally declare
+    ``uses_logged_propensity`` are replayed in ``created_at`` (assignment)
+    order, since their importance weights belong to the assignment sequence.
     """
 
     STATIC = "static"
@@ -102,6 +104,15 @@ class BaseModel(ABC):
     supported_structures: ClassVar[frozenset[str]] = frozenset({"discrete"})
     update_semantics: ClassVar[UpdateSemantics] = UpdateSemantics.OUTCOME_TIME
 
+    #: Whether the model importance-weights observations by the propensity
+    #: that was in force at assignment time.  When ``True``,
+    #: ``ModelUpdateService`` selects the persisted ``assignment_probs`` and
+    #: passes the factual probability of the assigned arm as ``propensity=``
+    #: to :meth:`partial_fit` (and ``propensities=`` to :meth:`train`).
+    #: Models that leave this ``False`` are never called with those
+    #: arguments, so third-party models need not accept them.
+    uses_logged_propensity: ClassVar[bool] = False
+
     def __init__(self):
         """Initialize the model with default metadata."""
         self.metadata = ModelMetadata(
@@ -137,6 +148,7 @@ class BaseModel(ABC):
         covariates: Covariates,
         treatment: str,
         response: Response = None,
+        propensity: float | None = None,
     ) -> None:
         """Update model state with a single observation (**mutates state**).
 
@@ -151,6 +163,10 @@ class BaseModel(ABC):
             treatment: The treatment that was assigned.
             response: The observed outcome (may be ``None`` for models
                 that don't use responses).
+            propensity: The logged probability with which *treatment* was
+                assigned to this participant, or ``None`` when it was not
+                recorded.  Only supplied by callers for models that declare
+                ``uses_logged_propensity = True``; other models ignore it.
         """
         raise NotImplementedError(
             f"{self.__class__.__name__} does not support online updates via partial_fit"

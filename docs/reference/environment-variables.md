@@ -11,8 +11,8 @@ The runner is configured entirely through environment variables. Set these in yo
 | `STORAGE_PATH` | string | `./model_storage` | Directory for serialized model artifacts |
 | `MONITOR_POLL_INTERVAL` | float | `30.0` | Seconds between threshold checks |
 | `MODEL_REFRESH_INTERVAL` | float | `30.0` | Seconds between model reload checks |
-| `BATCH_SIZE` | int | config or `50` | Number of responses that trigger a batch update |
-| `RETRAIN_THRESHOLD` | int | config or `500` | Number of responses that trigger a full retrain |
+| `BATCH_SIZE` | int | config or `50` | Responses since the last checkpoint that trigger a batch update |
+| `RETRAIN_THRESHOLD` | int | config or `500` | Responses since the last checkpoint that trigger a full retrain |
 | `MAX_WORKERS` | int | `4` | Thread pool size for async orchestrator |
 | `HOST` | string | `0.0.0.0` | Server bind address |
 | `PORT` | int | `8000` | Server bind port |
@@ -61,9 +61,9 @@ In Docker, this is backed by a named volume at `/data/model_storage`.
 
 ### `MONITOR_POLL_INTERVAL`
 
-How often the background monitor loop checks whether the model needs retraining. The monitor checks:
-- Whether `BATCH_SIZE` new responses have arrived → triggers a batch update
-- Whether `RETRAIN_THRESHOLD` total responses have arrived → triggers a full retrain
+How often the background monitor loop checks whether the model needs updating. On each poll the
+monitor counts responses recorded since the most recent checkpoint and compares that single count to
+both thresholds — `RETRAIN_THRESHOLD` first, then `BATCH_SIZE`.
 
 ### `MODEL_REFRESH_INTERVAL`
 
@@ -71,17 +71,34 @@ How often the background refresh loop checks the storage directory for a newer m
 
 ### `BATCH_SIZE` and `RETRAIN_THRESHOLD`
 
-These control the model update schedule:
-- After every `BATCH_SIZE` new responses, the monitor triggers an incremental batch update
-- After `RETRAIN_THRESHOLD` total responses, the monitor triggers a full retrain from all data
+Both thresholds are compared against **the same counter**: the number of responses recorded since the
+most recent checkpoint. `MonitorService.check_thresholds()` returns `FULL_RETRAIN` if that count is at
+or above `RETRAIN_THRESHOLD`, otherwise `BATCH_UPDATE` if it is at or above `BATCH_SIZE`, otherwise
+`NONE`.
 
-Set `RETRAIN_THRESHOLD` higher than `BATCH_SIZE` so the model receives several incremental batch updates between full retrains.
+Every completed update — batch or full — writes a new checkpoint, which resets the counter to zero.
 
-**Priority:** These environment variables act as overrides. If the experiment config includes a [`monitoring`](config-schema.md#monitoring) section, those values are used by default. When the environment variables are explicitly set, they take precedence over the config file values. If neither is provided, the built-in defaults (50 / 500) apply.
+!!! warning "The retrain threshold is unreachable under steady polling"
+
+    Because the counter resets at each batch update, it can only reach `RETRAIN_THRESHOLD` if more
+    than `RETRAIN_THRESHOLD` responses arrive between two consecutive polls. With the defaults
+    (`BATCH_SIZE=50`, `RETRAIN_THRESHOLD=500`, `MONITOR_POLL_INTERVAL=30`), the monitor fires a batch
+    update at 50 and resets; an automatic full retrain will not normally occur.
+
+    This is current behaviour, not a documented design goal. If you need periodic full retrains
+    today, drive `ModelUpdateService.full_retrain()` yourself on your own schedule rather than
+    relying on `RETRAIN_THRESHOLD`. Setting `RETRAIN_THRESHOLD` below `BATCH_SIZE` makes *every*
+    update a full retrain, since the retrain branch is checked first.
+
+**Priority:** These environment variables act as overrides. If the experiment config includes a
+[`monitoring`](config-schema.md#monitoring) section, those values are used by default. When the
+environment variables are explicitly set, they take precedence over the config file values. If
+neither is provided, the built-in defaults (50 / 500) apply.
 
 ## Example Production Configuration
 
-These values are a reasonable starting point. Adjust polling intervals, batch sizes, and worker counts based on your experiment's traffic volume and infrastructure.
+Starting point for an experiment receiving on the order of a few responses per second. Adjust
+polling intervals, batch sizes, and worker counts to your own traffic volume and infrastructure.
 
 ```bash
 # Required
@@ -106,4 +123,6 @@ PORT=8000
 LOG_LEVEL=INFO
 ```
 
-For high-traffic experiments, consider lowering `MONITOR_POLL_INTERVAL` and raising `BATCH_SIZE` to reduce retraining frequency.
+If updates are consuming more capacity than you want, raise `BATCH_SIZE` so each update covers more
+responses. Note that `RETRAIN_THRESHOLD` will not trigger on its own at these values — see the
+warning above.

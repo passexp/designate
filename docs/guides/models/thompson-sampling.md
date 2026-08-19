@@ -23,10 +23,44 @@ Thompson Sampling maintains a Beta posterior distribution for each treatment arm
 
 With uniform priors ($\alpha = \beta = 1$), assignment starts at roughly 50/50. As the model observes that one arm has better outcomes, it shifts probability toward that arm.
 
-**Continuous outcomes** are rescaled to $[0, 1]$ using `(y - outcome_min) / (outcome_max - outcome_min)` before updating posteriors.
+### Probabilities are a Monte Carlo approximation
 
-!!! note "Approximation for continuous outcomes"
-    The Beta-Bernoulli model assumes binary outcomes. Rescaling continuous values to $[0, 1]$ is a common approximation that preserves the ordering of arms but misspecifies the likelihood — posterior uncertainty will be miscalibrated. For continuous outcomes where calibrated uncertainty matters, consider [Linear Thompson Sampling](linear-thompson-sampling.md), which uses a Gaussian likelihood.
+Textbook Thompson Sampling draws one $\theta_k$ per arm per assignment and takes the argmax, which
+implements probability matching exactly: arm $k$ is played with probability
+$\Pr(k = \arg\max_j \theta_j)$. Designate instead needs an explicit probability *vector* to log as
+the propensity, and that quantity has no closed form over Beta posteriors.
+
+`compute_treatment_probs` therefore estimates it by simulation: it draws 1000 samples per arm and
+returns the fraction of draws in which each arm was the maximum. The consequences:
+
+- Logged propensities are quantized to multiples of $1/1000$.
+- An arm whose true probability is below roughly $10^{-3}$ can log a propensity of exactly zero,
+  which is a positivity violation for any weighted estimator.
+- The draw count is fixed at 1000 regardless of how often the model is retrained.
+
+Check the minimum logged propensity before inverting weights — see
+[Logged assignments and factual propensities](../analysis/data-and-replay.md#logged-assignments-and-factual-propensities).
+
+### Continuous outcomes use a pseudo-likelihood
+
+Continuous outcomes are rescaled to $[0, 1]$ via
+`(y - outcome_min) / (outcome_max - outcome_min)`, clipped, and then applied as a **fractional**
+posterior update: $\alpha_k \mathrel{+}= r$ and $\beta_k \mathrel{+}= 1 - r$.
+
+!!! warning "This is a heuristic, not a Beta posterior"
+    A Beta posterior is conjugate to Bernoulli data, where each observation contributes an integer
+    count to $\alpha$ or $\beta$. Adding fractional pseudo-counts is not Bayesian updating under any
+    likelihood for continuous $Y$; it is a heuristic that happens to match the Beta-Bernoulli update
+    in expectation when $Y \in \{0, 1\}$.
+
+    The resulting distribution ranks arms by their mean rescaled outcome, which is usually what you
+    want for assignment. But it is not the posterior over $E[Y_k]$, its spread does not reflect the
+    outcome's actual variance, and no regret guarantee for Beta-Bernoulli Thompson Sampling covers
+    it. Outcomes outside `[outcome_min, outcome_max]` are silently clipped, so a misconfigured range
+    compresses real differences between arms.
+
+    For continuous outcomes where calibrated uncertainty matters, use
+    [Linear Thompson Sampling](linear-thompson-sampling.md), which has a Gaussian likelihood.
 
 ## Configuration
 
@@ -34,6 +68,7 @@ With uniform priors ($\alpha = \beta = 1$), assignment starts at roughly 50/50. 
 model:
   type: thompson_sampling
   hyperparameters:
+    treatment_labels: ["control", "treatment"]  # Required — not read from treatments.labels
     prior_alpha: 1.0       # Uniform Beta(1,1) prior — no initial bias
     prior_beta: 1.0
     outcome_min: 0         # For rescaling continuous outcomes
@@ -82,5 +117,9 @@ To start with a stronger prior (e.g., you believe all arms are initially equal a
 
 - **Retrain regularly.** The model only updates when you call `train()` (or `POST /train` in the runner). If you forget to retrain, the model continues assigning uniformly. Build retraining into your workflow — for example, after every N outcomes or on a schedule.
 - **Set `outcome_min` / `outcome_max` correctly.** For continuous outcomes, these bounds determine how values are rescaled to [0, 1]. If actual outcomes fall outside these bounds, the rescaled value is clipped, which can distort the posterior. Use bounds that cover the range of plausible outcomes.
-- **Inference requires IPW.** Naive difference-in-means is biased because the model assigns more participants to better-performing arms. Use the [replay engine](../analysis/data-and-replay.md) to estimate marginal treatment probabilities, then apply IPW or AIPW estimators.
+- **Inference requires weighting.** Naive difference-in-means is biased because the model assigns
+  more participants to better-performing arms. Weight by the **logged** `assignment_probs` — the
+  factual propensity recorded at assignment time — and use estimators valid under adaptive designs.
+  See [Logged assignments and factual propensities](../analysis/data-and-replay.md#logged-assignments-and-factual-propensities).
+  Do not use replay output as propensities.
 - **Early stopping is tempting but risky.** Thompson Sampling can show large treatment differences early due to posterior noise. If you plan to stop early based on results, pre-register your stopping rule and use appropriate sequential testing methods.

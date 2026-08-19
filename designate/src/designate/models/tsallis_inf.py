@@ -11,9 +11,10 @@ never starved of probability mass, so no explicit ε-greedy or UCB bonus is
 needed.
 """
 
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Any
+from typing import Any, ClassVar
 
 import numpy as np
 
@@ -41,6 +42,11 @@ class TsallisInfModel(BaseModel):
     ----------
     treatment_labels:
         Names of treatment arms.  If ``None``, inferred from training data.
+        When supplied explicitly the arm set is *fixed*: encountering an
+        unknown treatment label in ``partial_fit``/``train`` raises
+        ``ValueError`` (the regret analysis assumes a fixed *K*).  When
+        inferred, a newly seen arm is admitted with its cumulative loss
+        initialised to the current minimum so it cannot dominate.
     outcome_mode:
         ``"reward"`` (default) interprets higher responses as better and
         converts to loss via ``1 − rescaled``.  ``"loss"`` uses responses
@@ -50,6 +56,11 @@ class TsallisInfModel(BaseModel):
     seed:
         Random seed for reproducibility.
     """
+
+    #: Tsallis-INF importance-weights by the propensity that was in force at
+    #: assignment time, so the model update service passes ``propensity=`` to
+    #: :meth:`partial_fit` and ``propensities=`` to :meth:`train`.
+    uses_logged_propensity: ClassVar[bool] = True
 
     def __init__(
         self,
@@ -69,6 +80,9 @@ class TsallisInfModel(BaseModel):
         self.treatment_labels: list[str] = treatment_labels or []
         self.cumulative_losses: dict[str, float] = {}
         self.t: int = 0  # number of completed observations
+        # When labels were declared up front the arm set is fixed and
+        # mid-experiment additions are rejected.
+        self.treatment_labels_fixed: bool = bool(treatment_labels)
 
         if treatment_labels:
             self._init_arms(treatment_labels)
@@ -78,6 +92,29 @@ class TsallisInfModel(BaseModel):
     def _init_arms(self, labels: list[str]) -> None:
         self.treatment_labels = labels
         self.cumulative_losses = {t: 0.0 for t in labels}
+
+    def _admit_arm(self, label: str) -> None:
+        """Admit a treatment arm discovered mid-experiment.
+
+        The fixed-*K* regret analysis does not cover arms appearing partway
+        through, so if the caller declared ``treatment_labels`` up front the
+        unknown label is rejected.  Otherwise the new arm is seeded with the
+        current *minimum* cumulative loss rather than 0, so it does not
+        immediately capture near-maximal probability mass.
+        """
+        if self.treatment_labels_fixed:
+            msg = (
+                f"Unknown treatment label {label!r}: arms "
+                f"{sorted(self.treatment_labels)} were fixed at construction. "
+                "Mid-experiment arm additions invalidate the fixed-K regret "
+                "analysis; construct the model without `treatment_labels` to "
+                "allow arms to be discovered."
+            )
+            raise ValueError(msg)
+
+        min_loss = min(self.cumulative_losses.values(), default=0.0)
+        self.treatment_labels.append(label)
+        self.cumulative_losses[label] = min_loss
 
     def _rescale(self, y: float) -> float:
         """Rescale outcome from [outcome_min, outcome_max] to [0, 1]."""
@@ -128,9 +165,11 @@ class TsallisInfModel(BaseModel):
     def _compute_probs_at_round(self, t_round: int) -> dict[str, float]:
         """Compute FTRL probabilities for round *t_round*.
 
-        Uses Tsallis-1/2 regularizer with strength αₜ = 4√t (assuming
-        loss bound G = 1).  The closed-form solution is
-        pᵢ = C² / (L̂ᵢ + λ)² with C = αₜ/2 = 2√t and λ chosen so the
+        Uses the Tsallis-1/2 regularizer with the learning rate of
+        Theorem 1 of Zimmert & Seldin (2021) for the importance-weighted
+        estimator, ηₜ = 2/√t (equivalently regularization strength
+        αₜ = 1/ηₜ = √t/2).  The closed-form solution is
+        pᵢ = C² / (L̂ᵢ + λ)² with C = 2/ηₜ = √t and λ chosen so the
         probabilities sum to 1.
         """
         K = len(self.treatment_labels)
@@ -139,8 +178,8 @@ class TsallisInfModel(BaseModel):
         if K == 1:
             return {self.treatment_labels[0]: 1.0}
 
-        # C² = (αₜ/2)² = (2√t)² = 4t
-        c_sq = 4.0 * max(t_round, 1)
+        # C² = (2/ηₜ)² = (√t)² = t   with ηₜ = 2/√t
+        c_sq = float(max(t_round, 1))
         losses = np.array([self.cumulative_losses[arm] for arm in self.treatment_labels])
 
         lam = self._solve_lagrange(losses, c_sq)
@@ -181,18 +220,39 @@ class TsallisInfModel(BaseModel):
         covariates: CovariatesBatch,
         treatments: list[str],
         responses: list[float] | None = None,
+        propensities: Sequence[float | None] | None = None,
         **kwargs: Any,
     ) -> None:
         """Batch-train by replaying observations sequentially.
 
         Each (treatment, response) pair is processed through ``partial_fit``
         so that importance-weighted loss estimates are computed correctly.
+
+        Args:
+            covariates: Ignored (Tsallis-INF is covariate-free).
+            treatments: Assigned treatment per observation.
+            responses: Observed outcome per observation.  Required.
+            propensities: Optional logged assignment probability of the
+                *assigned* arm for each observation (the factual propensity
+                recorded at assignment time).  Where a value is supplied it is
+                used as the importance weight; where it is ``None`` (legacy
+                rows without ``assignment_probs``) the probability is
+                reconstructed from the model state reached at that point in
+                the replay.  Given logged propensities the accumulated loss
+                is order-invariant; the reconstruction fallback is not, so
+                rows should be replayed in assignment order.
         """
         if responses is None:
             msg = "TsallisInfModel requires response data for training"
             raise ValueError(msg)
         if len(treatments) != len(responses):
             msg = f"treatments ({len(treatments)}) and responses ({len(responses)}) length mismatch"
+            raise ValueError(msg)
+        if propensities is not None and len(propensities) != len(treatments):
+            msg = (
+                f"treatments ({len(treatments)}) and propensities "
+                f"({len(propensities)}) length mismatch"
+            )
             raise ValueError(msg)
 
         # Infer labels if not set
@@ -203,8 +263,14 @@ class TsallisInfModel(BaseModel):
         self.cumulative_losses = {arm: 0.0 for arm in self.treatment_labels}
         self.t = 0
 
-        for t, r in zip(treatments, responses, strict=True):
-            self.partial_fit(covariates=np.empty(0), treatment=t, response=r)
+        for i, (t, r) in enumerate(zip(treatments, responses, strict=True)):
+            logged = None if propensities is None else propensities[i]
+            self.partial_fit(
+                covariates=np.empty(0),
+                treatment=t,
+                response=r,
+                propensity=None if logged is None else float(logged),
+            )
 
         self._update_metadata(len(treatments))
         self._is_trained = True
@@ -214,6 +280,7 @@ class TsallisInfModel(BaseModel):
         covariates: Covariates,
         treatment: str,
         response: Response = None,
+        propensity: float | None = None,
     ) -> None:
         """Update state with a single (treatment, response) observation.
 
@@ -221,21 +288,40 @@ class TsallisInfModel(BaseModel):
             covariates: Ignored (Tsallis-INF is covariate-free).
             treatment: The treatment that was assigned.
             response: The observed outcome.  Required.
+            propensity: The *factual* logged assignment probability of
+                *treatment* — the probability that was in force when the
+                treatment was actually assigned.  When supplied it is used
+                directly as the importance weight, which is what the
+                estimator requires under batched or delayed feedback.  When
+                ``None`` (e.g. legacy rows with no recorded
+                ``assignment_probs``) the probability is reconstructed from
+                the model's *current* state, which is only correct if
+                feedback is immediate and replay follows assignment order.
+
+        Raises:
+            ValueError: If *response* is ``None``, if *propensity* is outside
+                ``(0, 1]``, or if *treatment* is unknown and the arm set was
+                fixed by passing ``treatment_labels`` explicitly.
         """
         if response is None:
             msg = "TsallisInfModel requires a response for partial_fit"
+            raise ValueError(msg)
+        if propensity is not None and not 0.0 < propensity <= 1.0:
+            msg = f"propensity must lie in (0, 1], got {propensity}"
             raise ValueError(msg)
 
         # Auto-init on first observation if needed
         if not self.treatment_labels:
             self._init_arms([treatment])
         elif treatment not in self.cumulative_losses:
-            self.treatment_labels.append(treatment)
-            self.cumulative_losses[treatment] = 0.0
+            self._admit_arm(treatment)
 
-        # Compute probability vector for this round (before state update)
-        probs = self._compute_probs_at_round(self.t + 1)
-        p_chosen = probs[treatment]
+        # Importance weight: prefer the factual logged propensity; otherwise
+        # reconstruct this round's probability from current state.
+        if propensity is None:
+            p_chosen = self._compute_probs_at_round(self.t + 1)[treatment]
+        else:
+            p_chosen = float(propensity)
 
         # Importance-weighted loss estimate
         loss = self._to_loss(float(response))
@@ -265,6 +351,7 @@ class TsallisInfModel(BaseModel):
             "class": "TsallisInfModel",
             "config": {
                 "treatment_labels": self.treatment_labels,
+                "treatment_labels_fixed": self.treatment_labels_fixed,
                 "outcome_mode": str(self.outcome_mode),
                 "outcome_min": self.outcome_min,
                 "outcome_max": self.outcome_max,
@@ -292,6 +379,13 @@ class TsallisInfModel(BaseModel):
             outcome_min=config["outcome_min"],
             outcome_max=config["outcome_max"],
             seed=config["seed"],
+        )
+        # Whether the arm set is closed is a property of how the model was
+        # configured, not of the labels present in the serialized state.
+        # Legacy payloads without the flag are treated as fixed when they
+        # carry labels (the conservative choice).
+        instance.treatment_labels_fixed = bool(
+            config.get("treatment_labels_fixed", bool(config["treatment_labels"]))
         )
 
         state = data["state"]
