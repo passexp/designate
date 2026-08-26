@@ -22,19 +22,19 @@
   --md-accent-bg-color--light:       hsla(0, 0%, 100%, 0.7);
 
   /* Foreground: blue-tinted charcoal */
-  --md-default-fg-color:             hsla(200, 25%, 14%, 0.87);
-  --md-default-fg-color--light:      hsla(200, 25%, 14%, 0.54);
-  --md-default-fg-color--lighter:    hsla(200, 25%, 14%, 0.32);
+  --md-default-fg-color:             hsla(200, 25%, 12%, 1);
+  --md-default-fg-color--light:      hsla(200, 25%, 12%, 0.62);
+  --md-default-fg-color--lighter:    hsla(200, 25%, 12%, 0.38);
   --md-default-fg-color--lightest:   hsla(200, 25%, 14%, 0.07);
 
-  /* Background: warm cream */
-  --md-default-bg-color:             #faf8f5;
-  --md-default-bg-color--light:      hsla(37, 33%, 97%, 0.7);
-  --md-default-bg-color--lighter:    hsla(37, 33%, 97%, 0.3);
-  --md-default-bg-color--lightest:   hsla(37, 33%, 97%, 0.12);
+  /* Background: white */
+  --md-default-bg-color:             #ffffff;
+  --md-default-bg-color--light:      hsla(0, 0%, 100%, 0.7);
+  --md-default-bg-color--lighter:    hsla(0, 0%, 100%, 0.3);
+  --md-default-bg-color--lightest:   hsla(0, 0%, 100%, 0.12);
 
   /* Code */
-  --md-code-bg-color:                #f3f1ed;
+  --md-code-bg-color:                #f1f3f5;
   --md-code-fg-color:                #2c3e4a;
   --md-code-hl-color:                hsla(50, 80%, 65%, 0.5);
   --md-code-hl-color--light:         hsla(50, 80%, 65%, 0.15);
@@ -106,6 +106,13 @@
   font-family: "URW Classico", Optima, "Segoe UI", sans-serif;
   font-weight: 700;
   letter-spacing: -0.01em;
+  /* mkdocs-material renders h1/h5/h6 in a muted grey by default */
+  color: var(--md-default-fg-color);
+}
+
+/* h5 is small-caps-ish by default in material; keep it a real heading */
+.md-typeset h5 {
+  text-transform: none;
 }
 
 .md-typeset h1 {
@@ -130,9 +137,9 @@
   font-size: 0.82rem;
 }
 
-/* === Content width — give serif text more room === */
+/* === Content width — keep the serif measure readable (~75-85 chars) === */
 .md-grid {
-  max-width: 72rem;
+  max-width: 64rem;
 }
 
 /* === Code blocks === */
@@ -151,7 +158,6 @@
   font-style: italic;
   border-left: 3px solid var(--md-accent-fg-color);
   padding-left: 1.2em;
-  color: var(--md-default-fg-color--light);
 }
 
 /* === Admonition titles use heading font === */
