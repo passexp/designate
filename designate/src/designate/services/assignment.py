@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import threading
 from typing import Any
 
@@ -11,6 +12,11 @@ from onorm.normalization_base import Normalizer
 from designate.config.schema import ExperimentConfig
 from designate.db.base import DatabaseBackend, Predicate
 from designate.models.base import BaseModel
+from designate.models.bt_set_disagreement import (
+    BTBatchAssignment,
+    decode_batch_assignment,
+    encode_batch_assignment,
+)
 from designate.models.serialization import deserialize_model
 from designate.preprocessing import (
     build_encoders,
@@ -27,6 +33,10 @@ from designate.types import AssignmentResult, DiscreteAssignment
 from onorm import Pipeline, normalizer_from_dict
 
 logger = logging.getLogger(__name__)
+
+
+class AssignmentConflictError(ValueError):
+    """Raised when a fallback registration conflicts with an existing assignment."""
 
 
 class AssignmentService:
@@ -249,6 +259,80 @@ class AssignmentService:
         logger.info("Assigned %s to participant %s", result, participant_id)
         return result
 
+    def register_uniform_fallback(
+        self,
+        participant_id: str,
+        treatment: str,
+    ) -> DiscreteAssignment:
+        """Validate and atomically register a browser-generated uniform BT batch.
+
+        The response endpoints use this as an availability contingency for a
+        browser that could not obtain an adaptive assignment.  The batch must
+        contain the configured number of distinct, in-universe pairs and must
+        report the exact nominal and sequential without-replacement uniform
+        probabilities.  Semantically identical retries are idempotent; an
+        existing adaptive assignment may be replaced only before any response
+        or independent observation is stored.  A different previously
+        registered fallback is never overwritten.
+        """
+        batch = decode_batch_assignment(treatment)
+        canonical_treatment = encode_batch_assignment(batch)
+
+        with self._lock:
+            if self._model is None:
+                raise RuntimeError("No model loaded — call load_model() first")
+
+            pair_labels = tuple(self._config.treatments.labels or ())
+            batch_size = getattr(self._model, "batch_size", None)
+            _validate_uniform_fallback_batch(
+                batch,
+                pair_labels=pair_labels,
+                batch_size=batch_size,
+            )
+
+            existing = self._db.get_participant(
+                participant_id,
+                ["treatment", "model_version", "raw_data", "response"],
+            )
+            if existing is not None and existing.get("treatment") is not None:
+                try:
+                    existing_treatment = encode_batch_assignment(
+                        decode_batch_assignment(existing["treatment"])
+                    )
+                except ValueError:
+                    existing_treatment = existing["treatment"]
+                if existing_treatment == canonical_treatment:
+                    return DiscreteAssignment(label=existing_treatment)
+
+                raw_data = existing.get("raw_data")
+                existing_method = (
+                    raw_data.get("assignment_method") if isinstance(raw_data, dict) else None
+                )
+                has_outcomes = (
+                    existing.get("response") is not None
+                    or self._db.count_participant_observations(participant_id) > 0
+                )
+                if existing_method == "browser_uniform_fallback" or has_outcomes:
+                    raise AssignmentConflictError(participant_id)
+
+            if getattr(self._model, "phase", None) == "evaluation":
+                raise ValueError("Uniform fallback is unavailable after the selection stage")
+
+            uniform_probability = 1 / len(pair_labels)
+            self._db.upsert_participant(
+                participant_id,
+                {
+                    "raw_data": {"assignment_method": "browser_uniform_fallback"},
+                    "processed_data": {},
+                    "treatment": canonical_treatment,
+                    "assignment_probs": dict.fromkeys(pair_labels, uniform_probability),
+                    "model_version": None,
+                },
+            )
+
+        logger.warning("Registered browser uniform fallback for participant %s", participant_id)
+        return DiscreteAssignment(label=canonical_treatment)
+
     def validate_response(self, treatment: str, response: Any) -> None:
         """Validate an observation using the currently loaded model.
 
@@ -360,3 +444,50 @@ class AssignmentService:
     def model_version(self) -> str | None:
         """Currently loaded model version, or ``None``."""
         return self._model_version
+
+
+def _validate_uniform_fallback_batch(
+    batch: BTBatchAssignment,
+    *,
+    pair_labels: tuple[str, ...],
+    batch_size: Any,
+) -> None:
+    """Validate a uniform sample-without-replacement BT assignment payload."""
+    if not pair_labels:
+        raise ValueError("Uniform fallback requires configured discrete pair labels")
+    if len(set(pair_labels)) != len(pair_labels):
+        raise ValueError("Uniform fallback requires unique configured pair labels")
+    if not isinstance(batch_size, int) or batch_size < 1:
+        raise ValueError("Uniform fallback requires a positive model batch size")
+    if len(batch.pair_ids) != batch_size:
+        raise ValueError(
+            f"Uniform fallback batch has {len(batch.pair_ids)} pairs; expected {batch_size}"
+        )
+    pair_universe = set(pair_labels)
+    unknown = [pair_id for pair_id in batch.pair_ids if pair_id not in pair_universe]
+    if unknown:
+        raise ValueError(f"Uniform fallback contains unknown pair IDs: {unknown}")
+
+    pair_count = len(pair_labels)
+    nominal_probability = 1 / pair_count
+    for slot, (nominal, conditional) in enumerate(
+        zip(
+            batch.nominal_probabilities,
+            batch.conditional_probabilities,
+            strict=True,
+        )
+    ):
+        conditional_probability = 1 / (pair_count - slot)
+        if not math.isclose(nominal, nominal_probability, rel_tol=1e-9, abs_tol=1e-12):
+            raise ValueError(
+                f"Uniform fallback has an invalid nominal probability in slot {slot + 1}"
+            )
+        if not math.isclose(
+            conditional,
+            conditional_probability,
+            rel_tol=1e-9,
+            abs_tol=1e-12,
+        ):
+            raise ValueError(
+                f"Uniform fallback has an invalid conditional probability in slot {slot + 1}"
+            )

@@ -6,10 +6,11 @@ import asyncio
 import logging
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 
 from designate.config import load_config
 from designate.db import DatabaseBackend, connect_db
+from designate.services.assignment import AssignmentConflictError
 from designate.storage import FilesystemStorage
 from designate.types import DiscreteAssignment
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -31,6 +32,11 @@ class SubmitCovariatesRequest(BaseModel):
     covariates: dict[str, Any]
 
 
+class FallbackAssignmentInput(BaseModel):
+    method: Literal["browser_uniform_fallback"]
+    treatment: str
+
+
 class TreatmentResponse(BaseModel):
     participant_id: str
     treatment: str
@@ -41,6 +47,7 @@ class SubmitResponseRequest(BaseModel):
     participant_id: str
     response: Any
     response_time: datetime | None = None
+    fallback_assignment: FallbackAssignmentInput | None = None
 
 
 class ObservationInput(BaseModel):
@@ -51,6 +58,7 @@ class ObservationInput(BaseModel):
 class SubmitObservationsRequest(BaseModel):
     participant_id: str
     observations: list[ObservationInput]
+    fallback_assignment: FallbackAssignmentInput | None = None
 
 
 class ObservationReceipt(BaseModel):
@@ -343,6 +351,11 @@ async def submit_response(request: SubmitResponseRequest, raw: Request) -> None:
             request.participant_id,
             request.response,
             response_time,
+            fallback_treatment=(
+                request.fallback_assignment.treatment
+                if request.fallback_assignment is not None
+                else None
+            ),
         )
     except KeyError:
         raise HTTPException(
@@ -352,6 +365,11 @@ async def submit_response(request: SubmitResponseRequest, raw: Request) -> None:
         raise HTTPException(
             status_code=409,
             detail=f"Participant {request.participant_id!r} already has a different response",
+        ) from None
+    except AssignmentConflictError:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Participant {request.participant_id!r} has outcomes for another assignment",
         ) from None
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=f"Invalid response: {exc}") from None
@@ -375,10 +393,20 @@ async def submit_observations(
                 for observation in request.observations
             ],
             datetime.now(UTC),
+            fallback_treatment=(
+                request.fallback_assignment.treatment
+                if request.fallback_assignment is not None
+                else None
+            ),
         )
     except KeyError:
         raise HTTPException(
             status_code=404, detail=f"Participant {request.participant_id!r} not found"
+        ) from None
+    except AssignmentConflictError:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Participant {request.participant_id!r} has outcomes for another assignment",
         ) from None
     except (NotImplementedError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=f"Invalid observations: {exc}") from None
