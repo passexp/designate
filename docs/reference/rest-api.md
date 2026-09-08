@@ -148,6 +148,25 @@ invalid response returns `422 Unprocessable Entity` and is not persisted.
 For an observation-stream model, a changed complete response instead revises
 the same independently keyed observations and updates the stored final vector.
 
+For a BT selection-stage availability contingency, this endpoint and
+`POST /submit-observations` also accept an optional fallback envelope:
+
+```json
+{
+  "fallback_assignment": {
+    "method": "browser_uniform_fallback",
+    "treatment": "{...encoded BT batch...}"
+  }
+}
+```
+
+The server registers the treatment before validating the outcomes. It accepts
+only a genuinely uniform, without-replacement batch over the configured pair
+universe. Identical retries are idempotent. A clean adaptive assignment may be
+replaced to recover from a lost assignment response, but any existing response
+or observation makes a different assignment a `409 Conflict`. Fallback rows
+have a null model version and record their provenance in `raw_data`.
+
 ---
 
 ### POST `/submit-observations`
@@ -167,7 +186,9 @@ into observation-stream ingestion.
 
 The server records the current UTC ingestion time when an observation key is
 first stored. The participant's stored treatment is authoritative: the model
-validates that every observation ID belongs to that assignment.
+validates that every observation ID belongs to that assignment. The optional
+`fallback_assignment` envelope described under `POST /submit-response` is also
+supported here and is reconciled before this validation.
 
 **Response** (`200 OK`):
 

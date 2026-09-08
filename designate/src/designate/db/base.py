@@ -373,6 +373,14 @@ class DatabaseBackend(ABC):
         row = self._conn.execute(sql, params).fetchone()
         return row[0]
 
+    def count_participant_observations(self, participant_id: str) -> int:
+        """Count independently stored observations for one participant."""
+        row = self._conn.execute(
+            f"SELECT COUNT(*) FROM observations WHERE participant_id = {self._dialect.placeholder}",
+            (participant_id,),
+        ).fetchone()
+        return row[0]
+
     # ── Model checkpoints ──
 
     def insert_checkpoint(self, version_time: datetime) -> None:

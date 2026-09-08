@@ -173,6 +173,7 @@ class AsyncOrchestrator:
         participant_id: str,
         response: Any,
         response_time: datetime,
+        fallback_treatment: str | None = None,
     ) -> bool:
         """Persist an outcome and apply a configured response barrier.
 
@@ -191,6 +192,13 @@ class AsyncOrchestrator:
         """
         loop = asyncio.get_running_loop()
         async with self._lock:
+            if fallback_treatment is not None:
+                await loop.run_in_executor(
+                    self._pool,
+                    self._assignment.register_uniform_fallback,
+                    participant_id,
+                    fallback_treatment,
+                )
             recorded = await loop.run_in_executor(
                 self._pool,
                 self._record_response_sync,
@@ -212,6 +220,7 @@ class AsyncOrchestrator:
         participant_id: str,
         observations: list[tuple[str, Any]],
         recorded_at: datetime,
+        fallback_treatment: str | None = None,
     ) -> ObservationWriteResult:
         """Persist one or more model-defined observations idempotently.
 
@@ -221,6 +230,13 @@ class AsyncOrchestrator:
         """
         loop = asyncio.get_running_loop()
         async with self._lock:
+            if fallback_treatment is not None:
+                await loop.run_in_executor(
+                    self._pool,
+                    self._assignment.register_uniform_fallback,
+                    participant_id,
+                    fallback_treatment,
+                )
             result = await loop.run_in_executor(
                 self._pool,
                 self._record_observations_sync,
