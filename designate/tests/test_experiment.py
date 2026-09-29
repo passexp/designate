@@ -137,7 +137,7 @@ class TestExperimentThompsonSampling:
             treatments=DiscreteTreatments(labels=("A", "B")),
             covariates={"x": Numeric()},
         )
-        with pytest.raises(KeyError, match="not found"):
+        with pytest.raises(KeyError, match="not been assigned"):
             exp.submit_outcome("nonexistent", 1)
 
     def test_train_and_reload(self):

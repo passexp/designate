@@ -1,44 +1,76 @@
-"""Abstract base class for database operations."""
+"""The participant and model-version store shared by every backend.
+
+All SQL lives here.  Backends differ only in their connection, parameter
+placeholder, column types in the DDL and (for DoltgreSQL) how an upsert
+names its new values; they set those on the class and inherit the rest.
+
+Storage conventions, identical in every backend:
+
+* Timestamps are integer UTC microseconds since the epoch, set by the
+  server process.  Callers read and write aware ``datetime`` objects.
+* JSON columns (``raw_data``, ``processed_data``, ``assignment_probs``,
+  ``response``, ``preprocessor``) are TEXT holding JSON.
+* ``participants.trained_version`` names the first model version whose
+  training included the participant's response; ``NULL`` means not yet
+  used.  Incremental updates consume exactly the untrained responses and
+  stamp them in the same transaction that records the new version, so a
+  response is applied once regardless of timing.
+"""
 
 from __future__ import annotations
 
 import json
-from abc import ABC, abstractmethod
+import threading
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Any, Protocol
-
-
-class DBConnection(Protocol):
-    """Minimal interface for database connections used by DatabaseBackend.
-
-    Intentionally loose to accommodate sqlite3.Connection and
-    psycopg.Connection, which have different ``execute`` signatures.
-    """
-
-    def execute(self, *args: Any, **kwargs: Any) -> Any: ...
-    def commit(self) -> None: ...
-    def rollback(self) -> None: ...
-    def close(self) -> None: ...
+from typing import Any, ClassVar
 
 
 class Predicate(StrEnum):
-    """Named predicates for participant queries."""
+    """Named filters for participant queries."""
 
-    RESPONSE_IS_NOT_NULL = "response_is_not_null"
-    RESPONSE_TIME_BEFORE = "response_time_before"
-    RESPONSE_TIME_AFTER = "response_time_after"
-    CREATED_BEFORE = "created_before"
-    CREATED_AFTER = "created_after"
+    ASSIGNED = "assigned"  # treatment IS NOT NULL
+    RESPONDED = "responded"  # response IS NOT NULL
+    UNTRAINED = "untrained"  # trained_version IS NULL
 
 
-# Columns that store JSON data (serialized as TEXT in SQLite, JSONB in Postgres)
-JSON_COLUMNS = frozenset({"raw_data", "processed_data", "assignment_probs"})
+class VersionKind(StrEnum):
+    """How a model version was produced."""
 
-# Valid column names in the participants table.  All user-provided column
-# references are validated against this whitelist to prevent SQL injection.
-VALID_COLUMNS = frozenset(
+    INITIAL = "initial"  # the prior, before any data
+    FULL = "full"  # rebuilt from every relevant participant
+    INCREMENTAL = "incremental"  # previous version plus new responses
+
+
+@dataclass(frozen=True)
+class ModelVersion:
+    """A row of ``model_versions``.
+
+    Attributes:
+        version: Version identifier (also the model blob's storage key).
+        version_time: When the version was created (UTC).
+        kind: How it was produced.
+        n_responses: Total responses the model had learned from.
+        preprocessor: JSON of the preprocessor state, if saved.
+    """
+
+    version: str
+    version_time: datetime
+    kind: VersionKind
+    n_responses: int
+    preprocessor: str | None = None
+
+
+class ResponseAlreadyRecordedError(ValueError):
+    """A response was submitted for a participant that already has one."""
+
+
+JSON_COLUMNS = frozenset({"raw_data", "processed_data", "assignment_probs", "response"})
+TIME_COLUMNS = frozenset({"created_at", "response_time"})
+PARTICIPANT_COLUMNS = frozenset(
     {
         "participant_id",
         "raw_data",
@@ -49,280 +81,321 @@ VALID_COLUMNS = frozenset(
         "response",
         "created_at",
         "response_time",
+        "trained_version",
     }
 )
+_PREDICATES = {
+    Predicate.ASSIGNED: "treatment IS NOT NULL",
+    Predicate.RESPONDED: "response IS NOT NULL",
+    Predicate.UNTRAINED: "trained_version IS NULL",
+}
 
 
-@dataclass(frozen=True, slots=True)
-class Dialect:
-    """SQL dialect differences between backends.
+def to_micros(t: datetime) -> int:
+    """UTC microseconds since the epoch for an aware datetime."""
+    if t.tzinfo is None:
+        msg = f"Naive datetime {t!r}; timestamps must be timezone-aware"
+        raise ValueError(msg)
+    delta = t.astimezone(UTC) - datetime(1970, 1, 1, tzinfo=UTC)
+    return (delta.days * 86_400 + delta.seconds) * 1_000_000 + delta.microseconds
 
-    Attributes:
-        placeholder: Parameter placeholder (``"?"`` for SQLite, ``"%s"`` for Postgres).
-        json_placeholder: Placeholder for JSON columns (``"?"`` for SQLite,
-            ``"%s::jsonb"`` for Postgres).
-        serialize_datetime: Whether datetimes must be converted to ISO strings
-            before binding (SQLite) vs passed as native objects (Postgres).
-        deserialize_json: Whether JSON columns in result rows need explicit
-            ``json.loads`` (SQLite TEXT) vs auto-deserialized (Postgres JSONB).
-        deserialize_datetime: Whether datetime columns in result rows need
-            ``datetime.fromisoformat`` (SQLite TEXT) vs are already datetime
-            objects (Postgres TIMESTAMPTZ).
-        row_key_access: Whether result rows support key access (``row[field]``)
-            vs positional-only (``row[index]``).
-        use_excluded: Whether ``ON CONFLICT ... DO UPDATE`` can reference columns
-            via the ``EXCLUDED`` pseudo-table (SQLite, Postgres) or must repeat
-            parameter placeholders (DoltgreSQL).
+
+def from_micros(us: int | None) -> datetime | None:
+    """Inverse of :func:`to_micros` (``None`` passes through)."""
+    if us is None:
+        return None
+    return datetime.fromtimestamp(us // 1_000_000, tz=UTC).replace(microsecond=us % 1_000_000)
+
+
+def now() -> datetime:
+    """The current UTC time (the only clock used for stored timestamps)."""
+    return datetime.now(UTC)
+
+
+class DatabaseBackend:
+    """Participant records and model versions.
+
+    Subclasses provide ``_connect()`` and set ``placeholder``, ``_ddl`` and
+    ``use_excluded``.  One connection is shared behind a lock, so a backend
+    may be used from several threads.
     """
 
-    placeholder: str
-    json_placeholder: str
-    serialize_datetime: bool
-    deserialize_json: bool
-    deserialize_datetime: bool
-    row_key_access: bool
-    use_excluded: bool = True
+    placeholder: ClassVar[str] = "?"
+    use_excluded: ClassVar[bool] = True
+    _ddl: ClassVar[Sequence[str]] = ()
 
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._conn = self._connect()
+        try:
+            with self._transaction():
+                for statement in self._ddl:
+                    self._conn.execute(statement)
+        finally:
+            self._check_schema()
 
-class DatabaseBackend(ABC):
-    """Minimal database operations for experimental design.
+    # ── Backend hooks ────────────────────────────────────────────────
 
-    The ``where`` parameter on query/count methods accepts a dict of named
-    predicates.  Supported predicates:
+    def _connect(self) -> Any:
+        raise NotImplementedError
 
-    - ``response_is_not_null: True`` — participant has a recorded response.
-    - ``response_time_before: datetime`` — response recorded before the given time.
-    - ``response_time_after: datetime`` — response recorded after the given time.
-    - ``created_before: datetime`` — participant created before the given time.
-    - ``created_after: datetime`` — participant created after the given time.
+    @contextmanager
+    def _transaction(self) -> Iterator[None]:
+        """Run the block in one transaction (commit on success, roll back on error)."""
+        with self._lock:
+            try:
+                yield
+                self._conn.commit()
+            except BaseException:
+                self._conn.rollback()
+                raise
 
-    Each backend maps these to its native query language.
+    def _execute(self, sql: str, params: Sequence[Any] = ()) -> Any:
+        return self._conn.execute(sql.replace("?", self.placeholder), tuple(params))
 
-    Subclasses must set ``_dialect`` and ``_conn`` before calling any of the
-    concrete methods defined here.
-    """
+    def _check_schema(self) -> None:
+        try:
+            self._execute("SELECT trained_version FROM participants WHERE 1 = 0").fetchall()
+            self._execute("SELECT n_responses FROM model_versions WHERE 1 = 0").fetchall()
+        except Exception as exc:
+            msg = (
+                "This database was created by an older version of designate and is not "
+                "compatible; start from a new database"
+            )
+            raise RuntimeError(msg) from exc
 
-    _dialect: Dialect
-    _conn: DBConnection
-    _valid_columns: frozenset[str] = VALID_COLUMNS
-
-    # ── Column validation ──
-
-    def _validate_columns(self, columns: list[str] | tuple[str, ...], *, context: str) -> None:
-        """Raise ValueError if any column name is not in the whitelist."""
-        invalid = set(columns) - self._valid_columns
-        if invalid:
-            msg = f"Invalid column name(s) in {context}: {invalid}"
-            raise ValueError(msg)
-
-    # ── Participant CRUD ──
+    # ── Participants ─────────────────────────────────────────────────
 
     def upsert_participant(self, participant_id: str, fields: dict[str, Any]) -> None:
-        """Insert or update a participant record.
+        """Create or update a participant, writing only the given columns.
 
-        ``fields`` is a flat dict whose keys correspond to database columns
-        (e.g. ``raw_data``, ``processed_data``, ``treatment``, ``response``,
-        ``response_time``).  Only the provided keys are written; existing
-        values for other columns are preserved on update.
+        ``created_at`` is set to the current time on insert unless given.
         """
-        d = self._dialect
-        self._validate_columns(list(fields.keys()), context="upsert_participant fields")
-        cols = ["participant_id"]
-        placeholders = [d.placeholder]
-        vals: list[Any] = [participant_id]
-
-        for col, val in fields.items():
-            cols.append(col)
-            if col in JSON_COLUMNS:
-                placeholders.append(d.json_placeholder)
-                vals.append(json.dumps(val))
+        cols = list(fields)
+        _validate(cols)
+        insert = {"created_at": now(), **fields}
+        insert_cols = ["participant_id", *insert]
+        values = [participant_id, *(_encode(c, v) for c, v in insert.items())]
+        marks = ", ".join("?" for _ in insert_cols)
+        sql = f"INSERT INTO participants ({', '.join(insert_cols)}) VALUES ({marks})"  # noqa: S608
+        params = list(values)
+        if cols:
+            if self.use_excluded:
+                updates = ", ".join(f"{c} = EXCLUDED.{c}" for c in cols)
             else:
-                placeholders.append(d.placeholder)
-                vals.append(val)
-
-        col_names = ", ".join(cols)
-        placeholder_str = ", ".join(placeholders)
-        update_cols = [c for c in cols if c != "participant_id"]
-
-        if d.use_excluded:
-            updates = ", ".join(f"{c} = EXCLUDED.{c}" for c in update_cols)
-            all_vals = vals
+                updates = ", ".join(f"{c} = ?" for c in cols)
+                params += [_encode(c, fields[c]) for c in cols]
+            sql += f" ON CONFLICT (participant_id) DO UPDATE SET {updates}"
         else:
-            update_parts: list[str] = []
-            extra_vals: list[Any] = []
-            for c in update_cols:
-                idx = cols.index(c)
-                update_parts.append(f"{c} = {placeholders[idx]}")
-                extra_vals.append(vals[idx])
-            updates = ", ".join(update_parts)
-            all_vals = vals + extra_vals
-
-        if updates:
-            sql = (
-                f"INSERT INTO participants ({col_names}) VALUES ({placeholder_str}) "
-                f"ON CONFLICT (participant_id) DO UPDATE SET {updates}"
-            )
-        else:
-            sql = (
-                f"INSERT INTO participants ({col_names}) VALUES ({placeholder_str}) "
-                f"ON CONFLICT (participant_id) DO NOTHING"
-            )
-            all_vals = vals
-        self._conn.execute(sql, all_vals)
-        self._commit()
+            sql += " ON CONFLICT (participant_id) DO NOTHING"
+        with self._transaction():
+            self._execute(sql, params)
 
     def get_participant(self, participant_id: str, fields: list[str]) -> dict[str, Any] | None:
-        """Retrieve specific fields for a participant.
-
-        Returns ``None`` if the participant does not exist.
-        """
-        self._validate_columns(fields, context="get_participant fields")
-        col_expr = ", ".join(fields)
-        ph = self._dialect.placeholder
-        row = self._conn.execute(
-            f"SELECT {col_expr} FROM participants WHERE participant_id = {ph}",  # noqa: S608
-            (participant_id,),
-        ).fetchone()
-        if row is None:
-            return None
-        return self._row_to_dict(row, fields)
+        """Selected columns of one participant, or ``None`` if absent."""
+        _validate(fields)
+        with self._lock:
+            row = self._execute(
+                f"SELECT {', '.join(fields)} FROM participants WHERE participant_id = ?",  # noqa: S608
+                (participant_id,),
+            ).fetchone()
+        return None if row is None else _decode_row(fields, row)
 
     def query_participants(
         self,
         fields: list[str],
-        where: dict[Predicate, Any] | None = None,
+        where: Sequence[Predicate] = (),
         order_by: str | None = None,
-        limit: int | None = None,
     ) -> list[dict[str, Any]]:
-        """Query participants matching the given predicates.
+        """Selected columns of all participants matching every predicate."""
+        _validate(fields)
+        sql = f"SELECT {', '.join(fields)} FROM participants" + _where(where)  # noqa: S608
+        if order_by:
+            _validate([order_by])
+            sql += f" ORDER BY {order_by}, participant_id"
+        with self._lock:
+            rows = self._execute(sql).fetchall()
+        return [_decode_row(fields, r) for r in rows]
 
-        Args:
-            fields: Column names to return.
-            where: Named-predicate filter dict (see class docstring).
-            order_by: Column name to sort by.
-            limit: Maximum number of rows to return.
+    def count_participants(self, where: Sequence[Predicate] = ()) -> int:
+        """Number of participants matching every predicate."""
+        with self._lock:
+            return int(
+                self._execute("SELECT COUNT(*) FROM participants" + _where(where)).fetchone()[0]
+            )
+
+    def record_response(self, participant_id: str, response: Any) -> datetime:
+        """Store a participant's response, stamped with the current time.
+
+        Returns:
+            The recorded ``response_time``.
+
+        Raises:
+            KeyError: If the participant does not exist or has no treatment.
+            ResponseAlreadyRecordedError: If a response is already stored.
         """
-        self._validate_columns(fields, context="query_participants fields")
-        if order_by:
-            self._validate_columns([order_by], context="query_participants order_by")
-        col_expr = ", ".join(fields)
-        sql = f"SELECT {col_expr} FROM participants"  # noqa: S608
-        params: list[Any] = []
+        if response is None:
+            msg = "response must not be None"
+            raise ValueError(msg)
+        t = now()
+        with self._transaction():
+            cur = self._execute(
+                "UPDATE participants SET response = ?, response_time = ? "
+                "WHERE participant_id = ? AND treatment IS NOT NULL AND response IS NULL",
+                (json.dumps(response), to_micros(t), participant_id),
+            )
+            if cur.rowcount == 1:
+                return t
+            row = self._execute(
+                "SELECT treatment, response FROM participants WHERE participant_id = ?",
+                (participant_id,),
+            ).fetchone()
+        if row is None or row[0] is None:
+            msg = f"Participant {participant_id!r} has not been assigned"
+            raise KeyError(msg)
+        msg = f"Participant {participant_id!r} already has a response"
+        raise ResponseAlreadyRecordedError(msg)
 
-        if where:
-            clauses, params = self._build_where(where)
-            sql += " WHERE " + " AND ".join(clauses)
+    # ── Model versions ───────────────────────────────────────────────
 
-        if order_by:
-            sql += f" ORDER BY {order_by}"
-        if limit is not None:
-            sql += f" LIMIT {self._dialect.placeholder}"
-            params.append(limit)
+    def insert_version(
+        self,
+        version: ModelVersion,
+        trained_participants: Sequence[str] = (),
+    ) -> None:
+        """Record a model version and stamp the participants it newly learned from.
 
-        rows = self._conn.execute(sql, params).fetchall()
-        return [self._row_to_dict(r, fields) for r in rows]
+        Both happen in one transaction; the version row is the commit point
+        for a model whose blob has already been written to storage.
+        """
+        with self._transaction():
+            self._execute(
+                "INSERT INTO model_versions "
+                "(version, version_time, kind, n_responses, preprocessor) VALUES (?, ?, ?, ?, ?)",
+                (
+                    version.version,
+                    to_micros(version.version_time),
+                    str(version.kind),
+                    version.n_responses,
+                    version.preprocessor,
+                ),
+            )
+            for pid in trained_participants:
+                self._execute(
+                    "UPDATE participants SET trained_version = ? "
+                    "WHERE participant_id = ? AND trained_version IS NULL",
+                    (version.version, pid),
+                )
+        self._after_version(version)
 
-    def count_participants(self, where: dict[Predicate, Any] | None = None) -> int:
-        """Count participants matching the given predicates."""
-        sql = "SELECT COUNT(*) FROM participants"
-        params: list[Any] = []
+    def _after_version(self, version: ModelVersion) -> None:
+        """Hook run after a version is committed (DoltgreSQL commits a snapshot)."""
 
-        if where:
-            clauses, params = self._build_where(where)
-            sql += " WHERE " + " AND ".join(clauses)
+    def set_preprocessor(self, version: str, preprocessor: str) -> None:
+        """Replace the preprocessor snapshot stored with *version*."""
+        with self._transaction():
+            self._execute(
+                "UPDATE model_versions SET preprocessor = ? WHERE version = ?",
+                (preprocessor, version),
+            )
 
-        row = self._conn.execute(sql, params).fetchone()
-        return row[0]
+    def latest_version(self, kinds: Sequence[VersionKind] | None = None) -> ModelVersion | None:
+        """The most recent version (optionally of the given kinds), or ``None``."""
+        sql = "SELECT version, version_time, kind, n_responses, preprocessor FROM model_versions"
+        params: list[str] = []
+        if kinds:
+            sql += f" WHERE kind IN ({', '.join('?' for _ in kinds)})"
+            params = [str(k) for k in kinds]
+        sql += " ORDER BY version_time DESC, version DESC LIMIT 1"
+        with self._lock:
+            row = self._execute(sql, params).fetchone()
+        return None if row is None else _version(row)
 
-    # ── Model checkpoints ──
+    def get_version(self, version: str) -> ModelVersion:
+        """The row for *version*.
 
-    def insert_checkpoint(self, version_time: datetime) -> None:
-        """Record a new model version checkpoint."""
-        d = self._dialect
-        bound = version_time.isoformat() if d.serialize_datetime else version_time
-        self._conn.execute(
-            f"INSERT INTO model_checkpoints (version_time) VALUES ({d.placeholder})",
-            (bound,),
-        )
-        self._commit()
-
-    def get_latest_checkpoint(self) -> datetime | None:
-        """Return the most recent checkpoint timestamp, or ``None`` if empty."""
-        row = self._conn.execute(
-            "SELECT version_time FROM model_checkpoints ORDER BY version_time DESC LIMIT 1"
-        ).fetchone()
+        Raises:
+            KeyError: If it does not exist.
+        """
+        with self._lock:
+            row = self._execute(
+                "SELECT version, version_time, kind, n_responses, preprocessor "
+                "FROM model_versions WHERE version = ?",
+                (version,),
+            ).fetchone()
         if row is None:
-            return None
-        val = row[0]
-        return datetime.fromisoformat(val) if self._dialect.deserialize_datetime else val
+            raise KeyError(version)
+        return _version(row)
 
-    # ── Utility ──
+    def list_versions(self) -> list[ModelVersion]:
+        """All versions, oldest first."""
+        with self._lock:
+            rows = self._execute(
+                "SELECT version, version_time, kind, n_responses, preprocessor "
+                "FROM model_versions ORDER BY version_time, version"
+            ).fetchall()
+        return [_version(r) for r in rows]
 
-    @abstractmethod
+    # ── Utility ──────────────────────────────────────────────────────
+
     def health_check(self) -> bool:
-        """Test database connectivity.  Returns ``True`` if healthy."""
+        """``True`` if the database answers a trivial query."""
+        try:
+            with self._lock:
+                self._execute("SELECT 1").fetchone()
+        except Exception:
+            return False
+        return True
 
     def close(self) -> None:
-        """Close the database connection."""
-        self._conn.close()
-
-    # ── Internal helpers ──
-
-    def _commit(self) -> None:
-        """Commit the current transaction.  Override for autocommit backends."""
-        self._conn.commit()
-
-    def _build_where(self, predicates: dict[Predicate, Any]) -> tuple[list[str], list[Any]]:
-        """Map named predicates to SQL WHERE clauses."""
-        d = self._dialect
-        clauses: list[str] = []
-        params: list[Any] = []
-
-        for key, value in predicates.items():
-            if key == Predicate.RESPONSE_IS_NOT_NULL and value:
-                clauses.append("response IS NOT NULL")
-            elif key in _PREDICATE_COLUMNS:
-                clauses.append(f"{_PREDICATE_COLUMNS[key]} {d.placeholder}")
-                bound = (
-                    value.isoformat()
-                    if d.serialize_datetime and isinstance(value, datetime)
-                    else value
-                )
-                params.append(bound)
-            else:
-                msg = f"Unknown predicate: {key}"
-                raise ValueError(msg)
-
-        return clauses, params
-
-    def _row_to_dict(self, row: Any, fields: list[str]) -> dict[str, Any]:
-        """Convert a database row to a dict, deserializing JSON columns if needed."""
-        if self._dialect.row_key_access:
-            result: dict[str, Any] = {}
-            for field in fields:
-                val = row[field]
-                if (
-                    self._dialect.deserialize_json
-                    and field in JSON_COLUMNS
-                    and isinstance(val, str)
-                ):
-                    val = json.loads(val)
-                result[field] = val
-            return result
-        # Positional row access (e.g. Postgres without RealDictCursor)
-        result = {}
-        for i, field in enumerate(fields):
-            val = row[i]
-            if self._dialect.deserialize_json and field in JSON_COLUMNS and isinstance(val, str):
-                val = json.loads(val)
-            result[field] = val
-        return result
+        """Close the connection."""
+        with self._lock:
+            self._conn.close()
 
 
-# Mapping from predicate name → "column operator" fragment
-_PREDICATE_COLUMNS: dict[Predicate, str] = {
-    Predicate.RESPONSE_TIME_BEFORE: "response_time <",
-    Predicate.RESPONSE_TIME_AFTER: "response_time >",
-    Predicate.CREATED_BEFORE: "created_at <",
-    Predicate.CREATED_AFTER: "created_at >",
-}
+# ── Helpers ──────────────────────────────────────────────────────────
+
+
+def _validate(columns: Sequence[str]) -> None:
+    invalid = set(columns) - PARTICIPANT_COLUMNS
+    if invalid:
+        msg = f"Invalid column name(s): {sorted(invalid)}"
+        raise ValueError(msg)
+
+
+def _where(predicates: Sequence[Predicate]) -> str:
+    return " WHERE " + " AND ".join(_PREDICATES[p] for p in predicates) if predicates else ""
+
+
+def _encode(column: str, value: Any) -> Any:
+    if value is None:
+        return None
+    if column in JSON_COLUMNS:
+        return json.dumps(value)
+    if column in TIME_COLUMNS:
+        return to_micros(value)
+    return value
+
+
+def _decode_row(fields: Sequence[str], row: Any) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for i, field in enumerate(fields):
+        value = row[i]
+        if value is not None and field in JSON_COLUMNS:
+            value = json.loads(value)
+        elif field in TIME_COLUMNS:
+            value = from_micros(value)
+        out[field] = value
+    return out
+
+
+def _version(row: Any) -> ModelVersion:
+    created = from_micros(row[1])
+    assert created is not None
+    return ModelVersion(
+        version=row[0],
+        version_time=created,
+        kind=VersionKind(row[2]),
+        n_responses=int(row[3]),
+        preprocessor=row[4],
+    )

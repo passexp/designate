@@ -13,8 +13,6 @@ from designate.config.schema import (
 )
 from designate.db.sqlite import SQLiteBackend
 from designate.models import ModelType
-from designate.models.fixed import FixedProbabilityModel
-from designate.models.serialization import serialize_model
 from designate.storage.memory import MemoryStorage
 from runner.config import RuntimeConfig
 from runner.main import PendingAssignments
@@ -35,8 +33,6 @@ def make_test_app(tmp_path: str):
 
     db = SQLiteBackend(tmp_path)
     storage = MemoryStorage()
-    model = FixedProbabilityModel(treatment_labels=["A", "B"])
-    storage.save_model("v20260101T000000", serialize_model(model))
 
     runtime = RuntimeConfig(
         config_path=Path("/tmp/test.yaml"),
@@ -45,6 +41,7 @@ def make_test_app(tmp_path: str):
     )
 
     orch = AsyncOrchestrator(runtime, config, db, storage)
+    orch._updater.ensure_initial_model()
 
     app.state.orchestrator = orch
     app.state.db = db

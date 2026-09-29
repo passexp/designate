@@ -1,16 +1,17 @@
-"""Synchronous model update service — train models, save to storage."""
+"""Model update service — build model versions from the database."""
 
 from __future__ import annotations
 
-import json
 import logging
-from datetime import UTC, datetime
+from collections.abc import Sequence
+from datetime import datetime
 from typing import Any
 
 from designate.config.schema import ExperimentConfig
-from designate.db.base import DatabaseBackend, Predicate
+from designate.db.base import DatabaseBackend, ModelVersion, Predicate, VersionKind, now
 from designate.models import (
     AssignmentTimeModel,
+    BaseModel,
     IncrementalModel,
     OutcomeModel,
     StaticModel,
@@ -24,33 +25,31 @@ from designate.types import Observation
 
 logger = logging.getLogger(__name__)
 
+_FIELDS = [
+    "participant_id",
+    "processed_data",
+    "treatment",
+    "response",
+    "assignment_probs",
+    "trained_version",
+]
+
 
 class ModelUpdateService:
-    """Train models from database data and persist to storage.
+    """Create model versions: the initial prior, full rebuilds and incremental updates.
 
-    This service is **synchronous** — the runner decides when to call
-    ``train()`` or ``incremental_update()`` (e.g. in response to a
-    ``MonitorAction``).
+    Each new version writes its model blob to storage, then records a
+    ``model_versions`` row and stamps ``trained_version`` on the
+    participants whose responses it used for the first time — both in one
+    database transaction, which is the version's commit point.
 
-    Thread-safety
-    -------------
-    **Not thread-safe — caller must synchronize.**  This service holds no
-    internal lock.  While its instance attributes are effectively immutable
-    after construction, ``train()`` and ``batch_update()`` perform
-    read-modify-write cycles against the database and storage backends that
-    are not atomic.  Concurrent calls could produce conflicting model
-    versions or corrupt checkpoint ordering.
-
-    In the standard deployment the ``AsyncOrchestrator`` in the runner
-    package serializes all training calls behind an ``asyncio.Lock``.
-    If you use ``ModelUpdateService`` outside the orchestrator, you must
-    provide your own locking to ensure at most one training operation
-    runs at a time.
+    **Not thread-safe**: run at most one update at a time (the runner's
+    orchestrator serializes them).
 
     Args:
         config: Experiment configuration.
-        db: Database backend for querying training data.
-        storage: Storage backend for saving model artifacts.
+        db: Database backend.
+        storage: Storage backend for model blobs.
     """
 
     def __init__(
@@ -64,18 +63,15 @@ class ModelUpdateService:
         self._storage = storage
         self._feature_names: list[str] = build_graph(config).output_names
 
-    def ensure_initial_model(self) -> str:
-        """Save the model at its prior if storage is empty; return the latest version."""
-        latest = self._storage.get_latest_version()
+    def ensure_initial_model(self, preprocessor: str | None = None) -> str:
+        """Record the model at its prior if no version exists; return the latest version."""
+        latest = self._db.latest_version()
         if latest is not None:
-            return latest
-        version = _version_string(datetime.now(UTC))
-        self._storage.save_model(version, serialize_model(build_model(self._config)))
-        logger.info("Seeded initial %s model version %s", self._config.model.type, version)
-        return version
+            return latest.version
+        return self._commit(build_model(self._config), VersionKind.INITIAL, 0, (), preprocessor)
 
-    def train(self) -> str:
-        """Full retrain: rebuild the model from the database and save it.
+    def train(self, preprocessor: str | None = None) -> str:
+        """Rebuild the model from the database and record it as a new version.
 
         What is replayed depends on the model's base type:
 
@@ -83,32 +79,28 @@ class ModelUpdateService:
         - :class:`AssignmentTimeModel`: every assigned unit, in assignment order.
         - :class:`OutcomeModel`: every responded unit, in assignment order.
 
+        Args:
+            preprocessor: Preprocessor state to store with the version.
+
         Returns:
             The new version string.
-        """
-        version_time = datetime.now(UTC)
-        version = _version_string(version_time)
-        model = build_model(self._config)
 
+        Raises:
+            RuntimeError: If an outcome model has no responses to learn from.
+        """
+        model = build_model(self._config)
         match model:
             case StaticModel():
-                n = 0
+                rows: list[dict[str, Any]] = []
             case AssignmentTimeModel():
-                rows = self._query({Predicate.CREATED_BEFORE: version_time})
+                rows = self._query(Predicate.ASSIGNED)
                 model.replay([self._observation(r) for r in rows])
-                n = len(rows)
             case OutcomeModel():
-                rows = self._query(
-                    {
-                        Predicate.RESPONSE_IS_NOT_NULL: True,
-                        Predicate.RESPONSE_TIME_BEFORE: version_time,
-                    }
-                )
+                rows = self._query(Predicate.RESPONDED)
                 if not rows:
                     msg = "No training data available"
                     raise RuntimeError(msg)
                 model.train([self._observation(r) for r in rows])
-                n = len(rows)
             case _:
                 msg = (
                     f"{type(model).__name__} must subclass StaticModel, "
@@ -116,77 +108,79 @@ class ModelUpdateService:
                 )
                 raise TypeError(msg)
 
-        self._storage.save_model(version, serialize_model(model))
-        self._db.insert_checkpoint(version_time)
-        logger.info("Trained %s model version %s on %d units", self._config.model.type, version, n)
-        return version
+        responded = [r for r in rows if r["response"] is not None]
+        new = [r["participant_id"] for r in responded if r["trained_version"] is None]
+        return self._commit(model, VersionKind.FULL, len(responded), new, preprocessor)
 
-    def batch_update(self) -> str:
-        """Incremental update of the latest model with responses since the last checkpoint.
+    def incremental_update(self, preprocessor: str | None = None) -> str:
+        """Fold responses not yet used into the latest model.
 
-        :class:`IncrementalModel` instances fold in the new responses with
-        ``partial_fit``.  Other trainable models are fully retrained, and
-        static models return the latest version unchanged.  Falls back to a
-        full retrain when there is no prior checkpoint or model.
+        Models that are not :class:`IncrementalModel` are rebuilt with
+        :meth:`train` instead; a :class:`StaticModel` keeps its version.
 
         Returns:
-            The new version string.
+            The new (or, for static models, current) version string.
+
+        Raises:
+            RuntimeError: If there are no new responses.
         """
-        last_checkpoint = self._db.get_latest_checkpoint()
-        latest_version = self._storage.get_latest_version()
-        if last_checkpoint is None or latest_version is None:
-            return self.train()
-
-        model = deserialize_model(self._storage.load_model(latest_version))
+        latest = self._db.latest_version()
+        if latest is None:
+            return self.train(preprocessor)
+        model = deserialize_model(self._storage.load_model(latest.version))
         if isinstance(model, StaticModel):
-            return latest_version
+            return latest.version
         if not isinstance(model, IncrementalModel):
-            return self.train()
+            return self.train(preprocessor)
 
-        version_time = datetime.now(UTC)
-        version = _version_string(version_time)
-        rows = self._query(
-            {
-                Predicate.RESPONSE_IS_NOT_NULL: True,
-                Predicate.RESPONSE_TIME_AFTER: last_checkpoint,
-                Predicate.RESPONSE_TIME_BEFORE: version_time,
-            }
-        )
+        rows = self._query(Predicate.RESPONDED, Predicate.UNTRAINED)
         if not rows:
-            msg = "No new data since last checkpoint"
+            msg = "No new responses since the last version"
             raise RuntimeError(msg)
-
         for row in rows:
             model.partial_fit(self._observation(row))
+        return self._commit(
+            model,
+            VersionKind.INCREMENTAL,
+            latest.n_responses + len(rows),
+            [r["participant_id"] for r in rows],
+            preprocessor,
+        )
 
+    def _commit(
+        self,
+        model: BaseModel,
+        kind: VersionKind,
+        n_responses: int,
+        trained: Sequence[str],
+        preprocessor: str | None,
+    ) -> str:
+        version_time = now()
+        version = _version_string(version_time)
         self._storage.save_model(version, serialize_model(model))
-        self._db.insert_checkpoint(version_time)
+        self._db.insert_version(
+            ModelVersion(version, version_time, kind, n_responses, preprocessor), trained
+        )
         logger.info(
-            "Incrementally updated %s model version %s with %d new observations",
+            "Recorded %s %s version %s (%d newly used responses)",
+            kind,
             self._config.model.type,
             version,
-            len(rows),
+            len(trained),
         )
         return version
 
-    def _query(self, where: dict[Predicate, Any]) -> list[dict[str, Any]]:
+    def _query(self, *where: Predicate) -> list[dict[str, Any]]:
         return self._db.query_participants(fields=_FIELDS, where=where, order_by="created_at")
 
     def _observation(self, row: dict[str, Any]) -> Observation:
-        """Convert a participant row into a model observation."""
         treatment = row["treatment"]
-        response = row.get("response")
-        if isinstance(response, str):
-            response = json.loads(response)
         return Observation(
             covariates=features_to_array(row["processed_data"], self._feature_names),
             treatment=treatment,
-            response=response,
-            propensity=_factual_propensity(row.get("assignment_probs"), treatment),
+            response=row["response"],
+            propensity=_factual_propensity(row["assignment_probs"], treatment),
         )
-
-
-_FIELDS = ["participant_id", "processed_data", "treatment", "response", "assignment_probs"]
 
 
 def _version_string(version_time: datetime) -> str:

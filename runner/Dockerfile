@@ -36,9 +36,7 @@ RUN mkdir -p /data/model_storage
 # Default environment
 ENV PSYCOPG_IMPL=python \
     STORAGE_PATH=/data/model_storage \
-    DATABASE_URL=sqlite:///data/designate.db \
-    HOST=0.0.0.0 \
-    PORT=8000
+    DATABASE_URL=sqlite:////data/designate.db
 
 EXPOSE 8000
 

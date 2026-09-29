@@ -39,7 +39,8 @@ uv run pytest onorm/tests/  # Run package-specific tests
 
 - Each package is independent with its own `pyproject.toml`
 - All normalizer and balancer state must be JSON-serializable for storage and model versioning
-- Timestamps are always UTC; version boundaries use `response_time < version_time`
+- Timestamps are always UTC, set by the server, and stored as integer microseconds
+- A response belongs to the first model version that trained on it (`participants.trained_version`); incremental updates consume exactly the untrained responses
 - Models, normalizers, and balancers must be restorable from serialized state
 - Never store raw historical data in normalizers or balancers — constant memory only
 

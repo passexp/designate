@@ -3,14 +3,12 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
 from typing import Any
 
 from designate.config import load_config
-from designate.db import DatabaseBackend, connect_db
+from designate.db import DatabaseBackend, ResponseAlreadyRecordedError, connect_db
 from designate.storage import FilesystemStorage
 from fastapi import FastAPI, HTTPException, Query, Request
 from pydantic import BaseModel
@@ -39,7 +37,6 @@ class TreatmentResponse(BaseModel):
 class SubmitResponseRequest(BaseModel):
     participant_id: str
     response: Any
-    response_time: datetime | None = None
 
 
 class TrainResponse(BaseModel):
@@ -295,21 +292,20 @@ async def get_treatment(participant_id: str, request: Request) -> TreatmentRespo
 
 
 @app.post("/submit-response", status_code=204)
-async def submit_response(request: SubmitResponseRequest, raw: Request) -> None:
-    """Record a participant's outcome response."""
+def submit_response(request: SubmitResponseRequest, raw: Request) -> None:
+    """Record a participant's response; the server stamps ``response_time``.
+
+    Returns 404 for a participant without a treatment and 409 if a response
+    was already recorded.
+    """
     db = _get_db(raw)
-    metrics = _get_metrics(raw)
-    row = db.get_participant(request.participant_id, ["participant_id"])
-    if row is None:
-        raise HTTPException(
-            status_code=404, detail=f"Participant {request.participant_id!r} not found"
-        )
-    response_time = request.response_time or datetime.now(UTC)
-    db.upsert_participant(
-        request.participant_id,
-        {"response": json.dumps(request.response), "response_time": response_time.isoformat()},
-    )
-    metrics.record_response()
+    try:
+        db.record_response(request.participant_id, request.response)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=exc.args[0]) from exc
+    except ResponseAlreadyRecordedError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    _get_metrics(raw).record_response()
 
 
 @app.post("/train", response_model=TrainResponse)

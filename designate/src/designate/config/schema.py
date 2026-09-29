@@ -7,7 +7,7 @@ An experiment config has three layers:
 * ``features`` / ``output`` — the *feature graph*: a DAG of named nodes, each
   concatenating its inputs (covariates or other nodes) and applying a list of
   steps.  ``output`` names the node(s) whose values form the model input.
-* ``treatments``, ``model``, ``outcome``, ``monitoring`` — what is assigned
+* ``treatments``, ``model``, ``outcome``, ``updates`` — what is assigned
   and how the model learns.
 """
 
@@ -356,6 +356,8 @@ TreatmentConfig = Annotated[
 class OutcomeConfig(BaseModel):
     """Configuration for the experiment outcome variable."""
 
+    model_config = ConfigDict(extra="forbid")
+
     type: OutcomeType
     min: float | None = None
     max: float | None = None
@@ -379,6 +381,8 @@ class ModelConfig(BaseModel):
     Treatment labels and the feature dimension are derived from the rest of
     the config and must not be repeated here.
     """
+
+    model_config = ConfigDict(extra="forbid")
 
     type: str
     hyperparameters: dict[str, Any] = Field(default_factory=dict)
@@ -406,6 +410,8 @@ class ModelConfig(BaseModel):
 class BalancerConfig(BaseModel):
     """Configuration for the covariate-adaptive balancer."""
 
+    model_config = ConfigDict(extra="forbid")
+
     type: str
     params: dict[str, Any] = Field(default_factory=dict)
 
@@ -413,30 +419,28 @@ class BalancerConfig(BaseModel):
 class ExperimentMetadata(BaseModel):
     """Experiment metadata."""
 
+    model_config = ConfigDict(extra="forbid")
+
     name: str
     description: str = ""
 
 
-class MonitoringConfig(BaseModel):
-    """Training trigger thresholds for the monitor service.
+class UpdatesConfig(BaseModel):
+    """When the runner updates the model, counted in new responses.
 
-    When present in the experiment config, these values are used as defaults
-    by ``MonitorService``.  Environment variables (``BATCH_SIZE``,
-    ``RETRAIN_THRESHOLD``) in the runner override these when explicitly set.
+    Attributes:
+        incremental_every: Fold the responses not yet used into the current
+            model once this many have accumulated (models that cannot
+            update incrementally are rebuilt instead).
+        retrain_every: Rebuild the model from every response once this many
+            have arrived since the last full rebuild.  Takes precedence when
+            both are due.
     """
 
-    batch_size: int = Field(default=50, ge=1)
-    retrain_threshold: int = Field(default=500, ge=1)
+    model_config = ConfigDict(extra="forbid")
 
-    @model_validator(mode="after")
-    def check_retrain_gt_batch(self) -> MonitoringConfig:
-        if self.retrain_threshold <= self.batch_size:
-            msg = (
-                f"retrain_threshold ({self.retrain_threshold}) "
-                f"must be > batch_size ({self.batch_size})"
-            )
-            raise ValueError(msg)
-        return self
+    incremental_every: int = Field(default=50, ge=1)
+    retrain_every: int = Field(default=500, ge=1)
 
 
 class ExperimentConfig(BaseModel):
@@ -447,6 +451,8 @@ class ExperimentConfig(BaseModel):
     config is loaded rather than at the first assignment.
     """
 
+    model_config = ConfigDict(extra="forbid")
+
     experiment: ExperimentMetadata
     covariates: dict[str, CovariateConfig]
     features: dict[str, FeatureConfig] = Field(default_factory=dict)
@@ -455,7 +461,7 @@ class ExperimentConfig(BaseModel):
     outcome: OutcomeConfig | None = None
     model: ModelConfig
     balancer: BalancerConfig | None = None
-    monitoring: MonitoringConfig | None = None
+    updates: UpdatesConfig = Field(default_factory=UpdatesConfig)
 
     @model_validator(mode="after")
     def _check(self) -> ExperimentConfig:

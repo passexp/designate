@@ -15,7 +15,9 @@ from designate.config.schema import (
     ExperimentMetadata,
     ModelConfig,
     NumericCovariate,
+    UpdatesConfig,
 )
+from designate.db.base import ModelVersion, Predicate, VersionKind
 from designate.db.sqlite import SQLiteBackend
 from designate.models import ModelType
 from designate.models.fixed import FixedProbabilityModel
@@ -44,8 +46,6 @@ def runtime_config(tmp_path: Path) -> RuntimeConfig:
         config_path=tmp_path / "experiment.yaml",
         monitor_poll_interval=0.1,
         model_refresh_interval=0.1,
-        batch_size=5,
-        retrain_threshold=20,
     )
 
 
@@ -67,10 +67,11 @@ def storage() -> MemoryStorage:
     return MemoryStorage()
 
 
-def _seed_model(storage: MemoryStorage) -> str:
-    model = FixedProbabilityModel(treatment_labels=["A", "B"])
-    version = "v20260101T000000"
-    storage.save_model(version, serialize_model(model))
+def _seed_model(db, storage, version: str = "v20260101T000000", treatments=("A", "B")) -> str:
+    """Record a FixedProbabilityModel version (blob plus version row)."""
+    storage.save_model(version, serialize_model(FixedProbabilityModel(list(treatments))))
+    when = datetime.strptime(version[1:16], "%Y%m%dT%H%M%S").replace(tzinfo=UTC)
+    db.insert_version(ModelVersion(version, when, VersionKind.INITIAL, 0))
     return version
 
 
@@ -80,7 +81,7 @@ def _seed_model(storage: MemoryStorage) -> str:
 class TestAsyncOrchestrator:
     @pytest.mark.asyncio()
     async def test_start_and_stop(self, runtime_config, experiment_config, db, storage):
-        _seed_model(storage)
+        _seed_model(db, storage)
         orch = AsyncOrchestrator(runtime_config, experiment_config, db, storage)
         await orch.start()
         assert orch.model_version == "v20260101T000000"
@@ -88,7 +89,7 @@ class TestAsyncOrchestrator:
 
     @pytest.mark.asyncio()
     async def test_submit_and_assign(self, runtime_config, experiment_config, db, storage):
-        _seed_model(storage)
+        _seed_model(db, storage)
         orch = AsyncOrchestrator(runtime_config, experiment_config, db, storage)
         await orch.start()
         try:
@@ -104,7 +105,7 @@ class TestAsyncOrchestrator:
 
     @pytest.mark.asyncio()
     async def test_multiple_assignments(self, runtime_config, experiment_config, db, storage):
-        _seed_model(storage)
+        _seed_model(db, storage)
         orch = AsyncOrchestrator(runtime_config, experiment_config, db, storage)
         await orch.start()
         try:
@@ -124,53 +125,63 @@ class TestAsyncOrchestrator:
             experiment=ExperimentMetadata(name="test-experiment"),
             covariates={"age": NumericCovariate()},
             treatments=DiscreteTreatments(labels=["A", "B"]),
-            model=ModelConfig(
-                type=ModelType.THOMPSON_SAMPLING,
-                hyperparameters={
-                    "prior_alpha": 1.0,
-                    "prior_beta": 1.0,
-                },
-            ),
+            model=ModelConfig(type=ModelType.THOMPSON_SAMPLING),
+            updates=UpdatesConfig(incremental_every=5, retrain_every=20),
         )
-        _seed_model(storage)
         orch = AsyncOrchestrator(runtime_config, ts_config, db, storage)
         await orch.start()
+        initial = orch.model_version
         try:
-            # Assign and record responses to exceed batch_size (5)
             for i in range(6):
                 await orch.submit_and_assign(f"p{i}", {"age": 20 + i})
-                db.upsert_participant(
-                    f"p{i}",
-                    {
-                        "response": str(0.5 + 0.05 * i),
-                        "response_time": datetime(2026, 1, 1, tzinfo=UTC).isoformat(),
-                    },
-                )
+                db.record_response(f"p{i}", 0.5 + 0.05 * i)
 
             # Wait for monitor loop to fire (interval=0.1s)
             await asyncio.sleep(0.5)
 
-            # A new model version should have been created
-            versions = storage.list_versions()
-            assert len(versions) >= 2
-            assert orch.model_version != "v20260101T000000"
+            latest = db.latest_version()
+            assert latest.kind == VersionKind.INCREMENTAL
+            assert orch.model_version == latest.version != initial
+            assert db.count_participants([Predicate.RESPONDED, Predicate.UNTRAINED]) == 0
+            assert latest.preprocessor is not None
         finally:
             await orch.stop()
+
+    @pytest.mark.asyncio()
+    async def test_start_records_an_initial_model(
+        self, runtime_config, experiment_config, db, storage
+    ):
+        orch = AsyncOrchestrator(runtime_config, experiment_config, db, storage)
+        await orch.start()
+        try:
+            assert db.latest_version().kind == VersionKind.INITIAL
+            assert orch.model_version == db.latest_version().version
+        finally:
+            await orch.stop()
+
+    @pytest.mark.asyncio()
+    async def test_stop_saves_preprocessor_state(
+        self, runtime_config, experiment_config, db, storage
+    ):
+        orch = AsyncOrchestrator(runtime_config, experiment_config, db, storage)
+        await orch.start()
+        await orch.submit_and_assign("p1", {"age": 30})
+        await orch.stop()
+        assert db.latest_version().preprocessor == orch._assignment.preprocessor_state()
 
     @pytest.mark.asyncio()
     async def test_model_refresh_detects_external_version(
         self, runtime_config, experiment_config, db, storage
     ):
         """Refresh loop should pick up a model saved externally."""
-        _seed_model(storage)
+        _seed_model(db, storage)
         orch = AsyncOrchestrator(runtime_config, experiment_config, db, storage)
         await orch.start()
         try:
             assert orch.model_version == "v20260101T000000"
 
             # Externally save a newer model
-            newer = FixedProbabilityModel(treatment_labels=["A", "B"])
-            storage.save_model("v20260201T000000", serialize_model(newer))
+            _seed_model(db, storage, "v20260201T000000")
 
             # Wait for refresh loop
             await asyncio.sleep(0.5)
@@ -181,7 +192,7 @@ class TestAsyncOrchestrator:
 
     @pytest.mark.asyncio()
     async def test_stop_is_idempotent(self, runtime_config, experiment_config, db, storage):
-        _seed_model(storage)
+        _seed_model(db, storage)
         orch = AsyncOrchestrator(runtime_config, experiment_config, db, storage)
         await orch.start()
         await orch.stop()

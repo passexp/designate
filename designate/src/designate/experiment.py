@@ -26,10 +26,8 @@ Typical usage::
 
 from __future__ import annotations
 
-import json
 import logging
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from typing import Any
 
 from designate.config.schema import (
@@ -206,7 +204,7 @@ class Experiment:
 
         self._assignment_svc = AssignmentService(self._config, self._db, self._storage)
         self._update_svc = ModelUpdateService(self._config, self._db, self._storage)
-        self._update_svc.ensure_initial_model()
+        self._update_svc.ensure_initial_model(self._assignment_svc.preprocessor_state())
         self._assignment_svc.load_model()
 
     # ── Runner-parity methods ─────────────────────────────────────
@@ -228,44 +226,24 @@ class Experiment:
         return self._assignment_svc.assign(participant_id, covariates)
 
     def submit_outcome(self, participant_id: str, outcome: Any) -> None:
-        """Record a participant's outcome.
-
-        Equivalent to ``POST /submit-response`` on the runner.
-
-        Args:
-            participant_id: Participant who was previously assigned.
-            outcome: The observed outcome value.
+        """Record a participant's outcome (``POST /submit-response`` on the runner).
 
         Raises:
             KeyError: If the participant has not been assigned.
+            ResponseAlreadyRecordedError: If an outcome was already recorded.
         """
-        row = self._db.get_participant(participant_id, ["participant_id"])
-        if row is None:
-            msg = f"Participant {participant_id!r} not found"
-            raise KeyError(msg)
-
-        response_time = datetime.now(UTC)
-        self._db.upsert_participant(
-            participant_id,
-            {
-                "response": json.dumps(outcome),
-                "response_time": response_time.isoformat(),
-            },
-        )
+        self._db.record_response(participant_id, outcome)
 
     def train(self) -> str:
-        """Retrain the model on all collected outcomes.
+        """Rebuild the model from all recorded outcomes and switch to it.
 
-        Trains a new model version from all labelled data, saves it to
-        storage, and reloads the assignment service.  Equivalent to
-        ``POST /train`` on the runner.
+        Equivalent to ``POST /train`` on the runner.
 
         Returns:
             The new model version string.
         """
-        version = self._update_svc.train()
-        self._assignment_svc.load_model()
-        self._assignment_svc.save_preprocessor()
+        version = self._update_svc.train(self._assignment_svc.preprocessor_state())
+        self._assignment_svc.load_model(version)
         return version
 
     def get_treatment(self, participant_id: str) -> AssignmentResult:

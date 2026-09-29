@@ -21,7 +21,9 @@ from designate.config.schema import (
     FeatureConfig,
     ModelConfig,
     NumericCovariate,
+    UpdatesConfig,
 )
+from designate.db.base import ModelVersion, VersionKind
 from designate.db.sqlite import SQLiteBackend
 from designate.models import ModelType
 from designate.models.fixed import FixedProbabilityModel
@@ -82,122 +84,50 @@ def storage() -> MemoryStorage:
 # ── Helpers ──
 
 
-def _seed_model(storage: MemoryStorage, treatments: list[str] | None = None) -> str:
-    if treatments is None:
-        treatments = ["A", "B"]
-    model = FixedProbabilityModel(treatment_labels=treatments)
-    version = "v20260101T000000"
-    storage.save_model(version, serialize_model(model))
+def _seed_model(db, storage, version: str = "v20260101T000000", treatments=("A", "B")) -> str:
+    """Record a FixedProbabilityModel version (blob plus version row)."""
+    storage.save_model(version, serialize_model(FixedProbabilityModel(list(treatments))))
+    when = datetime.strptime(version[1:16], "%Y%m%dT%H%M%S").replace(tzinfo=UTC)
+    db.insert_version(ModelVersion(version, when, VersionKind.INITIAL, 0))
     return version
 
 
 class TestFullCycle:
     """End-to-end: assign → respond → monitor → retrain → reassign."""
 
-    def test_assign_respond_retrain_reassign(self, simple_config, db, storage):
-        # Seed initial model
-        _seed_model(storage)
-
-        assign_svc = AssignmentService(simple_config, db, storage)
-        assign_svc.load_model()
-
-        # 1. Assign participants
-        for i in range(10):
-            treatment = assign_svc.assign(f"p{i}", {"age": 20 + i})
-            assert isinstance(treatment, DiscreteAssignment)
-            assert treatment.label in ("A", "B")
-
-        # 2. Record responses
-        for i in range(10):
-            db.upsert_participant(
-                f"p{i}",
-                {
-                    "response": "good" if i % 2 == 0 else "bad",
-                    "response_time": datetime(2026, 1, 1, tzinfo=UTC).isoformat(),
-                },
-            )
-
-        # 3. Monitor detects batch threshold
-        monitor = MonitorService(simple_config, db, batch_size=5, retrain_threshold=100)
-        assert monitor.check_thresholds() == MonitorAction.BATCH_UPDATE
-
-        # 4. Train new model
-        updater = ModelUpdateService(simple_config, db, storage)
-        new_version = updater.train()
-        assert new_version.startswith("v")
-        assert new_version != "v20260101T000000"
-
-        # 5. Reload model and assign new participants
-        assign_svc.load_model(new_version)
-        assert assign_svc.model_version == new_version
-
-        treatment = assign_svc.assign("p_new", {"age": 35})
-        assert isinstance(treatment, DiscreteAssignment)
-        assert treatment.label in ("A", "B")
-
-        # 6. Verify checkpoint resets monitor
-        assert monitor.check_thresholds() == MonitorAction.NONE
-
-    def test_batch_update_after_incremental_responses(self, db, storage):
-        """After a full train, adding more responses triggers batch_update."""
-        # Use a Thompson Sampling config (outcome-time) to test incremental updates
-        ts_config = ExperimentConfig(
+    def test_assign_respond_update_reassign(self, db, storage):
+        config = ExperimentConfig(
             experiment=ExperimentMetadata(name="integration-ts-test"),
             covariates={"age": NumericCovariate()},
             treatments=DiscreteTreatments(labels=["A", "B"]),
-            model=ModelConfig(
-                type=ModelType.THOMPSON_SAMPLING,
-                hyperparameters={
-                    "prior_alpha": 1.0,
-                    "prior_beta": 1.0,
-                },
-            ),
+            model=ModelConfig(type=ModelType.THOMPSON_SAMPLING, seed=0),
+            updates=UpdatesConfig(incremental_every=5, retrain_every=12),
         )
-        _seed_model(storage)
-        assign_svc = AssignmentService(ts_config, db, storage)
+        updater = ModelUpdateService(config, db, storage)
+        updater.ensure_initial_model()
+        assign_svc = AssignmentService(config, db, storage)
         assign_svc.load_model()
+        monitor = MonitorService(config, db)
 
-        # Phase 1: initial assignments and train
-        for i in range(10):
-            assign_svc.assign(f"p{i}", {"age": 20 + i})
-            db.upsert_participant(
-                f"p{i}",
-                {
-                    "response": str(0.5 + 0.05 * i),
-                    "response_time": datetime(2026, 1, 1, tzinfo=UTC).isoformat(),
-                },
-            )
+        def run(ids: range) -> None:
+            for i in ids:
+                assert isinstance(assign_svc.assign(f"p{i}", {"age": 20 + i}), DiscreteAssignment)
+                db.record_response(f"p{i}", i % 2)
 
-        updater = ModelUpdateService(ts_config, db, storage)
-        v1 = updater.train()
-        assign_svc.load_model(v1)
+        run(range(5))
+        assert monitor.check_thresholds() == MonitorAction.INCREMENTAL_UPDATE
+        assign_svc.load_model(updater.incremental_update(assign_svc.preprocessor_state()))
+        assert monitor.check_thresholds() == MonitorAction.NONE
 
-        # Phase 2: more assignments and responses (response_time must be after
-        # the checkpoint set by train(), which uses datetime.now(UTC))
-        now = datetime.now(UTC)
-        for i in range(10, 16):
-            assign_svc.assign(f"p{i}", {"age": 20 + i})
-            db.upsert_participant(
-                f"p{i}",
-                {
-                    "response": str(0.5 + 0.05 * i),
-                    "response_time": now.isoformat(),
-                },
-            )
+        run(range(5, 12))
+        assert monitor.check_thresholds() == MonitorAction.FULL_RETRAIN
+        v = updater.train(assign_svc.preprocessor_state())
+        assign_svc.load_model(v)
+        assert monitor.check_thresholds() == MonitorAction.NONE
 
-        monitor = MonitorService(ts_config, db, batch_size=5, retrain_threshold=100)
-        assert monitor.check_thresholds() == MonitorAction.BATCH_UPDATE
-
-        import time
-
-        time.sleep(1.1)  # version string has second precision
-        v2 = updater.batch_update()
-        assert v2 != v1
-        assign_svc.load_model(v2)
-
-        treatment = assign_svc.assign("p_final", {"age": 40})
-        assert isinstance(treatment, DiscreteAssignment)
-        assert treatment.label in ("A", "B")
+        model = deserialize_model(storage.load_model(v))
+        assert sum(model.alphas.values()) + sum(model.betas.values()) == pytest.approx(4 + 12)
+        assert assign_svc.assign("p_final", {"age": 40}).to_label() in ("A", "B")
 
 
 class TestCrossPackageFlow:
@@ -205,8 +135,7 @@ class TestCrossPackageFlow:
 
     def test_preprocess_then_assign(self, rich_config, db, storage):
         """Config with normalization + categoricals goes through full assignment."""
-        model = FixedProbabilityModel(treatment_labels=["control", "treatment"])
-        storage.save_model("v20260101T000000", serialize_model(model))
+        _seed_model(db, storage, treatments=("control", "treatment"))
 
         svc = AssignmentService(rich_config, db, storage)
         svc.load_model()
@@ -226,8 +155,7 @@ class TestCrossPackageFlow:
 
     def test_multi_participant_with_varied_covariates(self, rich_config, db, storage):
         """Multiple participants with different covariate values."""
-        model = FixedProbabilityModel(treatment_labels=["control", "treatment"])
-        storage.save_model("v20260101T000000", serialize_model(model))
+        _seed_model(db, storage, treatments=("control", "treatment"))
 
         svc = AssignmentService(rich_config, db, storage)
         svc.load_model()
@@ -247,20 +175,14 @@ class TestCrossPackageFlow:
 
     def test_model_serialization_roundtrip(self, simple_config, db, storage):
         """Train a model, persist it, reload it, verify it works."""
-        _seed_model(storage)
+        _seed_model(db, storage)
         svc = AssignmentService(simple_config, db, storage)
         svc.load_model()
 
         # Create training data
         for i in range(10):
             svc.assign(f"p{i}", {"age": 20 + i})
-            db.upsert_participant(
-                f"p{i}",
-                {
-                    "response": "good",
-                    "response_time": datetime(2026, 1, 1, tzinfo=UTC).isoformat(),
-                },
-            )
+            db.record_response(f"p{i}", 1)
 
         # Train and save
         updater = ModelUpdateService(simple_config, db, storage)
@@ -273,15 +195,3 @@ class TestCrossPackageFlow:
         probs = model.compute_treatment_probs(np.array([30.0]))
         assert set(probs.keys()) == {"A", "B"}
         assert abs(sum(probs.values()) - 1.0) < 1e-6
-
-    def test_storage_version_ordering(self, simple_config, db, storage):
-        """Storage lists versions in chronological order."""
-        _seed_model(storage)
-
-        for ts in ["20260201T000000", "20260301T000000"]:
-            model = FixedProbabilityModel(treatment_labels=["A", "B"])
-            storage.save_model(f"v{ts}", serialize_model(model))
-
-        versions = storage.list_versions()
-        assert versions == ["v20260101T000000", "v20260201T000000", "v20260301T000000"]
-        assert storage.get_latest_version() == "v20260301T000000"

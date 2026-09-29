@@ -1,97 +1,58 @@
-"""Tests for storage backends."""
+"""Tests for model blob storage backends."""
 
 from __future__ import annotations
 
-from pathlib import Path
+import threading
 
 import pytest
 from designate.storage import FilesystemStorage, MemoryStorage
 
-# ── MemoryStorage ──
+
+@pytest.fixture(params=["memory", "filesystem"])
+def storage(request, tmp_path):
+    return MemoryStorage() if request.param == "memory" else FilesystemStorage(tmp_path)
 
 
-class TestMemoryStorage:
-    def test_save_and_load(self):
-        s = MemoryStorage()
-        s.save_model("v1", b"data1")
-        assert s.load_model("v1") == b"data1"
-
-    def test_load_missing_raises(self):
-        s = MemoryStorage()
-        with pytest.raises(KeyError):
-            s.load_model("v1")
-
-    def test_get_latest_version_empty(self):
-        s = MemoryStorage()
-        assert s.get_latest_version() is None
-
-    def test_get_latest_version(self):
-        s = MemoryStorage()
-        s.save_model("v1", b"a")
-        s.save_model("v2", b"b")
-        assert s.get_latest_version() == "v2"
-
-    def test_list_versions(self):
-        s = MemoryStorage()
-        s.save_model("v1", b"a")
-        s.save_model("v2", b"b")
-        assert s.list_versions() == ["v1", "v2"]
-
-    def test_overwrite_preserves_order(self):
-        s = MemoryStorage()
-        s.save_model("v1", b"a")
-        s.save_model("v2", b"b")
-        s.save_model("v1", b"a_updated")
-        assert s.load_model("v1") == b"a_updated"
-        assert s.list_versions() == ["v1", "v2"]
+def test_save_and_load(storage):
+    storage.save_model("v1", b"one")
+    storage.save_model("v2", b"two")
+    assert storage.load_model("v1") == b"one"
+    assert storage.load_model("v2") == b"two"
 
 
-# ── FilesystemStorage ──
+def test_overwrite(storage):
+    storage.save_model("v1", b"old")
+    storage.save_model("v1", b"new")
+    assert storage.load_model("v1") == b"new"
 
 
-class TestFilesystemStorage:
-    def test_save_and_load(self, tmp_path: Path):
-        s = FilesystemStorage(tmp_path / "store")
-        s.save_model("v1", b"data1")
-        assert s.load_model("v1") == b"data1"
+def test_missing_version_raises_key_error(storage):
+    with pytest.raises(KeyError):
+        storage.load_model("nope")
 
-    def test_load_missing_raises(self, tmp_path: Path):
-        s = FilesystemStorage(tmp_path / "store")
-        with pytest.raises(KeyError):
-            s.load_model("v1")
 
-    def test_get_latest_version_empty(self, tmp_path: Path):
-        s = FilesystemStorage(tmp_path / "store")
-        assert s.get_latest_version() is None
+def test_filesystem_layout_and_no_temp_files(tmp_path):
+    storage = FilesystemStorage(tmp_path)
+    storage.save_model("v1", b"data")
+    assert sorted(p.name for p in (tmp_path / "v1").iterdir()) == ["model.bin"]
 
-    def test_get_latest_version(self, tmp_path: Path):
-        s = FilesystemStorage(tmp_path / "store")
-        s.save_model("v20250101", b"a")
-        s.save_model("v20250102", b"b")
-        assert s.get_latest_version() == "v20250102"
 
-    def test_list_versions_sorted(self, tmp_path: Path):
-        s = FilesystemStorage(tmp_path / "store")
-        s.save_model("v20250102", b"b")
-        s.save_model("v20250101", b"a")
-        assert s.list_versions() == ["v20250101", "v20250102"]
+def test_filesystem_readers_never_see_partial_writes(tmp_path):
+    storage = FilesystemStorage(tmp_path)
+    big_a, big_b = b"a" * 2_000_000, b"b" * 2_000_000
+    storage.save_model("v1", big_a)
+    stop = threading.Event()
+    seen: set[bytes] = set()
 
-    def test_overwrite_version(self, tmp_path: Path):
-        s = FilesystemStorage(tmp_path / "store")
-        s.save_model("v1", b"old")
-        s.save_model("v1", b"new")
-        assert s.load_model("v1") == b"new"
+    def read() -> None:
+        while not stop.is_set():
+            blob = storage.load_model("v1")
+            seen.add(blob[:1] + blob[-1:] + str(len(blob)).encode())
 
-    def test_creates_root_dir(self, tmp_path: Path):
-        root = tmp_path / "nested" / "dir"
-        s = FilesystemStorage(root)
-        s.save_model("v1", b"data")
-        assert root.exists()
-        assert s.load_model("v1") == b"data"
-
-    def test_ignores_dirs_without_model_file(self, tmp_path: Path):
-        s = FilesystemStorage(tmp_path / "store")
-        s.save_model("v1", b"data")
-        # Create a directory without a model file
-        (tmp_path / "store" / "empty_dir").mkdir()
-        assert s.list_versions() == ["v1"]
+    reader = threading.Thread(target=read)
+    reader.start()
+    for i in range(20):
+        storage.save_model("v1", big_b if i % 2 else big_a)
+    stop.set()
+    reader.join()
+    assert seen <= {b"aa2000000", b"bb2000000"}
