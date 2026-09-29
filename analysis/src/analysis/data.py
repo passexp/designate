@@ -68,6 +68,21 @@ class ParticipantData:
         return df
 
     @classmethod
+    def from_rows(
+        cls, rows: list[dict[str, Any]], extra_columns: list[str] | None = None
+    ) -> ParticipantData:
+        """Build from database rows containing :data:`BASE_COLUMNS` (plus *extra_columns*)."""
+        return cls(
+            participant_id=[r["participant_id"] for r in rows],
+            covariates=[r["raw_data"] for r in rows],
+            treatments=[r["treatment"] for r in rows],
+            responses=[r["response"] for r in rows],
+            created_at=[r["created_at"] for r in rows],
+            response_time=[r["response_time"] for r in rows],
+            extra={col: [r[col] for r in rows] for col in extra_columns or []},
+        )
+
+    @classmethod
     def from_covariates(
         cls,
         covariates: list[dict[str, Any]],
@@ -108,44 +123,31 @@ def connect_storage(path: str) -> FilesystemStorage:
     return FilesystemStorage(path)
 
 
+BASE_COLUMNS = [
+    "participant_id",
+    "raw_data",
+    "treatment",
+    "response",
+    "created_at",
+    "response_time",
+]
+
+
 def load_participants(
     db: DatabaseBackend,
     extra_columns: list[str] | None = None,
 ) -> ParticipantData:
-    """Load participant data from the experiment database.
-
-    Returns a ``ParticipantData`` instance with rows sorted by
-    ``created_at`` (assignment order).  Use ``.to_dataframe()`` for
-    ad-hoc pandas analysis.
+    """Load participant data from the experiment database, in assignment order.
 
     Args:
         db: Connected database backend.
-        extra_columns: Additional database columns to include (e.g.
-            ``["processed_data", "assignment_probs", "model_version"]``).
-            These are stored in ``ParticipantData.extra``.
+        extra_columns: Additional columns to include (e.g.
+            ``["processed_data", "assignment_probs", "model_version"]``),
+            stored in ``ParticipantData.extra``.
     """
-    base_columns = [
-        "participant_id",
-        "raw_data",
-        "treatment",
-        "response",
-        "created_at",
-        "response_time",
-    ]
-    columns = base_columns + list(extra_columns or [])
+    columns = BASE_COLUMNS + list(extra_columns or [])
     rows = db.query_participants(fields=columns, order_by="created_at")
-    extra: dict[str, list[Any]] = {}
-    for col in extra_columns or []:
-        extra[col] = [r[col] for r in rows]
-    return ParticipantData(
-        participant_id=[r["participant_id"] for r in rows],
-        covariates=[r["raw_data"] for r in rows],
-        treatments=[r["treatment"] for r in rows],
-        responses=[r["response"] for r in rows],
-        created_at=[r["created_at"] for r in rows],
-        response_time=[r["response_time"] for r in rows],
-        extra=extra,
-    )
+    return ParticipantData.from_rows(rows, extra_columns)
 
 
 def _version(db: DatabaseBackend, version: str | None) -> ModelVersion:
