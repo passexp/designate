@@ -11,7 +11,6 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
-from urllib.parse import urlparse
 
 import pandas as pd
 from designate.config.schema import ExperimentConfig
@@ -91,26 +90,9 @@ class ParticipantData:
 
 
 def connect_db(url: str) -> DatabaseBackend:
-    """Create a database backend from a connection URL.
-
-    Supports ``sqlite:///path/to/db``, ``postgresql://...``, and
-    ``dolt://...`` (DoltgreSQL) URLs.
-
-    Args:
-        url: Database connection URL.
-
-    Returns:
-        A connected ``DatabaseBackend`` instance.
-    """
+    """Connect to the experiment database (see :func:`designate.db.connect_db` for URLs)."""
     from designate.db import connect_db as _connect_db
 
-    if url.startswith(("postgresql://", "postgres://", "dolt://")):
-        parsed = urlparse(url)
-        if parsed.password:
-            logger.warning(
-                "Database password detected in connection URL. "
-                "Consider using environment variables or a .pgpass file instead."
-            )
     return _connect_db(url)
 
 

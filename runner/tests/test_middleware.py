@@ -5,20 +5,18 @@ from __future__ import annotations
 import logging
 
 import pytest
-from conftest import make_test_app
-from fastapi.testclient import TestClient
+from conftest import make_config, running_app
 from runner.middleware import REQUEST_ID_HEADER
+
+CONFIG = make_config()
 
 
 class TestRequestLoggingMiddleware:
     @pytest.fixture(autouse=True)
     def setup(self, tmp_path):
-        self.app, self.orch, self.db = make_test_app(str(tmp_path / "test.db"))
-        self.client = TestClient(self.app, raise_server_exceptions=False)
-        self.orch._assignment.load_model()
-        yield
-        self.app.state.orchestrator = None
-        self.app.state.db = None
+        with running_app(tmp_path, CONFIG) as (self.client, self.orch, self.db, self.storage):
+            self.app = self.client.app
+            yield
 
     def test_response_includes_request_id(self):
         resp = self.client.get("/health")

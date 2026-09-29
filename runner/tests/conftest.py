@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 
 from designate.config.schema import (
@@ -14,38 +16,55 @@ from designate.config.schema import (
 from designate.db.sqlite import SQLiteBackend
 from designate.models import ModelType
 from designate.storage.memory import MemoryStorage
+from fastapi.testclient import TestClient
 from runner.config import RuntimeConfig
-from runner.main import PendingAssignments
-from runner.metrics import Metrics
+from runner.main import app
 from runner.orchestration import AsyncOrchestrator
 
 
-def make_test_app(tmp_path: str):
-    """Build a test app with file-backed SQLite for thread-safe access."""
-    from runner.main import app
-
-    config = ExperimentConfig(
+def make_config(
+    labels: tuple[str, ...] = ("A", "B"), model_type: str = ModelType.FIXED_PROBABILITY
+) -> ExperimentConfig:
+    return ExperimentConfig(
         experiment=ExperimentMetadata(name="test"),
         covariates={"age": NumericCovariate()},
-        treatments=DiscreteTreatments(labels=["A", "B"]),
-        model=ModelConfig(type=ModelType.FIXED_PROBABILITY),
+        treatments=DiscreteTreatments(labels=list(labels)),
+        model=ModelConfig(type=model_type),
     )
 
-    db = SQLiteBackend(tmp_path)
-    storage = MemoryStorage()
 
+@contextmanager
+def running_app(
+    tmp_path: Path, config: ExperimentConfig | None = None
+) -> Iterator[tuple[TestClient, AsyncOrchestrator, SQLiteBackend, MemoryStorage]]:
+    """Run the real app with a test orchestrator (file-backed SQLite, in-memory storage).
+
+    The app's lifespan is swapped for one that starts and stops this
+    orchestrator, and the client keeps one event loop for all requests, so
+    background assignments behave as in production.
+    """
+    db = SQLiteBackend(str(tmp_path / "test.db"))
+    storage = MemoryStorage()
     runtime = RuntimeConfig(
-        config_path=Path("/tmp/test.yaml"),
+        config_path=tmp_path / "experiment.yaml",
         monitor_poll_interval=999,
         model_refresh_interval=999,
     )
+    orch = AsyncOrchestrator(runtime, config or make_config(), db, storage)
 
-    orch = AsyncOrchestrator(runtime, config, db, storage)
-    orch._updater.ensure_initial_model()
+    @asynccontextmanager
+    async def lifespan(_app):
+        await orch.start()
+        _app.state.orchestrator = orch
+        yield
+        await orch.stop()
+        _app.state.orchestrator = None
 
-    app.state.orchestrator = orch
-    app.state.db = db
-    app.state.metrics = Metrics()
-    app.state.pending = PendingAssignments()
-
-    return app, orch, db
+    original = app.router.lifespan_context
+    app.router.lifespan_context = lifespan
+    try:
+        with TestClient(app, raise_server_exceptions=False) as client:
+            yield client, orch, db, storage
+    finally:
+        app.router.lifespan_context = original
+        db.close()
