@@ -2,55 +2,20 @@
 
 from __future__ import annotations
 
-import sys
 from datetime import UTC, datetime
 from unittest.mock import MagicMock
 
 import pandas as pd
+from analysis.snapshots import diff_between_versions, load_participants_at, load_state_timeline
+from designate.db.dolt import DoltBackend
 
 # ── Helpers ──
 
-# Mock setup is intentionally duplicated in designate/tests/test_db_dolt.py.
-# Pre-populate sys.modules with a mock psycopg so that importing
-# designate.db.postgres and designate.db.dolt doesn't fail.
-# This avoids importlib.reload which can break numpy's C extension.
-_mock_psycopg = MagicMock()
-
-_original_psycopg = sys.modules.get("psycopg")
-sys.modules["psycopg"] = _mock_psycopg
-
-import designate.db.postgres as _pg_mod  # noqa: E402
-from analysis.snapshots import (  # noqa: E402
-    diff_between_versions,
-    load_participants_at,
-    load_state_timeline,
-)
-from designate.db.dolt import DoltBackend  # noqa: E402
-
-# Restore original psycopg if it existed
-if _original_psycopg is not None:
-    sys.modules["psycopg"] = _original_psycopg
-else:
-    del sys.modules["psycopg"]
-
 
 def _make_mock_dolt():
-    """Build a DoltBackend with a mocked psycopg connection."""
-    mock_conn = MagicMock()
-    mock_conn.transaction.return_value.__enter__ = MagicMock(return_value=None)
-    mock_conn.transaction.return_value.__exit__ = MagicMock(return_value=False)
-
-    # Configure the psycopg mock that postgres.py actually references.  When
-    # another test module (test_db_dolt.py) imports first, postgres.py's
-    # module-level psycopg is bound to *that* module's mock, not ours.
-    _pg_mod.psycopg.connect.return_value = mock_conn  # type: ignore[union-attribute]
-
-    backend = DoltBackend(
-        "host=localhost dbname=test",
-        auto_commit_on_checkpoint=False,
-    )
-
-    return backend, mock_conn
+    """A stand-in DoltBackend whose methods each test configures."""
+    db = MagicMock(spec=DoltBackend)
+    return db, None
 
 
 # ── load_participants_at ──
@@ -61,8 +26,22 @@ class TestLoadParticipantsAt:
         db, _ = _make_mock_dolt()
         db.query_participants_as_of = MagicMock(
             return_value=[
-                ("p1", {"age": 25}, "A", "good", "2025-01-01", "2025-01-02"),
-                ("p2", {"age": 30}, "B", None, "2025-01-01", None),
+                {
+                    "participant_id": "p1",
+                    "raw_data": {"age": 25},
+                    "treatment": "A",
+                    "response": "good",
+                    "created_at": datetime(2025, 1, 1, tzinfo=UTC),
+                    "response_time": datetime(2025, 1, 2, tzinfo=UTC),
+                },
+                {
+                    "participant_id": "p2",
+                    "raw_data": {"age": 30},
+                    "treatment": "B",
+                    "response": None,
+                    "created_at": datetime(2025, 1, 1, tzinfo=UTC),
+                    "response_time": None,
+                },
             ]
         )
 
@@ -87,7 +66,15 @@ class TestLoadParticipantsAt:
         db, _ = _make_mock_dolt()
         db.query_participants_as_of = MagicMock(
             return_value=[
-                ("p1", {"age": 25}, "A", None, "2025-01-01", None, "v1"),
+                {
+                    "participant_id": "p1",
+                    "raw_data": {"age": 25},
+                    "treatment": "A",
+                    "response": None,
+                    "created_at": datetime(2025, 1, 1, tzinfo=UTC),
+                    "response_time": None,
+                    "model_version": "v1",
+                }
             ]
         )
 
@@ -110,11 +97,11 @@ class TestLoadParticipantsAt:
 
 class TestLoadStateTimeline:
     def test_returns_dataframe_with_treatment_counts(self):
-        db, mock_conn = _make_mock_dolt()
+        db, _ = _make_mock_dolt()
 
         t1 = datetime(2025, 8, 24, tzinfo=UTC)
-        mock_conn.execute.return_value.fetchall.return_value = [
-            ("hash1", "user", "msg1", t1),
+        db.dolt_log.return_value = [
+            {"hash": "hash1", "committer": "user", "message": "msg1", "date": t1}
         ]
         db.count_participants_as_of = MagicMock(return_value=[("A", 5), ("B", 3)])
 
@@ -130,8 +117,8 @@ class TestLoadStateTimeline:
         db.count_participants_as_of.assert_called_once_with("hash1", group_by="treatment")
 
     def test_empty_log_returns_empty_dataframe(self):
-        db, mock_conn = _make_mock_dolt()
-        mock_conn.execute.return_value.fetchall.return_value = []
+        db, _ = _make_mock_dolt()
+        db.dolt_log.return_value = []
 
         result = load_state_timeline(db, limit=5)
 
@@ -144,26 +131,23 @@ class TestLoadStateTimeline:
 
 class TestDiffBetweenVersions:
     def test_returns_dataframe(self):
-        db, mock_conn = _make_mock_dolt()
-        # Mock dolt_diff to return empty (no changes)
-        mock_conn.execute.return_value.description = [("col",)]
-        mock_conn.execute.return_value.fetchall.return_value = []
+        db, _ = _make_mock_dolt()
+        db.dolt_diff.return_value = []
 
         result = diff_between_versions(db, "ref1", "ref2")
 
         assert isinstance(result, pd.DataFrame)
 
     def test_wraps_dolt_diff_results(self):
-        db, mock_conn = _make_mock_dolt()
+        db, _ = _make_mock_dolt()
 
-        mock_conn.execute.return_value.description = [
-            ("from_treatment",),
-            ("to_treatment",),
-            ("from_participant_id",),
-            ("diff_type",),
-        ]
-        mock_conn.execute.return_value.fetchall.return_value = [
-            ("A", "B", "p1", "modified"),
+        db.dolt_diff.return_value = [
+            {
+                "from_treatment": "A",
+                "to_treatment": "B",
+                "from_participant_id": "p1",
+                "diff_type": "modified",
+            }
         ]
 
         result = diff_between_versions(db, "ref1", "ref2")

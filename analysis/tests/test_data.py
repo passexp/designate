@@ -24,20 +24,18 @@ def _insert_participants(db: SQLiteBackend) -> None:
             "raw_data": {"age": 30},
             "processed_data": {"age": 30.0},
             "treatment": "A",
-            "response": "good",
-            "response_time": "2026-01-02T00:00:00.000Z",
         },
     )
+    db.record_response("p0", "good")
     db.upsert_participant(
         "p1",
         {
             "raw_data": {"age": 40},
             "processed_data": {"age": 40.0},
             "treatment": "B",
-            "response": "bad",
-            "response_time": "2026-01-01T00:00:00.000Z",
         },
     )
+    db.record_response("p1", "bad")
     db.upsert_participant(
         "p2",
         {

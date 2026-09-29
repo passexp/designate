@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 
 
 class AssignmentService:
-    """Load a model from storage and assign treatments.
+    """Load a model version and assign treatments.
 
     This service is **synchronous** — no threads, queues, or polling.
     The runner is responsible for any async orchestration around it.
@@ -27,8 +27,9 @@ class AssignmentService:
     graph learns incrementally from every assigned participant.  Its state
     is restored once, from the first model version loaded, and then lives
     here: later :meth:`load_model` calls swap only the model, so model
-    refreshes never discard accumulated statistics.  :meth:`save_preprocessor`
-    checkpoints it to storage.
+    refreshes never discard accumulated statistics.  Its snapshot is stored
+    with each new version (:meth:`preprocessor_state`) and on shutdown
+    (:meth:`save_preprocessor`).
 
     Thread-safety
     -------------
@@ -39,8 +40,8 @@ class AssignmentService:
 
     Args:
         config: Experiment configuration.
-        db: Database backend for persisting assignment results.
-        storage: Storage backend for loading model artifacts.
+        db: Database backend (participants and model versions).
+        storage: Storage backend for model blobs.
     """
 
     def __init__(
@@ -58,36 +59,30 @@ class AssignmentService:
         self._lock = threading.Lock()
 
     def load_model(self, version: str | None = None) -> None:
-        """Load a model version from storage (the latest if *version* is ``None``).
+        """Load a model version (the latest recorded if *version* is ``None``).
 
-        On the first load, the preprocessor state saved with that version
+        On the first load, the preprocessor state stored with that version
         (if any) is restored as well.
 
         Raises:
             KeyError: If the requested version does not exist.
-            RuntimeError: If no model versions are available.
+            RuntimeError: If no model versions are recorded.
         """
-        if version is None:
-            version = self._storage.get_latest_version()
-            if version is None:
-                msg = "No model versions available in storage"
-                raise RuntimeError(msg)
-
-        model = deserialize_model(self._storage.load_model(version))
-        saved_state = None
-        if self._model is None:
-            try:
-                saved_state = self._storage.load_normalizer(version).decode()
-            except KeyError:
-                logger.debug("No saved preprocessor state for version %s", version)
+        record = self._db.get_version(version) if version else self._db.latest_version()
+        if record is None:
+            msg = "No model versions available"
+            raise RuntimeError(msg)
+        model = deserialize_model(self._storage.load_model(record.version))
 
         with self._lock:
+            restore = self._model is None and record.preprocessor is not None
             self._model = model
-            self._model_version = version
-            if saved_state is not None:
-                self._preprocessor.load_json(saved_state)
+            self._model_version = record.version
+            if restore:
+                assert record.preprocessor is not None
+                self._preprocessor.load_json(record.preprocessor)
 
-        logger.info("Loaded model version %s (%s)", version, type(model).__name__)
+        logger.info("Loaded model version %s (%s)", record.version, type(model).__name__)
 
     def assign(self, participant_id: str, covariates: dict[str, Any]) -> AssignmentResult:
         """Preprocess covariates, assign a treatment, and persist the result.
@@ -122,19 +117,23 @@ class AssignmentService:
         logger.info("Assigned %s to participant %s", result, participant_id)
         return result
 
-    def save_preprocessor(self, version: str | None = None) -> None:
-        """Checkpoint the preprocessor state under *version* (default: the loaded one).
+    def preprocessor_state(self) -> str:
+        """JSON snapshot of the preprocessor's learned state."""
+        with self._lock:
+            return self._preprocessor.to_json()
+
+    def save_preprocessor(self) -> None:
+        """Store the current preprocessor state with the loaded model version.
 
         Raises:
-            RuntimeError: If no version is loaded and none is given.
+            RuntimeError: If no model version is loaded.
         """
         with self._lock:
-            version = version or self._model_version
-            if version is None:
+            if self._model_version is None:
                 msg = "No model loaded — cannot save preprocessor state"
                 raise RuntimeError(msg)
-            data = self._preprocessor.to_json().encode()
-        self._storage.save_normalizer(version, data)
+            version, data = self._model_version, self._preprocessor.to_json()
+        self._db.set_preprocessor(version, data)
         logger.info("Saved preprocessor state for version %s", version)
 
     def predict(self, covariates: dict[str, Any]) -> dict[str, float]:

@@ -9,12 +9,13 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 from urllib.parse import urlparse
 
 import pandas as pd
 from designate.config.schema import ExperimentConfig
-from designate.db.base import DatabaseBackend
+from designate.db.base import DatabaseBackend, ModelVersion
 from designate.models.base import BaseModel
 from designate.models.serialization import deserialize_model
 from designate.preprocessing import Preprocessor
@@ -43,8 +44,8 @@ class ParticipantData:
     covariates: list[dict[str, Any]]
     treatments: list[str | None]
     responses: list[Any]
-    created_at: list[str | None]
-    response_time: list[str | None]
+    created_at: list[datetime | None]
+    response_time: list[datetime | None]
     extra: dict[str, list[Any]]
     """Additional columns keyed by column name.  Empty by default."""
 
@@ -165,54 +166,45 @@ def load_participants(
     )
 
 
-def load_model(storage: StorageBackend, version: str | None = None) -> BaseModel:
-    """Load and deserialize a model snapshot from storage.
+def _version(db: DatabaseBackend, version: str | None) -> ModelVersion:
+    record = db.get_version(version) if version else db.latest_version()
+    if record is None:
+        msg = "No model versions recorded in the database"
+        raise RuntimeError(msg)
+    return record
 
-    Args:
-        storage: Storage backend containing model artifacts.
-        version: Specific version to load. ``None`` loads the latest.
 
-    Returns:
-        A restored ``BaseModel`` instance.
-    """
-    if version is None:
-        version = storage.get_latest_version()
-        if version is None:
-            msg = "No model versions available in storage"
-            raise RuntimeError(msg)
-    data = storage.load_model(version)
-    return deserialize_model(data)
+def load_model(
+    db: DatabaseBackend, storage: StorageBackend, version: str | None = None
+) -> BaseModel:
+    """Load a recorded model version (the latest if *version* is ``None``)."""
+    return deserialize_model(storage.load_model(_version(db, version).version))
 
 
 def load_preprocessor(
     config: ExperimentConfig,
-    storage: StorageBackend,
+    db: DatabaseBackend,
     version: str | None = None,
 ) -> Preprocessor:
-    """Load the preprocessor (feature graph and its learned state) saved with a version.
+    """Load the preprocessor (feature graph and learned state) stored with a version.
 
     Args:
         config: The experiment configuration the state belongs to.
-        storage: Storage backend containing the saved state.
+        db: Database with the model versions.
         version: Specific version to load. ``None`` loads the latest.
+
+    Raises:
+        RuntimeError: If no preprocessor state was stored with the version.
     """
-    if version is None:
-        version = storage.get_latest_version()
-        if version is None:
-            msg = "No model versions available in storage"
-            raise RuntimeError(msg)
+    record = _version(db, version)
+    if record.preprocessor is None:
+        msg = f"No preprocessor state stored with version {record.version}"
+        raise RuntimeError(msg)
     preprocessor = Preprocessor(config)
-    preprocessor.load_json(storage.load_normalizer(version).decode())
+    preprocessor.load_json(record.preprocessor)
     return preprocessor
 
 
-def list_versions(storage: StorageBackend) -> list[str]:
-    """List available model versions in chronological order.
-
-    Args:
-        storage: Storage backend.
-
-    Returns:
-        List of version strings (e.g. ``["v20250824T044752", ...]``).
-    """
-    return storage.list_versions()
+def list_versions(db: DatabaseBackend) -> list[ModelVersion]:
+    """All recorded model versions, oldest first."""
+    return db.list_versions()

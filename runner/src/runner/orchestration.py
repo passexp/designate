@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
@@ -28,7 +29,7 @@ class AsyncOrchestrator:
 
     * **Monitor loop** — polls :meth:`MonitorService.check_thresholds` on
       ``monitor_poll_interval`` and triggers training when thresholds are met.
-    * **Model refresh loop** — polls storage for new model versions on
+    * **Model refresh loop** — polls the database for new model versions on
       ``model_refresh_interval`` and reloads the assignment service when a
       newer version appears.
 
@@ -49,12 +50,7 @@ class AsyncOrchestrator:
         self._storage = storage
 
         self._assignment = AssignmentService(experiment_config, db, storage)
-        self._monitor = MonitorService(
-            experiment_config,
-            db,
-            batch_size=runtime_config.batch_size,
-            retrain_threshold=runtime_config.retrain_threshold,
-        )
+        self._monitor = MonitorService(experiment_config, db)
         self._updater = ModelUpdateService(experiment_config, db, storage)
 
         self._pool = ThreadPoolExecutor(max_workers=runtime_config.max_workers)
@@ -65,9 +61,11 @@ class AsyncOrchestrator:
     # ── Lifecycle ──────────────────────────────────────────────────────
 
     async def start(self) -> None:
-        """Seed a model if storage is empty, load the latest, and start background loops."""
+        """Record an initial model if none exists, load the latest, and start background loops."""
         loop = asyncio.get_running_loop()
-        await loop.run_in_executor(self._pool, self._updater.ensure_initial_model)
+        await loop.run_in_executor(
+            self._pool, self._updater.ensure_initial_model, self._assignment.preprocessor_state()
+        )
         await loop.run_in_executor(self._pool, self._assignment.load_model)
         logger.info(
             "Loaded model version %s",
@@ -94,13 +92,12 @@ class AsyncOrchestrator:
         self._monitor_task = None
         self._refresh_task = None
 
-        # Persist normalizer state before shutdown
+        # Let in-flight assignments finish, then persist the preprocessor state.
+        self._pool.shutdown(wait=True)
         try:
             self._assignment.save_preprocessor()
         except Exception:
-            logger.warning("Failed to save normalizer on shutdown", exc_info=True)
-
-        self._pool.shutdown(wait=False)
+            logger.warning("Failed to save preprocessor state on shutdown", exc_info=True)
         logger.info("AsyncOrchestrator stopped")
 
     # ── Public API ─────────────────────────────────────────────────────
@@ -126,29 +123,21 @@ class AsyncOrchestrator:
         )
 
     async def manual_train(self) -> str:
-        """Run a full retrain under the orchestrator lock.
+        """Run a full retrain and switch to the new version; returns it.
 
-        The ``asyncio.Lock`` serializes training with other training and
-        model-refresh operations, but does **not** block concurrent
-        ``submit_and_assign`` calls.  This means assignments may mutate
-        normalizer state between the pre-train checkpoint and the post-train
-        load.  This is an intentional availability tradeoff: normalizer
-        statistics are incremental (Welford-style), so losing a few updates
-        during the brief training window is statistically negligible over
-        the thousands of observations that accumulate over the experiment's
-        lifetime.
-
-        Returns the new model version string.
+        Serialized with the monitor and refresh loops by an ``asyncio.Lock``.
+        Assignments continue meanwhile: the preprocessor snapshot stored
+        with the new version is taken when training starts, while the live
+        preprocessor keeps learning in memory.
         """
+        return await self._update(self._updater.train)
+
+    async def _update(self, update: Callable[[str], str]) -> str:
         loop = asyncio.get_running_loop()
         async with self._lock:
-            # Save normalizer state before training so it's checkpointed
-            await loop.run_in_executor(self._pool, self._assignment.save_preprocessor)
-            version = await loop.run_in_executor(self._pool, self._updater.train)
-            # Carry normalizer forward to the new version so load_model finds it
-            await loop.run_in_executor(self._pool, self._assignment.save_preprocessor, version)
+            state = await loop.run_in_executor(self._pool, self._assignment.preprocessor_state)
+            version = await loop.run_in_executor(self._pool, update, state)
             await loop.run_in_executor(self._pool, self._assignment.load_model, version)
-            logger.info("Manual train completed, model updated to %s", version)
         return version
 
     @property
@@ -168,42 +157,31 @@ class AsyncOrchestrator:
                 if action == MonitorAction.NONE:
                     continue
 
-                async with self._lock:
-                    # Checkpoint normalizer before training
-                    await loop.run_in_executor(self._pool, self._assignment.save_preprocessor)
-                    if action == MonitorAction.FULL_RETRAIN:
-                        logger.info("Monitor triggered full retrain")
-                        version = await loop.run_in_executor(self._pool, self._updater.train)
-                    else:
-                        logger.info("Monitor triggered batch update")
-                        version = await loop.run_in_executor(self._pool, self._updater.batch_update)
-
-                    # Carry normalizer forward to the new version
-                    await loop.run_in_executor(
-                        self._pool, self._assignment.save_preprocessor, version
-                    )
-                    await loop.run_in_executor(self._pool, self._assignment.load_model, version)
-                    logger.info("Model updated to %s via monitor", version)
+                if action == MonitorAction.FULL_RETRAIN:
+                    version = await self._update(self._updater.train)
+                else:
+                    version = await self._update(self._updater.incremental_update)
+                logger.info("Monitor triggered %s; model is now %s", action.value, version)
             except asyncio.CancelledError:
                 raise
             except Exception:
                 logger.exception("Error in monitor loop")
 
     async def _model_refresh_loop(self) -> None:
-        """Periodically check storage for newer model versions."""
+        """Periodically check the database for newer model versions."""
         loop = asyncio.get_running_loop()
         while True:
             await asyncio.sleep(self._runtime.model_refresh_interval)
             try:
-                latest = await loop.run_in_executor(self._pool, self._storage.get_latest_version)
-                if latest is not None and latest != self._assignment.model_version:
+                latest = await loop.run_in_executor(self._pool, self._db.latest_version)
+                if latest is not None and latest.version != self._assignment.model_version:
                     async with self._lock:
                         # Re-check under lock to avoid redundant reload.
-                        if latest != self._assignment.model_version:
+                        if latest.version != self._assignment.model_version:
                             await loop.run_in_executor(
-                                self._pool, self._assignment.load_model, latest
+                                self._pool, self._assignment.load_model, latest.version
                             )
-                            logger.info("Model refreshed to %s", latest)
+                            logger.info("Model refreshed to %s", latest.version)
             except asyncio.CancelledError:
                 raise
             except Exception:

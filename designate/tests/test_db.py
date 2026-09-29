@@ -1,205 +1,284 @@
-"""Tests for database backends (SQLiteBackend) and connect_db factory."""
+"""Contract tests for every database backend.
+
+Runs against SQLite always, and against PostgreSQL when
+``DESIGNATE_TEST_POSTGRES_URL`` points at a server (each test gets fresh
+tables).
+"""
 
 from __future__ import annotations
 
-import tempfile
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import UTC, datetime
+import os
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 from designate.db import connect_db
-from designate.db.base import Predicate
+from designate.db.base import (
+    DatabaseBackend,
+    ModelVersion,
+    Predicate,
+    ResponseAlreadyRecordedError,
+    VersionKind,
+    from_micros,
+    to_micros,
+)
 from designate.db.sqlite import SQLiteBackend
 
+PG_URL = os.environ.get("DESIGNATE_TEST_POSTGRES_URL")
 
-@pytest.fixture()
-def db():
-    backend = SQLiteBackend(":memory:")
+
+def _postgres() -> DatabaseBackend:
+    import psycopg
+
+    with psycopg.connect(PG_URL, autocommit=True) as conn:  # type: ignore[arg-type]
+        conn.execute("DROP TABLE IF EXISTS participants, model_versions")
+    from designate.db.postgres import PostgresBackend
+
+    return PostgresBackend(PG_URL)  # type: ignore[arg-type]
+
+
+@pytest.fixture(
+    params=[
+        "sqlite",
+        pytest.param(
+            "postgres",
+            marks=pytest.mark.skipif(not PG_URL, reason="DESIGNATE_TEST_POSTGRES_URL not set"),
+        ),
+    ]
+)
+def db(request):
+    backend = SQLiteBackend(":memory:") if request.param == "sqlite" else _postgres()
     yield backend
     backend.close()
 
 
-# ── Health check ──
+def _assign(db: DatabaseBackend, pid: str, treatment: str = "A") -> None:
+    db.upsert_participant(pid, {"raw_data": {"x": 1}, "treatment": treatment})
 
 
-def test_health_check(db: SQLiteBackend):
+def _version(name: str, kind: VersionKind = VersionKind.FULL, n: int = 0, t=None) -> ModelVersion:
+    return ModelVersion(name, t or datetime.now(UTC), kind, n)
+
+
+# ── Participants ──
+
+
+def test_health_check(db):
     assert db.health_check()
 
 
-# ── Upsert / Get ──
-
-
-def test_upsert_and_get(db: SQLiteBackend):
-    db.upsert_participant("p1", {"raw_data": {"age": 25}, "treatment": "A"})
-    result = db.get_participant("p1", ["participant_id", "raw_data", "treatment"])
-    assert result is not None
-    assert result["participant_id"] == "p1"
-    assert result["raw_data"] == {"age": 25}
-    assert result["treatment"] == "A"
-
-
-def test_get_missing_participant(db: SQLiteBackend):
-    assert db.get_participant("nonexistent", ["participant_id"]) is None
-
-
-def test_upsert_updates_existing(db: SQLiteBackend):
-    db.upsert_participant("p1", {"treatment": "A"})
-    db.upsert_participant("p1", {"treatment": "B"})
-    result = db.get_participant("p1", ["treatment"])
-    assert result is not None
-    assert result["treatment"] == "B"
-
-
-def test_upsert_preserves_other_fields(db: SQLiteBackend):
-    db.upsert_participant("p1", {"raw_data": {"age": 25}, "treatment": "A"})
-    db.upsert_participant("p1", {"response": "good"})
-    result = db.get_participant("p1", ["raw_data", "treatment", "response"])
-    assert result is not None
-    assert result["raw_data"] == {"age": 25}
-    assert result["treatment"] == "A"
-    assert result["response"] == "good"
-
-
-# ── Query ──
-
-
-def test_query_all(db: SQLiteBackend):
-    db.upsert_participant("p1", {"treatment": "A"})
-    db.upsert_participant("p2", {"treatment": "B"})
-    rows = db.query_participants(["participant_id", "treatment"])
-    assert len(rows) == 2
-
-
-def test_query_with_response_filter(db: SQLiteBackend):
-    db.upsert_participant("p1", {"treatment": "A", "response": "yes"})
-    db.upsert_participant("p2", {"treatment": "B"})
-    rows = db.query_participants(["participant_id"], where={Predicate.RESPONSE_IS_NOT_NULL: True})
-    assert len(rows) == 1
-    assert rows[0]["participant_id"] == "p1"
-
-
-def test_query_with_time_filter(db: SQLiteBackend):
-    t1 = datetime(2025, 1, 1, tzinfo=UTC)
-    t2 = datetime(2025, 6, 1, tzinfo=UTC)
-    t3 = datetime(2025, 12, 1, tzinfo=UTC)
-
-    db.upsert_participant("p1", {"response": "a", "response_time": t1.isoformat()})
-    db.upsert_participant("p2", {"response": "b", "response_time": t3.isoformat()})
-
-    rows = db.query_participants(
-        ["participant_id"],
-        where={Predicate.RESPONSE_TIME_BEFORE: t2, Predicate.RESPONSE_IS_NOT_NULL: True},
+def test_upsert_and_get_roundtrips_json(db):
+    db.upsert_participant(
+        "p1",
+        {"raw_data": {"age": 25, "tags": ["a"]}, "treatment": "A", "assignment_probs": {"A": 0.5}},
     )
-    assert len(rows) == 1
-    assert rows[0]["participant_id"] == "p1"
+    row = db.get_participant("p1", ["participant_id", "raw_data", "treatment", "assignment_probs"])
+    assert row == {
+        "participant_id": "p1",
+        "raw_data": {"age": 25, "tags": ["a"]},
+        "treatment": "A",
+        "assignment_probs": {"A": 0.5},
+    }
+    assert db.get_participant("missing", ["treatment"]) is None
 
 
-def test_query_with_limit(db: SQLiteBackend):
+def test_upsert_writes_only_given_columns(db):
+    db.upsert_participant("p1", {"raw_data": {"a": 1}, "treatment": "A"})
+    created = db.get_participant("p1", ["created_at"])["created_at"]
+    db.upsert_participant("p1", {"model_version": "v1"})
+    row = db.get_participant("p1", ["raw_data", "treatment", "model_version", "created_at"])
+    assert row == {
+        "raw_data": {"a": 1},
+        "treatment": "A",
+        "model_version": "v1",
+        "created_at": created,
+    }
+
+
+def test_created_at_is_utc_and_ordered(db):
     for i in range(5):
-        db.upsert_participant(f"p{i}", {"treatment": "A"})
-    rows = db.query_participants(["participant_id"], limit=3)
-    assert len(rows) == 3
+        _assign(db, f"p{i}")
+    rows = db.query_participants(["participant_id", "created_at"], order_by="created_at")
+    assert [r["participant_id"] for r in rows] == [f"p{i}" for i in range(5)]
+    assert all(r["created_at"].tzinfo is UTC for r in rows)
 
 
-def test_query_with_order_by(db: SQLiteBackend):
-    db.upsert_participant("p1", {"response": "a", "response_time": "2025-06-01T00:00:00Z"})
-    db.upsert_participant("p2", {"response": "b", "response_time": "2025-01-01T00:00:00Z"})
-    rows = db.query_participants(
-        ["participant_id"],
-        where={Predicate.RESPONSE_IS_NOT_NULL: True},
-        order_by="response_time",
+def test_invalid_columns_rejected(db):
+    with pytest.raises(ValueError, match="Invalid column"):
+        db.get_participant("p1", ["participant_id; DROP TABLE participants"])
+    with pytest.raises(ValueError, match="Invalid column"):
+        db.upsert_participant("p1", {"nope": 1})
+
+
+def test_predicates(db):
+    _assign(db, "a")
+    _assign(db, "b")
+    db.upsert_participant("unassigned", {"raw_data": {}})
+    db.record_response("a", 1)
+    assert db.count_participants() == 3
+    assert db.count_participants([Predicate.ASSIGNED]) == 2
+    assert db.count_participants([Predicate.RESPONDED]) == 1
+    assert db.count_participants([Predicate.RESPONDED, Predicate.UNTRAINED]) == 1
+    rows = db.query_participants(["participant_id"], [Predicate.ASSIGNED], order_by="created_at")
+    assert [r["participant_id"] for r in rows] == ["a", "b"]
+
+
+# ── Responses ──
+
+
+@pytest.mark.parametrize("response", [1, 0.25, True, "B", {"clicks": 3}])
+def test_record_response_stores_json(db, response):
+    _assign(db, "p1")
+    t = db.record_response("p1", response)
+    row = db.get_participant("p1", ["response", "response_time"])
+    assert row == {"response": response, "response_time": t}
+    assert t.tzinfo is UTC
+
+
+def test_record_response_unknown_or_unassigned(db):
+    with pytest.raises(KeyError, match="not been assigned"):
+        db.record_response("ghost", 1)
+    db.upsert_participant("p1", {"raw_data": {}})
+    with pytest.raises(KeyError, match="not been assigned"):
+        db.record_response("p1", 1)
+
+
+def test_record_response_twice_rejected(db):
+    """A response cannot be overwritten, so it can never be applied twice."""
+    _assign(db, "p1")
+    db.record_response("p1", 1)
+    with pytest.raises(ResponseAlreadyRecordedError):
+        db.record_response("p1", 0)
+    assert db.get_participant("p1", ["response"])["response"] == 1
+
+
+def test_record_response_none_rejected(db):
+    _assign(db, "p1")
+    with pytest.raises(ValueError, match="must not be None"):
+        db.record_response("p1", None)
+
+
+# ── Model versions ──
+
+
+def test_versions(db):
+    assert db.latest_version() is None
+    t0 = datetime(2026, 1, 1, tzinfo=UTC)
+    db.insert_version(_version("v1", VersionKind.INITIAL, 0, t0))
+    db.insert_version(_version("v2", VersionKind.FULL, 3, t0 + timedelta(seconds=1)))
+    db.insert_version(_version("v3", VersionKind.INCREMENTAL, 5, t0 + timedelta(seconds=2)))
+    assert db.latest_version().version == "v3"
+    assert db.latest_version(kinds=[VersionKind.FULL, VersionKind.INITIAL]).version == "v2"
+    assert [v.version for v in db.list_versions()] == ["v1", "v2", "v3"]
+    assert db.get_version("v2") == ModelVersion(
+        "v2", t0 + timedelta(seconds=1), VersionKind.FULL, 3
     )
-    assert rows[0]["participant_id"] == "p2"
-    assert rows[1]["participant_id"] == "p1"
+    with pytest.raises(KeyError):
+        db.get_version("nope")
 
 
-# ── Count ──
+def test_version_stamps_only_untrained_participants(db):
+    for pid in ("a", "b", "c"):
+        _assign(db, pid)
+        db.record_response(pid, 1)
+    db.insert_version(_version("v1"), ["a", "b"])
+    db.insert_version(_version("v2"), ["b", "c"])
+    rows = db.query_participants(["participant_id", "trained_version"], order_by="created_at")
+    assert {r["participant_id"]: r["trained_version"] for r in rows} == {
+        "a": "v1",
+        "b": "v1",
+        "c": "v2",
+    }
+    assert db.count_participants([Predicate.RESPONDED, Predicate.UNTRAINED]) == 0
 
 
-def test_count_all(db: SQLiteBackend):
-    db.upsert_participant("p1", {"treatment": "A"})
-    db.upsert_participant("p2", {"treatment": "B"})
-    assert db.count_participants() == 2
+def test_version_and_stamps_are_atomic(db):
+    _assign(db, "a")
+    db.record_response("a", 1)
+    db.insert_version(_version("v1"))
+    with pytest.raises(Exception):  # noqa: B017 - duplicate primary key, any driver error
+        db.insert_version(_version("v1"), ["a"])
+    assert db.get_participant("a", ["trained_version"])["trained_version"] is None
 
 
-def test_count_with_filter(db: SQLiteBackend):
-    db.upsert_participant("p1", {"response": "yes"})
-    db.upsert_participant("p2", {})
-    assert db.count_participants(where={Predicate.RESPONSE_IS_NOT_NULL: True}) == 1
+def test_preprocessor_snapshot(db):
+    db.insert_version(ModelVersion("v1", datetime.now(UTC), VersionKind.INITIAL, 0, '{"a": 1}'))
+    assert db.get_version("v1").preprocessor == '{"a": 1}'
+    db.set_preprocessor("v1", '{"a": 2}')
+    assert db.latest_version().preprocessor == '{"a": 2}'
 
 
-# ── Checkpoints ──
+# ── Timestamps ──
 
 
-def test_checkpoint_empty(db: SQLiteBackend):
-    assert db.get_latest_checkpoint() is None
+@pytest.mark.parametrize(
+    "t",
+    [
+        datetime(2026, 3, 1, 12, 0, 0, 123456, tzinfo=UTC),
+        datetime(2026, 3, 1, 14, 0, 0, 1, tzinfo=timezone(timedelta(hours=2))),
+        datetime(1999, 12, 31, 23, 59, 59, 999999, tzinfo=UTC),
+    ],
+)
+def test_micros_roundtrip(t):
+    back = from_micros(to_micros(t))
+    assert back == t
+    assert back.tzinfo is UTC
 
 
-def test_insert_and_get_checkpoint(db: SQLiteBackend):
-    t = datetime(2025, 8, 24, 4, 47, 52, tzinfo=UTC)
-    db.insert_checkpoint(t)
-    result = db.get_latest_checkpoint()
-    assert result is not None
-    assert result.year == 2025
+def test_naive_datetimes_rejected():
+    with pytest.raises(ValueError, match="Naive"):
+        to_micros(datetime(2026, 1, 1))
 
 
-def test_latest_checkpoint_is_most_recent(db: SQLiteBackend):
-    t1 = datetime(2025, 1, 1, tzinfo=UTC)
-    t2 = datetime(2025, 6, 1, tzinfo=UTC)
-    db.insert_checkpoint(t1)
-    db.insert_checkpoint(t2)
-    result = db.get_latest_checkpoint()
-    assert result is not None
-    assert result.month == 6
+# ── Concurrency ──
 
 
-# ── Unknown predicate ──
+def test_memory_database_is_shared_across_threads():
+    """Regression: per-thread connections gave each thread its own empty :memory: DB."""
+    db = SQLiteBackend(":memory:")
+    _assign(db, "main")
+    seen: list[int] = []
+    t = threading.Thread(target=lambda: seen.append(db.count_participants()))
+    t.start()
+    t.join()
+    assert seen == [1]
 
 
-def test_unknown_predicate_raises(db: SQLiteBackend):
-    with pytest.raises(ValueError, match="Unknown predicate"):
-        db.count_participants(where={"bogus_filter": True})  # type: ignore[dict-item]
+def test_concurrent_writes(db):
+    def work(i: int) -> None:
+        _assign(db, f"p{i}")
+        db.record_response(f"p{i}", i)
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(work, range(40)))
+    assert db.count_participants([Predicate.RESPONDED]) == 40
 
 
-# ── Thread-safety ──
+# ── connect_db ──
 
 
-def test_concurrent_upserts():
-    """Multiple threads can upsert concurrently without errors."""
-    with tempfile.NamedTemporaryFile(suffix=".db") as f:
-        backend = SQLiteBackend(f.name)
-        n_workers, n_per_worker = 4, 25
-
-        def _worker(offset: int) -> None:
-            for i in range(n_per_worker):
-                pid = f"p{offset}_{i}"
-                backend.upsert_participant(pid, {"treatment": "A"})
-                backend.get_participant(pid, ["treatment"])
-
-        with ThreadPoolExecutor(max_workers=n_workers) as pool:
-            futures = [pool.submit(_worker, w) for w in range(n_workers)]
-            for fut in as_completed(futures):
-                fut.result()  # raises if worker raised
-
-        assert backend.count_participants() == n_workers * n_per_worker
-        backend.close()
+def test_connect_db_memory():
+    assert isinstance(connect_db("sqlite://"), SQLiteBackend)
+    assert isinstance(connect_db("sqlite:///:memory:"), SQLiteBackend)
 
 
-# ── connect_db factory ──
+def test_connect_db_relative_and_absolute_paths(tmp_path, monkeypatch):
+    """Regression: sqlite:///rel.db used to resolve to /rel.db."""
+    monkeypatch.chdir(tmp_path)
+    connect_db("sqlite:///relative.db").close()
+    assert (tmp_path / "relative.db").exists()
+    absolute = tmp_path / "sub" / "abs.db"
+    absolute.parent.mkdir()
+    connect_db(f"sqlite:///{absolute}").close()
+    assert absolute.exists()
 
 
-def test_connect_db_sqlite_memory():
-    """sqlite:// with no path creates an in-memory database."""
-    backend = connect_db("sqlite://")
-    assert isinstance(backend, SQLiteBackend)
-    assert backend.health_check()
-    backend.close()
+def test_old_schema_rejected(tmp_path):
+    import sqlite3
 
-
-def test_connect_db_sqlite_file():
-    """sqlite:///path creates a file-backed database."""
-    with tempfile.NamedTemporaryFile(suffix=".db") as f:
-        backend = connect_db(f"sqlite:///{f.name}")
-        assert isinstance(backend, SQLiteBackend)
-        assert backend.health_check()
-        backend.close()
+    path = tmp_path / "old.db"
+    with sqlite3.connect(path) as conn:
+        conn.execute("CREATE TABLE participants (participant_id TEXT PRIMARY KEY, created_at TEXT)")
+    with pytest.raises(RuntimeError, match="older version of designate"):
+        SQLiteBackend(str(path))

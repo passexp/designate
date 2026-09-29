@@ -20,8 +20,6 @@ from designate.config.schema import (
 )
 from designate.db.sqlite import SQLiteBackend
 from designate.models import ModelType
-from designate.models.fixed import FixedProbabilityModel
-from designate.models.serialization import serialize_model
 from designate.storage.memory import MemoryStorage
 from fastapi.testclient import TestClient
 from runner.config import RuntimeConfig
@@ -48,8 +46,6 @@ def _make_test_app(tmp_path: str):
     db = SQLiteBackend(tmp_path)
 
     storage = MemoryStorage()
-    model = FixedProbabilityModel(treatment_labels=["control", "treatment"])
-    storage.save_model("v20260101T000000", serialize_model(model))
 
     runtime = RuntimeConfig(
         config_path=Path("/tmp/test.yaml"),
@@ -58,6 +54,7 @@ def _make_test_app(tmp_path: str):
     )
 
     orch = AsyncOrchestrator(runtime, config, db, storage)
+    orch._updater.ensure_initial_model()
 
     # Set state on app.state (no module-level mutation)
     app.state.orchestrator = orch
@@ -110,7 +107,7 @@ class TestEndToEndFlow:
         row = self.db.get_participant("user-001", ["treatment", "response", "response_time"])
         assert row is not None
         assert row["treatment"] == assigned_treatment
-        assert row["response"] == "42.5"
+        assert row["response"] == 42.5
         assert row["response_time"] is not None
 
     @pytest.mark.asyncio
@@ -206,8 +203,6 @@ class TestConfigLoading:
         assert cfg.config_path == Path("/tmp/exp.yaml")
         assert cfg.database_url == "sqlite:///designate.db"
         assert cfg.storage_path == "./model_storage"
-        assert cfg.port == 8000
-        assert cfg.batch_size is None
 
     def test_from_env_overrides(self):
         """All settings can be overridden via env vars."""
@@ -217,10 +212,6 @@ class TestConfigLoading:
             "STORAGE_PATH": "/data/models",
             "MONITOR_POLL_INTERVAL": "60",
             "MODEL_REFRESH_INTERVAL": "120",
-            "BATCH_SIZE": "100",
-            "RETRAIN_THRESHOLD": "1000",
-            "HOST": "127.0.0.1",
-            "PORT": "9000",
             "LOG_LEVEL": "DEBUG",
         }
         cfg = RuntimeConfig.from_env(env=env)
@@ -229,10 +220,6 @@ class TestConfigLoading:
         assert cfg.storage_path == "/data/models"
         assert cfg.monitor_poll_interval == 60.0
         assert cfg.model_refresh_interval == 120.0
-        assert cfg.batch_size == 100
-        assert cfg.retrain_threshold == 1000
-        assert cfg.host == "127.0.0.1"
-        assert cfg.port == 9000
         assert cfg.log_level == "DEBUG"
 
 
@@ -411,5 +398,5 @@ class TestTrainEndpoint:
         resp = self.client.post("/train")
         version = resp.json()["version"]
 
-        assert self.storage.get_latest_version() == version
+        assert self.db.latest_version().version == version
         assert self.storage.load_model(version) is not None

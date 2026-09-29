@@ -49,9 +49,7 @@ def load_participants_at(
     ]
     columns = base_columns + list(extra_columns or [])
 
-    rows = db.query_participants_as_of(ref, columns, order_by="created_at")
-
-    records = [dict(zip(columns, r, strict=False)) for r in rows]
+    records = db.query_participants_as_of(ref, columns, order_by="created_at")
     extra: dict[str, list[Any]] = {}
     for col in extra_columns or []:
         extra[col] = [rec[col] for rec in records]

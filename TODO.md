@@ -21,15 +21,6 @@ draw logs degenerate 0/1 propensities that violate IPW positivity — choose a r
 to expected units per model version with a floor for inference resolution) and document the trade-off
 on the model page.
 
-## Give batch update and full retrain independent counters
-
-`MonitorService.check_thresholds` compares one count — responses since the latest checkpoint — to
-both `batch_size` and `retrain_threshold`, and `ModelUpdateService.batch_update` inserts a checkpoint
-(`model_update.py:244`). With the defaults the counter resets at 50 and never reaches 500, so
-automatic full retrains cannot occur. Track retrain eligibility against the last *full retrain*
-rather than the last checkpoint, then remove the warning in
-`docs/reference/environment-variables.md`.
-
 ## Fix or remove the IPW path in `analysis/replay.py`
 
 `run_replication` (`replay.py:196-217`) assigns a counterfactual treatment and then calls

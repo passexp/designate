@@ -87,7 +87,7 @@ class TestAnalysisPackageImports:
         _run_python(
             "from analysis.data import ("
             "connect_db, connect_storage, load_participants, "
-            "load_model, load_normalizer, list_versions)"
+            "load_model, load_preprocessor, list_versions)"
         )
 
 
@@ -133,11 +133,11 @@ class TestAnalysisDataConnectivity:
         assert int(output) >= 1
 
     def test_list_versions(self, docker_services: str) -> None:
-        """list_versions runs without error against the shared storage."""
+        """list_versions reads the model versions recorded in the database."""
         output = _run_python(
-            "from analysis.data import connect_storage, list_versions; "
-            f"s = connect_storage('{STORAGE_PATH}'); "
-            "versions = list_versions(s); "
+            "from analysis.data import connect_db, list_versions; "
+            f"db = connect_db('{DB_URL}'); "
+            "versions = list_versions(db); "
             "print(type(versions).__name__)"
         )
         assert output == "list"
@@ -158,17 +158,17 @@ class TestAnalysisModelAccess:
         assert train_resp.status_code == 200
 
         output = _run_python(
-            "from analysis.data import connect_storage, load_model; "
-            f"s = connect_storage('{STORAGE_PATH}'); "
-            "model = load_model(s); "
+            "from analysis.data import connect_db, connect_storage, load_model; "
+            f"db = connect_db('{DB_URL}'); s = connect_storage('{STORAGE_PATH}'); "
+            "model = load_model(db, s); "
             "print(type(model).__name__)"
         )
         # Should be a concrete model class (e.g. FixedProbabilityModel)
         assert output != ""
         assert "Error" not in output
 
-    def test_load_normalizer_after_training(self, client: httpx.Client) -> None:
-        """After training, analysis can deserialize the normalizer state."""
+    def test_load_preprocessor_after_training(self, client: httpx.Client) -> None:
+        """After training, analysis can restore the preprocessor state."""
         # Ensure at least one training run exists
         for i in range(5):
             pid = make_participant_id("analysis-norm")
@@ -178,10 +178,11 @@ class TestAnalysisModelAccess:
         client.post("/train")
 
         output = _run_python(
-            "from analysis.data import connect_storage, load_normalizer; "
-            f"s = connect_storage('{STORAGE_PATH}'); "
-            "norm = load_normalizer(s); "
-            "print(type(norm).__name__)"
+            "from analysis.data import connect_db, load_preprocessor; "
+            "from designate.config import load_config; "
+            f"db = connect_db('{DB_URL}'); "
+            "pre = load_preprocessor(load_config('/app/config/experiment.yaml'), db); "
+            "print(type(pre).__name__)"
         )
         assert output != ""
         assert "Error" not in output
@@ -197,9 +198,9 @@ class TestAnalysisModelAccess:
         client.post("/train")
 
         output = _run_python(
-            "from analysis.data import connect_storage, list_versions; "
-            f"s = connect_storage('{STORAGE_PATH}'); "
-            "versions = list_versions(s); "
+            "from analysis.data import connect_db, list_versions; "
+            f"db = connect_db('{DB_URL}'); "
+            "versions = list_versions(db); "
             "print(len(versions))"
         )
         assert int(output) >= 1

@@ -1,100 +1,50 @@
-"""Synchronous monitor service — checks thresholds, does not trigger actions."""
+"""Monitor service — decides whether the model is due for an update."""
 
 from __future__ import annotations
 
 import enum
 
 from designate.config.schema import ExperimentConfig
-from designate.db.base import DatabaseBackend, Predicate
+from designate.db.base import DatabaseBackend, Predicate, VersionKind
+from designate.models import StaticModel, get_model_class
 
 
 class MonitorAction(enum.Enum):
-    """Action the caller should take based on threshold checks."""
+    """What the caller should do next."""
 
     NONE = "none"
-    BATCH_UPDATE = "batch_update"
+    INCREMENTAL_UPDATE = "incremental_update"
     FULL_RETRAIN = "full_retrain"
 
 
-_DEFAULT_BATCH_SIZE = 50
-_DEFAULT_RETRAIN_THRESHOLD = 500
-
-
 class MonitorService:
-    """Check response counts against configured thresholds.
+    """Compare response counts with the experiment's ``updates`` thresholds.
 
-    This service is **synchronous** and **stateless** — it queries the database,
-    compares counts to thresholds, and returns a ``MonitorAction``.  It never
-    starts background tasks, polls, or triggers side effects.
+    * A full retrain is due once ``updates.retrain_every`` responses have
+      arrived since the last full rebuild (or the initial model).
+    * Otherwise an incremental update is due once ``updates.incremental_every``
+      responses have not yet been used by any model version.
 
-    Thread-safety
-    -------------
-    **Thread-safe (stateless).**  After construction all instance attributes are
-    effectively immutable (configuration thresholds and a database reference used
-    only for read-only queries).  Multiple threads or async tasks may call
-    ``check_thresholds()`` concurrently without synchronization.
-
-    Threshold resolution order (highest priority first):
-
-    1. Explicit keyword arguments (used by the runner to forward env-var overrides).
-    2. Values from ``config.monitoring``, if the experiment config includes a
-       ``monitoring`` section.
-    3. Built-in defaults (batch_size=50, retrain_threshold=500).
-
-    Args:
-        config: Experiment configuration.
-        db: Database backend for querying participant counts.
-        batch_size: Override for the batch-update threshold.  When ``None``,
-            the value is read from ``config.monitoring`` or the built-in default.
-        retrain_threshold: Override for the full-retrain threshold.  When
-            ``None``, the value is read from ``config.monitoring`` or the
-            built-in default.
+    Static models never need updating.  The service only reads the
+    database and is safe to call from any thread.
     """
 
-    def __init__(
-        self,
-        config: ExperimentConfig,
-        db: DatabaseBackend,
-        *,
-        batch_size: int | None = None,
-        retrain_threshold: int | None = None,
-    ) -> None:
-        self._config = config
+    def __init__(self, config: ExperimentConfig, db: DatabaseBackend) -> None:
+        self._updates = config.updates
         self._db = db
-        monitoring = config.monitoring
-        self._batch_size = (
-            batch_size
-            if batch_size is not None
-            else (monitoring.batch_size if monitoring else _DEFAULT_BATCH_SIZE)
-        )
-        self._retrain_threshold = (
-            retrain_threshold
-            if retrain_threshold is not None
-            else (monitoring.retrain_threshold if monitoring else _DEFAULT_RETRAIN_THRESHOLD)
-        )
+        self._static = issubclass(get_model_class(config.model.type), StaticModel)
 
     def check_thresholds(self) -> MonitorAction:
-        """Check how many new responses exist since the last checkpoint.
-
-        Returns:
-            ``FULL_RETRAIN`` if the count meets the retrain threshold,
-            ``BATCH_UPDATE`` if it meets the batch size,
-            ``NONE`` otherwise.
-        """
-        last_checkpoint = self._db.get_latest_checkpoint()
-
-        if last_checkpoint is not None:
-            new_count = self._db.count_participants(
-                where={
-                    Predicate.RESPONSE_IS_NOT_NULL: True,
-                    Predicate.RESPONSE_TIME_AFTER: last_checkpoint,
-                }
-            )
-        else:
-            new_count = self._db.count_participants(where={Predicate.RESPONSE_IS_NOT_NULL: True})
-
-        if new_count >= self._retrain_threshold:
+        """Return the update that is due, if any."""
+        if self._static:
+            return MonitorAction.NONE
+        baseline = self._db.latest_version(kinds=[VersionKind.FULL, VersionKind.INITIAL])
+        since_full = self._db.count_participants([Predicate.RESPONDED]) - (
+            baseline.n_responses if baseline else 0
+        )
+        if since_full >= self._updates.retrain_every:
             return MonitorAction.FULL_RETRAIN
-        if new_count >= self._batch_size:
-            return MonitorAction.BATCH_UPDATE
+        unused = self._db.count_participants([Predicate.RESPONDED, Predicate.UNTRAINED])
+        if unused >= self._updates.incremental_every:
+            return MonitorAction.INCREMENTAL_UPDATE
         return MonitorAction.NONE
