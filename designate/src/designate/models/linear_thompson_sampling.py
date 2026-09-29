@@ -1,112 +1,75 @@
-"""
-Linear Thompson Sampling model for contextual treatment assignment.
+"""Linear Thompson Sampling for contextual treatment assignment.
 
-Implements the disjoint linear model from Agrawal & Goyal (2013), where each
-treatment arm maintains an independent Bayesian linear regression.  Assignment
-probabilities are computed via Monte Carlo Thompson Sampling: sample weight
-vectors from each arm's Gaussian posterior and count how often each arm
-achieves the highest predicted reward.
+Implements the disjoint linear model of Agrawal & Goyal (2013): each arm
+keeps an independent Bayesian linear regression.  Assignment probabilities
+are estimated by Monte Carlo — sample a weight vector from each arm's
+Gaussian posterior and count how often each arm scores highest.
 
 Reference:
     Agrawal, S. & Goyal, N. (2013). Thompson Sampling for Contextual Bandits
     with Linear Payoffs. *ICML 2013*.
 """
 
-from datetime import UTC, datetime
-from typing import Any, ClassVar
+from __future__ import annotations
+
+from typing import Any
 
 import numpy as np
+from pydantic import Field
 from scipy.linalg import solve_triangular
 
-from designate.types import Covariates, CovariatesBatch, Response
+from designate.types import Covariates, Observation
 
-from .base import BaseModel, UpdateSemantics
-from .rng import restore_rng_state, serialize_rng_state
+from ._util import rescale
+from .base import CovariateModel, IncrementalModel, ModelParams
 
 
-class LinearThompsonSamplingModel(BaseModel):
-    """Linear Thompson Sampling for contextual treatment assignment.
+class LinearThompsonSamplingParams(ModelParams):
+    """Hyperparameters for :class:`LinearThompsonSamplingModel`.
 
-    Maintains per-arm Bayesian linear regression with a Gaussian likelihood
-    and a spherical Gaussian prior.  The posterior for each arm *a* is:
-
-        θ_a | data  ~  N(B_a⁻¹ f_a,  α · B_a⁻¹)
-
-    where ``B_a = λI + Σ xᵢ xᵢᵀ`` (precision) and ``f_a = Σ rᵢ xᵢ``
-    (reward-weighted context sum).
-
-    Parameters
-    ----------
-    treatment_labels:
-        Names of treatment arms.  If ``None``, inferred from training data.
-    D:
-        Covariate dimension (before intercept).  If ``None``, inferred from
-        the first observation.
-    alpha:
-        Exploration parameter — scales the posterior covariance.  Higher
-        values encourage more exploration.
-    lam:
-        Ridge regularization strength (prior precision ``λI``).
-    intercept:
-        Whether to prepend a 1.0 to the feature vector.
-    outcome_min, outcome_max:
-        Bounds for rescaling responses to [0, 1].
-    n_mc:
-        Number of Monte Carlo samples for probability estimation.
-    seed:
-        Random seed for reproducibility.
+    Attributes:
+        alpha: Exploration scale on the posterior covariance.
+        lam: Ridge prior precision (``λI``).
+        intercept: Prepend ``1.0`` to the covariate vector.
+        outcome_min, outcome_max: Bounds for rescaling responses to ``[0, 1]``.
+        n_mc: Monte Carlo draws per probability computation.
     """
 
-    update_semantics: ClassVar[UpdateSemantics] = UpdateSemantics.OUTCOME_TIME
+    alpha: float = Field(default=1.0, gt=0)
+    lam: float = Field(default=1.0, gt=0)
+    intercept: bool = True
+    outcome_min: float = 0.0
+    outcome_max: float = 1.0
+    n_mc: int = Field(default=1000, ge=1)
 
-    def __init__(
-        self,
-        treatment_labels: list[str] | None = None,
-        D: int | None = None,
-        alpha: float = 1.0,
-        lam: float = 1.0,
-        intercept: bool = True,
-        outcome_min: float = 0.0,
-        outcome_max: float = 1.0,
-        n_mc: int = 1000,
-        seed: int | None = None,
-    ):
-        super().__init__()
-        self.D = D
-        self.alpha = alpha
-        self.lam = lam
-        self.intercept = intercept
-        self.outcome_min = outcome_min
-        self.outcome_max = outcome_max
-        self.n_mc = n_mc
-        self.seed = seed
-        self._rng = np.random.default_rng(seed)
 
-        self.treatment_labels: list[str] = treatment_labels or []
-        self._B: dict[str, np.ndarray] = {}
-        self._f: dict[str, np.ndarray] = {}
-        self._L: dict[str, np.ndarray] = {}  # cached Cholesky: L Lᵀ = B
-        self.t: int = 0
+class LinearThompsonSamplingModel(CovariateModel, IncrementalModel):
+    """Per-arm Bayesian linear regression with posterior ``N(B⁻¹f, αB⁻¹)``.
 
-        if treatment_labels and D is not None:
-            self._init_arms(treatment_labels)
+    ``B_a = λI + Σ xᵢxᵢᵀ`` is the precision and ``f_a = Σ rᵢxᵢ`` the
+    reward-weighted context sum.  A Cholesky factor of each ``B_a`` is kept
+    up to date with rank-1 updates.
+    """
 
-    # ── internal helpers ──────────────────────────────────────────────
+    Params = LinearThompsonSamplingParams
+    params: LinearThompsonSamplingParams
 
-    def _effective_dim(self) -> int:
-        """Feature dimension including optional intercept."""
-        if self.D is None:
-            msg = "Covariate dimension D has not been set yet"
-            raise RuntimeError(msg)
-        return self.D + 1 if self.intercept else self.D
+    @property
+    def _dim(self) -> int:
+        return self.D + int(self.params.intercept)
+
+    def _expand(self, x: np.ndarray) -> np.ndarray:
+        return np.concatenate(([1.0], x)) if self.params.intercept else np.asarray(x, float)
+
+    def _reset(self) -> None:
+        d, lam = self._dim, self.params.lam
+        self._B = {t: lam * np.eye(d) for t in self.treatment_labels}
+        self._f = {t: np.zeros(d) for t in self.treatment_labels}
+        self._L = {t: np.sqrt(lam) * np.eye(d) for t in self.treatment_labels}
 
     @staticmethod
     def _cholupdate(L: np.ndarray, x: np.ndarray) -> None:
-        """Rank-1 Cholesky update: L Lᵀ + x xᵀ = L' L'ᵀ.
-
-        Modifies *L* in place.  O(d²) — avoids the O(d³) full
-        re-factorisation that ``cho_factor`` would require.
-        """
+        """In-place rank-1 update so that ``L Lᵀ + x xᵀ = L' L'ᵀ`` (O(d²))."""
         x = x.copy()
         d = len(x)
         for k in range(d):
@@ -118,264 +81,44 @@ class LinearThompsonSamplingModel(BaseModel):
                 L[k + 1 :, k] = (L[k + 1 :, k] + s * x[k + 1 :]) / c
                 x[k + 1 :] = c * x[k + 1 :] - s * L[k + 1 :, k]
 
-    def _init_arms(self, labels: list[str]) -> None:
-        """Initialize (or reinitialize) per-arm state."""
-        self.treatment_labels = labels
-        d = self._effective_dim()
-        sqrt_lam = np.sqrt(self.lam)
-        for arm in labels:
-            if arm not in self._B:
-                self._B[arm] = self.lam * np.eye(d)
-                self._f[arm] = np.zeros(d)
-                self._L[arm] = sqrt_lam * np.eye(d)
-
-    def _expand_x(self, x: np.ndarray) -> np.ndarray:
-        """Optionally prepend intercept to the covariate vector."""
-        if self.intercept:
-            return np.concatenate(([1.0], x))
-        return x
-
-    def _rescale(self, y: float) -> float:
-        """Rescale outcome from [outcome_min, outcome_max] to [0, 1]."""
-        if self.outcome_max == self.outcome_min:
-            return 0.5
-        return (y - self.outcome_min) / (self.outcome_max - self.outcome_min)
-
-    def _update_metadata(self, n_samples: int) -> None:
-        self.metadata.n_training_samples = n_samples
-        self.metadata.treatment_labels = self.treatment_labels
-        self.metadata.model_type = "LinearThompsonSampling"
-        self.metadata.trained_at = datetime.now(UTC)
-        self.metadata.n_features = self.D
-        self.metadata.hyperparameters = {
-            "alpha": self.alpha,
-            "lam": self.lam,
-            "intercept": self.intercept,
-            "outcome_min": self.outcome_min,
-            "outcome_max": self.outcome_max,
-            "n_mc": self.n_mc,
-            "seed": self.seed,
-        }
-
-    # ── BaseModel interface ───────────────────────────────────────────
-
-    def train(
-        self,
-        covariates: CovariatesBatch,
-        treatments: list[str],
-        responses: list[float] | None = None,
-        **kwargs: Any,
-    ) -> None:
-        """Batch-train by replaying observations sequentially via ``partial_fit``.
-
-        Args:
-            covariates: 2-D float array of shape ``(N, D)``.
-            treatments: Treatment label per participant.
-            responses: Outcome per participant (required).
-        """
-        if responses is None:
-            msg = "LinearThompsonSamplingModel requires response data for training"
-            raise ValueError(msg)
-        if len(treatments) != len(responses):
-            msg = f"treatments ({len(treatments)}) and responses ({len(responses)}) length mismatch"
-            raise ValueError(msg)
-
-        # Infer labels if not set
-        if not self.treatment_labels:
-            labels = sorted({str(t) for t in treatments})
-            if self.D is not None:
-                self._init_arms(labels)
-            else:
-                self.treatment_labels = labels
-
-        # Infer D from array shape if not set
-        if self.D is None and covariates.size > 0:
-            self.D = covariates.shape[1]
-
-        # Reset state
-        self._B = {}
-        self._f = {}
-        self._L = {}
-        self.t = 0
-        if self.D is not None:
-            self._init_arms(self.treatment_labels)
-
-        n = len(treatments)
-        for i in range(n):
-            self.partial_fit(covariates[i], treatments[i], responses[i])
-
-        self._update_metadata(n)
-        self._is_trained = True
-
-    def partial_fit(
-        self,
-        covariates: Covariates,
-        treatment: str,
-        response: Response = None,
-        propensity: float | None = None,  # unused; kept for interface parity
-    ) -> None:
-        """Update state with a single (context, treatment, reward) observation."""
-        if response is None:
-            msg = "LinearThompsonSamplingModel requires a response for partial_fit"
-            raise ValueError(msg)
-
-        treatment = str(treatment)
-
-        # Infer D from array shape if not set
-        if self.D is None:
-            self.D = len(covariates)
-
-        x = self._expand_x(covariates)
-
-        # Auto-init arms if needed
-        if not self.treatment_labels:
-            self._init_arms([treatment])
-        elif not self._B:
-            # Arms were registered before dimension was known; now we can init
-            self._init_arms(self.treatment_labels)
-
-        if treatment not in self._B:
-            self.treatment_labels.append(treatment)
-            d = self._effective_dim()
-            sqrt_lam = np.sqrt(self.lam)
-            self._B[treatment] = self.lam * np.eye(d)
-            self._f[treatment] = np.zeros(d)
-            self._L[treatment] = sqrt_lam * np.eye(d)
-
-        r = max(0.0, min(1.0, self._rescale(float(response))))
-
-        self._B[treatment] += np.outer(x, x)
-        self._f[treatment] += r * x
-        self._cholupdate(self._L[treatment], x)
-
-        self.t += 1
-        self.metadata.n_training_samples = self.t
-        self._is_trained = True
+    def _update(self, observation: Observation) -> None:
+        t = self.treatment_labels[self._label_index(observation.treatment)]
+        assert observation.response is not None
+        x = self._expand(observation.covariates)
+        r = rescale(observation.response, self.params.outcome_min, self.params.outcome_max)
+        self._B[t] += np.outer(x, x)
+        self._f[t] += r * x
+        self._cholupdate(self._L[t], x)
 
     def compute_treatment_probs(self, processed_covariates: Covariates) -> dict[str, float]:
-        """Return treatment probabilities via Monte Carlo Thompson Sampling (pure query).
-
-        For each MC sample, draw θ̃_a from the posterior of each arm and
-        award a win to the arm with highest xᵀ θ̃_a.  Advances ``_rng``
-        state but does not mutate posterior parameters.
-        """
-        if not self._is_trained:
-            msg = "Model must be trained first"
-            raise ValueError(msg)
-
-        K = len(self.treatment_labels)
-        if K == 0:
-            return {}
+        labels = self.treatment_labels
+        K = len(labels)
         if K == 1:
-            return {self.treatment_labels[0]: 1.0}
+            return {labels[0]: 1.0}
 
-        x = self._expand_x(processed_covariates)
-        d = len(x)
+        x = self._expand(processed_covariates)
+        n_mc, d = self.params.n_mc, len(x)
+        z = self._rng.standard_normal((n_mc, K, d))
+        scale = np.sqrt(self.params.alpha)
 
-        # Pre-compute posterior mean μ̂_a = B_a⁻¹ f_a  via cached Cholesky L_a.
-        # Solve L_a y = f_a  then  L_aᵀ μ̂ = y  →  two O(d²) triangular solves.
-        means = np.empty((K, d))
-        for i, arm in enumerate(self.treatment_labels):
-            L_a = self._L[arm]
-            y = solve_triangular(L_a, self._f[arm], lower=True)
-            means[i] = solve_triangular(L_a, y, lower=True, trans="T")
+        scores = np.empty((n_mc, K))
+        for i, t in enumerate(labels):
+            L = self._L[t]
+            # Posterior mean B⁻¹f via two triangular solves; draws add √α·L⁻ᵀz.
+            mean = solve_triangular(L, solve_triangular(L, self._f[t], lower=True), trans="T")
+            w = solve_triangular(L, z[:, i, :].T, lower=True, trans="T").T
+            scores[:, i] = (mean + scale * w) @ x
 
-        # Monte Carlo: sample θ̃_a = μ̂_a + √α · L_a⁻ᵀ z  and score x^T θ̃_a.
-        # L_a⁻ᵀ z is one O(d²) triangular solve per arm (batched over MC samples).
-        wins = np.zeros(K)
-        z = self._rng.standard_normal((self.n_mc, K, d))
-        sqrt_alpha = np.sqrt(self.alpha)
+        wins = np.bincount(np.argmax(scores, axis=1), minlength=K)
+        return {t: float(w) / n_mc for t, w in zip(labels, wins, strict=True)}
 
-        scores = np.empty((self.n_mc, K))
-        for i, arm in enumerate(self.treatment_labels):
-            L_a = self._L[arm]
-            # Batch solve: L_aᵀ W = Z^T  →  W = L_a⁻ᵀ Z^T,  then w = W^T
-            w = solve_triangular(L_a, z[:, i, :].T, lower=True, trans="T").T
-            theta_samples = means[i] + sqrt_alpha * w  # (n_mc, d)
-            scores[:, i] = theta_samples @ x
-
-        # Count wins (ties broken by random permutation)
-        for j in range(self.n_mc):
-            perm = self._rng.permutation(K)
-            best = perm[np.argmax(scores[j, perm])]
-            wins[best] += 1
-
-        probs = wins / self.n_mc
-        # Floor to prevent zero probabilities
-        probs = np.maximum(probs, 1e-10 / K)
-        probs = probs / probs.sum()
-
-        return {arm: float(p) for arm, p in zip(self.treatment_labels, probs, strict=True)}
-
-    # ── serialization ─────────────────────────────────────────────────
-
-    def to_dict(self) -> dict[str, Any]:
-        """Serialize to a JSON-compatible dictionary."""
+    def _get_state(self) -> dict[str, Any]:
         return {
-            "version": "1.0",
-            "class": "LinearThompsonSamplingModel",
-            "config": {
-                "treatment_labels": self.treatment_labels,
-                "D": self.D,
-                "alpha": self.alpha,
-                "lam": self.lam,
-                "intercept": self.intercept,
-                "outcome_min": self.outcome_min,
-                "outcome_max": self.outcome_max,
-                "n_mc": self.n_mc,
-                "seed": self.seed,
-            },
-            "state": {
-                "B": {arm: self._B[arm].tolist() for arm in self.treatment_labels},
-                "f": {arm: self._f[arm].tolist() for arm in self.treatment_labels},
-                "t": self.t,
-                "is_trained": self._is_trained,
-                "n_training_samples": self.metadata.n_training_samples,
-                "rng_state": serialize_rng_state(self._rng),
-            },
+            "B": {t: self._B[t].tolist() for t in self.treatment_labels},
+            "f": {t: self._f[t].tolist() for t in self.treatment_labels},
         }
 
-    @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "LinearThompsonSamplingModel":
-        """Reconstruct from a dictionary."""
-        if data.get("class") != "LinearThompsonSamplingModel":
-            msg = f"Cannot deserialize {data.get('class')} as LinearThompsonSamplingModel"
-            raise ValueError(msg)
-
-        config = data["config"]
-        instance = cls(
-            treatment_labels=config["treatment_labels"],
-            D=config["D"],
-            alpha=config["alpha"],
-            lam=config["lam"],
-            intercept=config["intercept"],
-            outcome_min=config["outcome_min"],
-            outcome_max=config["outcome_max"],
-            n_mc=config["n_mc"],
-            seed=config["seed"],
-        )
-
-        state = data["state"]
-        instance.t = state["t"]
-        instance._is_trained = state["is_trained"]
-        instance._B = {arm: np.array(v) for arm, v in state["B"].items()}
-        instance._f = {arm: np.array(v) for arm, v in state["f"].items()}
-        # Recompute cached Cholesky factors from precision matrices
-        instance._L = {arm: np.linalg.cholesky(B) for arm, B in instance._B.items()}
-        if "rng_state" in state:
-            restore_rng_state(instance._rng, state["rng_state"])
-        instance.metadata.n_training_samples = state["n_training_samples"]
-        instance.metadata.treatment_labels = instance.treatment_labels
-        instance.metadata.model_type = "LinearThompsonSampling"
-        instance.metadata.n_features = instance.D
-        instance.metadata.hyperparameters = {
-            "alpha": instance.alpha,
-            "lam": instance.lam,
-            "intercept": instance.intercept,
-            "outcome_min": instance.outcome_min,
-            "outcome_max": instance.outcome_max,
-            "n_mc": instance.n_mc,
-            "seed": instance.seed,
-        }
-
-        return instance
+    def _set_state(self, state: dict[str, Any]) -> None:
+        self._B = {t: np.array(v, dtype=float) for t, v in state["B"].items()}
+        self._f = {t: np.array(v, dtype=float) for t, v in state["f"].items()}
+        self._L = {t: np.linalg.cholesky(B) for t, B in self._B.items()}

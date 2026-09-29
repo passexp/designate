@@ -8,8 +8,6 @@ from typing import Annotated, Any, Literal
 from onorm.quantile import TargetDistribution
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from designate.models import ModelType
-
 # ── Enums ─────────────────────────────────────────────────────────────
 
 
@@ -213,10 +211,35 @@ class OutcomeConfig(BaseModel):
 
 
 class ModelConfig(BaseModel):
-    """Configuration for the treatment assignment model."""
+    """Configuration for the treatment assignment model.
 
-    type: ModelType
+    ``type`` names a registered model (see :func:`designate.models.register_model`);
+    ``hyperparameters`` are validated against that model's ``Params``.
+    Treatment labels and the feature dimension are derived from the rest of
+    the config and must not be repeated here.
+    """
+
+    type: str
     hyperparameters: dict[str, Any] = Field(default_factory=dict)
+    seed: int | None = None
+
+    @model_validator(mode="after")
+    def check_hyperparameters(self) -> ModelConfig:
+        from designate.models import get_model_class
+
+        try:
+            cls = get_model_class(self.type)
+        except KeyError as exc:
+            raise ValueError(str(exc.args[0])) from None
+        derived = {"treatment_labels", "treatments", "D", "seed"} & set(self.hyperparameters)
+        if derived:
+            msg = (
+                f"hyperparameters {sorted(derived)} are derived from the experiment config "
+                "(treatments, covariates, model.seed); remove them"
+            )
+            raise ValueError(msg)
+        cls.Params.model_validate(self.hyperparameters)
+        return self
 
 
 class BalancerConfig(BaseModel):
@@ -299,3 +322,11 @@ class ExperimentConfig(BaseModel):
     model: ModelConfig
     balancer: BalancerConfig | None = None
     monitoring: MonitoringConfig | None = None
+
+    @property
+    def treatment_labels(self) -> list[str]:
+        """Arm labels for models; only discrete treatment structures are supported."""
+        if self.treatments.structure != TreatmentStructure.DISCRETE or not self.treatments.labels:
+            msg = f"Models require discrete treatments, got {self.treatments.structure!s}"
+            raise ValueError(msg)
+        return list(self.treatments.labels)

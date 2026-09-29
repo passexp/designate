@@ -1,325 +1,261 @@
-"""
-Base model interface for treatment assignment models.
+"""Model base classes.
 
-This module defines the abstract base class that all treatment assignment
-models must implement, ensuring a consistent interface for model training,
-inference, and serialization.
+Every model subclasses exactly one of three bases, which fixes *when* its
+learned state changes and therefore how the update service rebuilds it:
+
+* :class:`StaticModel` — never learns (e.g. fixed probabilities).
+* :class:`AssignmentTimeModel` — learns inside :meth:`assign_treatment`,
+  before any outcome is observed (e.g. BWD).  Rebuilt by :meth:`replay`
+  over every assigned unit in assignment order.
+* :class:`OutcomeModel` — learns from observed outcomes.  Rebuilt by
+  :meth:`train` over responded units.  Subclass :class:`IncrementalModel`
+  instead when single observations can be folded in with ``partial_fit``.
+
+Mixins add capabilities orthogonal to that choice:
+
+* :class:`CovariateModel` — consumes the covariate vector and needs its
+  dimension ``D``, which :func:`designate.models.build_model` injects.
+
+Hyperparameters are declared as a nested pydantic ``Params`` model, so
+configs are validated when loaded and defaults live in one place.
+Serialization is a template: subclasses supply ``_get_state`` /
+``_set_state`` and the base handles construction arguments, RNG state and
+metadata.
 """
 
-import json
-import logging
-import os
+from __future__ import annotations
+
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from enum import StrEnum
 from typing import Any, ClassVar
 
 import numpy as np
+from pydantic import BaseModel as _PydanticModel
+from pydantic import ConfigDict
 
-from designate.types import (
-    AssignmentResult,
-    Covariates,
-    CovariatesBatch,
-    DiscreteAssignment,
-    Response,
-)
+from designate.types import AssignmentResult, Covariates, DiscreteAssignment, Observation
 
-logger = logging.getLogger(__name__)
+from .rng import restore_rng_state, serialize_rng_state
+
+FORMAT_VERSION = 2
 
 
-class UpdateSemantics(StrEnum):
-    """When a model's internal state is updated with new information.
+class ModelParams(_PydanticModel):
+    """Base for a model's hyperparameters.  Unknown keys are rejected."""
 
-    ``STATIC`` — never updates.  Assignment probabilities are fixed at
-    construction (e.g. ``FixedProbabilityModel``).
-
-    ``ASSIGNMENT_TIME`` — state updates inside ``assign_treatment()``.
-    The model learns from each participant's covariates at the moment of
-    assignment, before any outcome is observed.  Training replay must use
-    ``created_at`` ordering and include all assigned units (even those
-    without responses).
-
-    ``OUTCOME_TIME`` — state updates via ``partial_fit()`` when an outcome
-    arrives.  Training replay must use ``response_time`` ordering and include
-    only units with observed responses.  Models that additionally declare
-    ``uses_logged_propensity`` are replayed in ``created_at`` (assignment)
-    order, since their importance weights belong to the assignment sequence.
-    """
-
-    STATIC = "static"
-    ASSIGNMENT_TIME = "assignment_time"
-    OUTCOME_TIME = "outcome_time"
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
 
 @dataclass
 class ModelMetadata:
-    """Metadata for a trained model."""
+    """Bookkeeping that travels with a serialized model."""
 
-    version: str
-    trained_at: datetime
-    n_training_samples: int
-    n_features: int | None = None
-    feature_names: list[str] | None = None
-    treatment_labels: list[str] | None = None
-    model_type: str | None = None
-    hyperparameters: dict[str, Any] | None = None
-    training_metrics: dict[str, float] | None = None
-    additional_info: dict[str, Any] | None = None
+    trained_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    n_training_samples: int = 0
+
+
+def validate_probabilities(probs: dict[str, float]) -> None:
+    """Raise ``ValueError`` unless *probs* is a probability distribution."""
+    total = sum(probs.values())
+    if not 0.99 <= total <= 1.01:
+        msg = f"Probabilities sum to {total}, not 1.0"
+        raise ValueError(msg)
+    for treatment, prob in probs.items():
+        if not 0.0 <= prob <= 1.0:
+            msg = f"Invalid probability {prob} for treatment {treatment!r}"
+            raise ValueError(msg)
 
 
 class BaseModel(ABC):
-    """Abstract base class for all treatment assignment models.
+    """Common construction, sampling and serialization for all models.
 
-    All models must implement ``train``, ``compute_treatment_probs``,
-    ``to_dict``, and ``from_dict``.  Models that support online updates
-    should override ``partial_fit`` (the default raises
-    ``NotImplementedError``).
+    Args:
+        treatment_labels: The arms, in a fixed order.  Copied.
+        seed: Seed for the model's random generator.
+        **params: Hyperparameters, validated against ``Params``.
 
-    Subclasses must declare which treatment structures they support via
-    the ``supported_structures`` class variable.
-
-    Mutation semantics
-    ------------------
-    Each model declares its ``update_semantics`` to indicate *when* its
-    learned state changes.  The three method groups have different purity
-    contracts:
-
-    * **``compute_treatment_probs``** — **pure query**.  Must not mutate
-      learned parameters or counters.  Advancing a ``numpy.random.Generator``
-      for Monte Carlo sampling is acceptable because it does not alter the
-      model's statistical state, but no treatment counts, posterior
-      parameters, or walk states may change.
-    * **``assign_treatment``** — **may mutate** for ``ASSIGNMENT_TIME``
-      models (e.g. ``BWDModel``), which update internal state as an
-      inseparable part of the assignment step.  ``STATIC`` and
-      ``OUTCOME_TIME`` models use the default implementation, which only
-      sets ``last_assignment_probs``.
-    * **``partial_fit``** — **mutates** for ``OUTCOME_TIME`` models, which
-      update posteriors or loss accumulators when an outcome is observed.
-      ``ASSIGNMENT_TIME`` models should no-op here.  ``STATIC`` models
-      raise ``NotImplementedError``.
+    ``compute_treatment_probs`` is a **pure query**: it may advance the
+    random generator (Monte Carlo) but must not change learned state.
+    ``assign_treatment`` samples from those probabilities and records them
+    in ``last_assignment_probs``.
     """
 
-    supported_structures: ClassVar[frozenset[str]] = frozenset({"discrete"})
-    update_semantics: ClassVar[UpdateSemantics] = UpdateSemantics.OUTCOME_TIME
+    Params: ClassVar[type[ModelParams]] = ModelParams
+    result_type: ClassVar[type[AssignmentResult]] = DiscreteAssignment
+    params: ModelParams
 
-    #: Whether the model importance-weights observations by the propensity
-    #: that was in force at assignment time.  When ``True``,
-    #: ``ModelUpdateService`` selects the persisted ``assignment_probs`` and
-    #: passes the factual probability of the assigned arm as ``propensity=``
-    #: to :meth:`partial_fit` (and ``propensities=`` to :meth:`train`).
-    #: Models that leave this ``False`` are never called with those
-    #: arguments, so third-party models need not accept them.
-    uses_logged_propensity: ClassVar[bool] = False
-
-    def __init__(self):
-        """Initialize the model with default metadata."""
-        self.metadata = ModelMetadata(
-            version="unversioned",
-            trained_at=datetime.now(UTC),
-            n_training_samples=0,
-            model_type=self.__class__.__name__,
-        )
-        self._is_trained = False
+    def __init__(
+        self, treatment_labels: Sequence[str], *, seed: int | None = None, **params: Any
+    ) -> None:
+        labels = [str(t) for t in treatment_labels]
+        if not labels:
+            msg = f"{type(self).__name__} requires at least one treatment label"
+            raise ValueError(msg)
+        if len(labels) != len(set(labels)):
+            msg = f"treatment_labels must be unique, got {labels}"
+            raise ValueError(msg)
+        self.treatment_labels = labels
+        self.seed = seed
+        self.params = self.Params.model_validate(params)
+        self._rng = np.random.default_rng(seed)
+        self.metadata = ModelMetadata()
         self.last_assignment_probs: dict[str, float] | None = None
+        self._reset()
+
+    # ── Subclass contract ────────────────────────────────────────────
 
     @abstractmethod
-    def train(
-        self,
-        covariates: CovariatesBatch,
-        treatments: list[str],
-        responses: list[float] | None = None,
-        **kwargs,
-    ) -> None:
-        """Train the model on historical data (batch).
-
-        Args:
-            covariates: 2-D float array of shape ``(N, D)`` where *N* is the
-                number of participants and *D* is the feature dimension.
-            treatments: List of assigned treatments for each participant.
-            responses: Optional list of participant responses.
-            **kwargs: Additional model-specific training parameters.
-        """
-        pass
-
-    def partial_fit(
-        self,
-        covariates: Covariates,
-        treatment: str,
-        response: Response = None,
-        propensity: float | None = None,
-    ) -> None:
-        """Update model state with a single observation (**mutates state**).
-
-        This is the online-learning entry point used by ``OUTCOME_TIME``
-        models to incorporate observed outcomes.  ``ASSIGNMENT_TIME`` models
-        should override with a no-op (their state updates happen inside
-        ``assign_treatment`` instead).  ``STATIC`` models should leave
-        the default, which raises ``NotImplementedError``.
-
-        Args:
-            covariates: 1-D float array of shape ``(D,)`` for one participant.
-            treatment: The treatment that was assigned.
-            response: The observed outcome (may be ``None`` for models
-                that don't use responses).
-            propensity: The logged probability with which *treatment* was
-                assigned to this participant, or ``None`` when it was not
-                recorded.  Only supplied by callers for models that declare
-                ``uses_logged_propensity = True``; other models ignore it.
-        """
-        raise NotImplementedError(
-            f"{self.__class__.__name__} does not support online updates via partial_fit"
-        )
+    def _reset(self) -> None:
+        """Set learned state to the prior."""
 
     @abstractmethod
     def compute_treatment_probs(self, processed_covariates: Covariates) -> dict[str, float]:
-        """Compute treatment assignment probabilities (**pure query**).
+        """Return assignment probabilities keyed by treatment label (pure query)."""
 
-        This method must not mutate learned parameters, counters, or walk
-        states.  Advancing a ``numpy.random.Generator`` for Monte Carlo
-        sampling is acceptable.  Callers may invoke this method repeatedly
-        for inspection or logging without affecting future assignments.
+    def _get_state(self) -> dict[str, Any]:
+        """Return learned state as JSON-compatible data."""
+        return {}
 
-        Args:
-            processed_covariates: 1-D float array of shape ``(D,)``.
+    def _set_state(self, state: dict[str, Any]) -> None:  # noqa: B027 - optional hook
+        """Restore learned state produced by :meth:`_get_state`."""
 
-        Returns:
-            Dictionary mapping treatment labels to probabilities summing to 1.0.
-        """
-        pass
+    def _init_kwargs(self) -> dict[str, Any]:
+        """Constructor arguments sufficient to rebuild a fresh instance."""
+        return {
+            "treatment_labels": list(self.treatment_labels),
+            "seed": self.seed,
+            **self.params.model_dump(mode="json"),
+        }
+
+    # ── Assignment ───────────────────────────────────────────────────
 
     def assign_treatment(self, covariates: Covariates) -> AssignmentResult:
-        """Assign a treatment for a single participant (**may mutate state**).
-
-        The default implementation calls ``compute_treatment_probs`` and
-        samples from the resulting distribution.  It only mutates
-        ``last_assignment_probs``.
-
-        ``ASSIGNMENT_TIME`` models (e.g. ``BWDModel``) **must** override
-        this method to perform their state update atomically with the
-        assignment decision — their learned parameters change here rather
-        than in ``partial_fit``.
-
-        After assignment, ``last_assignment_probs`` holds the probability
-        dict that was used for sampling.
-
-        Args:
-            covariates: 1-D float array of shape ``(D,)``.
-
-        Returns:
-            A typed assignment result (e.g. ``DiscreteAssignment``).
-        """
+        """Sample a treatment from :meth:`compute_treatment_probs`."""
         probs = self.compute_treatment_probs(covariates)
         self.last_assignment_probs = probs
-        treatments = list(probs.keys())
-        weights = np.array([probs[t] for t in treatments])
-        rng: np.random.Generator = getattr(self, "_rng", np.random.default_rng())
-        label = treatments[int(rng.choice(len(treatments), p=weights / weights.sum()))]
-        return DiscreteAssignment(label=label)
+        keys = list(probs)
+        weights = np.array([probs[k] for k in keys])
+        key = keys[int(self._rng.choice(len(keys), p=weights / weights.sum()))]
+        return self.result_type.from_label(key)
 
-    @abstractmethod
+    def _label_index(self, label: str) -> int:
+        """Index of *label* in ``treatment_labels``; raise if unknown."""
+        try:
+            return self.treatment_labels.index(label)
+        except ValueError:
+            msg = f"Unknown treatment {label!r}; expected one of {self.treatment_labels}"
+            raise ValueError(msg) from None
+
+    # ── Serialization ────────────────────────────────────────────────
+
     def to_dict(self) -> dict[str, Any]:
-        """Serialize the model to a JSON-compatible dictionary.
-
-        Returns:
-            Dictionary with keys ``"version"``, ``"class"``, ``"config"``,
-            and ``"state"``.  Config holds hyperparameters; state holds
-            learned parameters.
-        """
-        pass
+        """Serialize to a JSON-compatible dict."""
+        return {
+            "format_version": FORMAT_VERSION,
+            "class": type(self).__name__,
+            "init": self._init_kwargs(),
+            "state": self._get_state(),
+            "rng_state": serialize_rng_state(self._rng),
+            "trained_at": self.metadata.trained_at.isoformat(),
+            "n_training_samples": self.metadata.n_training_samples,
+        }
 
     @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> BaseModel:
+        """Rebuild a model serialized by :meth:`to_dict`."""
+        if data.get("format_version") != FORMAT_VERSION:
+            msg = f"Unsupported model format version {data.get('format_version')!r}"
+            raise ValueError(msg)
+        if data.get("class") != cls.__name__:
+            msg = f"Cannot deserialize {data.get('class')} as {cls.__name__}"
+            raise ValueError(msg)
+        instance = cls(**data["init"])
+        instance._set_state(data["state"])
+        restore_rng_state(instance._rng, data["rng_state"])
+        instance.metadata = ModelMetadata(
+            trained_at=datetime.fromisoformat(data["trained_at"]),
+            n_training_samples=data["n_training_samples"],
+        )
+        return instance
+
+
+class CovariateModel(BaseModel):
+    """Mixin for models that consume the covariate vector.
+
+    ``D`` is the processed feature dimension; :func:`build_model` injects it
+    from the experiment's preprocessing, so configs never state it.
+    """
+
+    def __init__(
+        self,
+        treatment_labels: Sequence[str],
+        *,
+        D: int,
+        seed: int | None = None,
+        **params: Any,
+    ) -> None:
+        if D < 0:
+            msg = f"D must be non-negative, got {D}"
+            raise ValueError(msg)
+        self.D = int(D)
+        super().__init__(treatment_labels, seed=seed, **params)
+
+    def _init_kwargs(self) -> dict[str, Any]:
+        return {**super()._init_kwargs(), "D": self.D}
+
+
+class StaticModel(BaseModel):
+    """A model whose probabilities never change."""
+
+
+class AssignmentTimeModel(BaseModel):
+    """A model that updates inside :meth:`assign_treatment`.
+
+    Subclasses override ``assign_treatment`` to sample *and* advance their
+    state, and implement :meth:`replay` to rebuild state from the recorded
+    assignment history.
+    """
+
     @abstractmethod
-    def from_dict(cls, data: dict[str, Any]) -> "BaseModel":
-        """Reconstruct a model from a dictionary produced by ``to_dict``.
+    def assign_treatment(self, covariates: Covariates) -> AssignmentResult:
+        """Assign and advance state (**mutates**)."""
 
-        Args:
-            data: Dictionary previously returned by ``to_dict()``.
+    @abstractmethod
+    def replay(self, observations: Sequence[Observation]) -> None:
+        """Reset to the prior and replay recorded assignments in order."""
 
-        Returns:
-            A fully restored model instance.
-        """
-        pass
 
-    def get_metadata(self) -> ModelMetadata:
-        """Return the model's metadata."""
-        return self.metadata
+class OutcomeModel(BaseModel):
+    """A model that learns from observed outcomes."""
 
-    def is_trained(self) -> bool:
-        """Check if the model has been trained."""
-        return self._is_trained
+    @abstractmethod
+    def train(self, observations: Sequence[Observation]) -> None:
+        """Reset to the prior and learn from *observations*."""
 
-    def validate_probabilities(self, probs: dict[str, float]) -> bool:
-        """Validate that probabilities sum to 1 and are non-negative.
 
-        Args:
-            probs: Dictionary of treatment probabilities.
+class IncrementalModel(OutcomeModel):
+    """An outcome model that can fold in one observation at a time.
 
-        Returns:
-            True if probabilities are valid.
+    Subclasses implement :meth:`_update`; :meth:`train` is a reset followed
+    by one ``partial_fit`` per observation.
+    """
 
-        Raises:
-            ValueError: If probabilities are invalid.
-        """
-        total = sum(probs.values())
-        if not (0.99 <= total <= 1.01):  # Allow small numerical errors
-            raise ValueError(f"Probabilities sum to {total}, not 1.0")
+    @abstractmethod
+    def _update(self, observation: Observation) -> None:
+        """Incorporate one observation into learned state."""
 
-        for treatment, prob in probs.items():
-            if not (0 <= prob <= 1):
-                raise ValueError(f"Invalid probability {prob} for treatment {treatment}")
+    def partial_fit(self, observation: Observation) -> None:
+        """Update learned state with a single observation (**mutates**)."""
+        if observation.response is None:
+            msg = f"{type(self).__name__} requires a response"
+            raise ValueError(msg)
+        self._update(observation)
+        self.metadata.n_training_samples += 1
 
-        return True
-
-    def export_for_assignment(self, output_dir: str, version: str) -> None:
-        """Export the model in a format suitable for the assignment service.
-
-        Writes ``model.json``, ``version.txt``, and ``metadata.json`` to
-        *output_dir*.
-
-        Args:
-            output_dir: Directory where assignment files should be written.
-            version: Version string for this model (e.g., "v20250717T063830").
-        """
-        if not self._is_trained:
-            raise RuntimeError("Cannot export untrained model")
-
-        os.makedirs(output_dir, exist_ok=True)
-        logger.info(f"Exporting model to {output_dir}")
-
-        try:
-            # Save model as JSON via to_dict
-            model_path = os.path.join(output_dir, "model.json")
-            with open(model_path, "w") as f:
-                json.dump(self.to_dict(), f, indent=2)
-            logger.debug(f"Saved model to {model_path}")
-
-            # Write version file
-            version_path = os.path.join(output_dir, "version.txt")
-            with open(version_path, "w") as f:
-                f.write(version)
-            logger.debug(f"Saved version file: {version}")
-
-            # Write metadata as JSON
-            metadata_path = os.path.join(output_dir, "metadata.json")
-            metadata_dict = {
-                "version": self.metadata.version,
-                "trained_at": self.metadata.trained_at.isoformat(),
-                "n_training_samples": self.metadata.n_training_samples,
-                "n_features": self.metadata.n_features,
-                "feature_names": self.metadata.feature_names,
-                "treatment_labels": self.metadata.treatment_labels,
-                "model_type": self.metadata.model_type,
-                "hyperparameters": self.metadata.hyperparameters,
-                "training_metrics": self.metadata.training_metrics,
-            }
-            with open(metadata_path, "w") as f:
-                json.dump(metadata_dict, f, indent=2)
-            logger.debug(f"Saved metadata to {metadata_path}")
-
-        except Exception as e:
-            logger.error(f"Error exporting model: {e}")
-            raise RuntimeError(f"Failed to export model: {e}") from e
-
-        logger.info(f"Model exported successfully to {output_dir}")
+    def train(self, observations: Sequence[Observation]) -> None:
+        self._reset()
+        self.metadata = ModelMetadata()
+        for observation in observations:
+            self.partial_fit(observation)

@@ -44,9 +44,7 @@ def simple_config() -> ExperimentConfig:
         experiment=ExperimentMetadata(name="integration-test"),
         covariates={"age": CovariateConfig(type=CovariateType.NUMERIC)},
         treatments=TreatmentConfig(labels=["A", "B"]),
-        model=ModelConfig(
-            type=ModelType.FIXED_PROBABILITY, hyperparameters={"treatments": ["A", "B"]}
-        ),
+        model=ModelConfig(type=ModelType.FIXED_PROBABILITY),
     )
 
 
@@ -73,7 +71,6 @@ def rich_config() -> ExperimentConfig:
         treatments=TreatmentConfig(labels=["control", "treatment"]),
         model=ModelConfig(
             type=ModelType.FIXED_PROBABILITY,
-            hyperparameters={"treatments": ["control", "treatment"]},
         ),
     )
 
@@ -96,7 +93,7 @@ def storage() -> MemoryStorage:
 def _seed_model(storage: MemoryStorage, treatments: list[str] | None = None) -> str:
     if treatments is None:
         treatments = ["A", "B"]
-    model = FixedProbabilityModel(treatments=treatments)
+    model = FixedProbabilityModel(treatment_labels=treatments)
     version = "v20260101T000000"
     storage.save_model(version, serialize_model(model))
     return version
@@ -159,7 +156,6 @@ class TestFullCycle:
             model=ModelConfig(
                 type=ModelType.THOMPSON_SAMPLING,
                 hyperparameters={
-                    "treatment_labels": ["A", "B"],
                     "prior_alpha": 1.0,
                     "prior_beta": 1.0,
                 },
@@ -269,7 +265,7 @@ class TestCrossPackageFlow:
 
     def test_preprocess_then_assign(self, rich_config, db, storage):
         """Config with normalization + categoricals goes through full assignment."""
-        model = FixedProbabilityModel(treatments=["control", "treatment"])
+        model = FixedProbabilityModel(treatment_labels=["control", "treatment"])
         storage.save_model("v20260101T000000", serialize_model(model))
 
         svc = AssignmentService(rich_config, db, storage)
@@ -291,7 +287,7 @@ class TestCrossPackageFlow:
 
     def test_multi_participant_with_varied_covariates(self, rich_config, db, storage):
         """Multiple participants with different covariate values."""
-        model = FixedProbabilityModel(treatments=["control", "treatment"])
+        model = FixedProbabilityModel(treatment_labels=["control", "treatment"])
         storage.save_model("v20260101T000000", serialize_model(model))
 
         svc = AssignmentService(rich_config, db, storage)
@@ -344,7 +340,7 @@ class TestCrossPackageFlow:
         _seed_model(storage)
 
         for ts in ["20260201T000000", "20260301T000000"]:
-            model = FixedProbabilityModel(treatments=["A", "B"])
+            model = FixedProbabilityModel(treatment_labels=["A", "B"])
             storage.save_model(f"v{ts}", serialize_model(model))
 
         versions = storage.list_versions()

@@ -12,7 +12,6 @@ from typing import Any
 from designate.config import load_config
 from designate.db import DatabaseBackend, connect_db
 from designate.storage import FilesystemStorage
-from designate.types import DiscreteAssignment
 from fastapi import FastAPI, HTTPException, Query, Request
 from pydantic import BaseModel
 
@@ -123,13 +122,6 @@ async def lifespan(app: FastAPI):
     storage = FilesystemStorage(runtime.storage_path)
 
     orch = AsyncOrchestrator(runtime, experiment, db, storage)
-
-    # Seed an initial model if none exist
-    if storage.get_latest_version() is None:
-        from designate.experiment import _seed_initial_model
-
-        _seed_initial_model(experiment, storage)
-
     await orch.start()
 
     app.state.orchestrator = orch
@@ -281,10 +273,9 @@ async def assign(request: SubmitCovariatesRequest, raw: Request) -> TreatmentRes
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     metrics.set_model_version(orch.model_version)
-    treatment_str = result.label if isinstance(result, DiscreteAssignment) else str(result)
     return TreatmentResponse(
         participant_id=request.participant_id,
-        treatment=treatment_str,
+        treatment=result.to_label(),
         model_version=orch.model_version,
     )
 

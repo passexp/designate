@@ -65,8 +65,9 @@ class AsyncOrchestrator:
     # ── Lifecycle ──────────────────────────────────────────────────────
 
     async def start(self) -> None:
-        """Load the latest model and start background loops."""
+        """Seed a model if storage is empty, load the latest, and start background loops."""
         loop = asyncio.get_running_loop()
+        await loop.run_in_executor(self._pool, self._updater.ensure_initial_model)
         await loop.run_in_executor(self._pool, self._assignment.load_model)
         logger.info(
             "Loaded model version %s",

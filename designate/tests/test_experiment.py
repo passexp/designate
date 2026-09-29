@@ -16,6 +16,7 @@ from designate import (
     Experiment,
     FixedProbability,
     Integer,
+    LinearThompsonSampling,
     Normalization,
     Numeric,
     ThompsonSampling,
@@ -87,7 +88,7 @@ class TestModelConstructors:
     def test_bwd_defaults(self):
         bwd = BWD()
         assert bwd.delta == 0.05
-        assert bwd.q == 0.5
+        assert bwd.q is None
         assert bwd.intercept is True
         assert bwd.phi == 1.0
 
@@ -144,7 +145,7 @@ class TestExperimentThompsonSampling:
             treatments=DiscreteTreatments(labels=("A", "B")),
             covariates={"x": Numeric()},
         )
-        with pytest.raises(KeyError, match="not found"):
+        with pytest.raises(KeyError, match="not been assigned"):
             exp.get_treatment("nonexistent")
 
     def test_submit_outcome(self):
@@ -249,14 +250,35 @@ class TestExperimentBWD:
         assert isinstance(result, DiscreteAssignment)
         assert result.label in ("control", "treatment")
 
-    def test_bwd_infers_dimension(self):
+    def test_bwd_dimension_is_the_feature_width(self):
+        from designate.preprocessing import get_feature_order
+
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("A", "B")),
-            covariates={"x": Numeric(), "y": Numeric(), "cat": Categorical()},
+            covariates={"x": Numeric(), "y": Numeric(), "cat": Categorical(values=("a", "b", "c"))},
             model=BWD(),
         )
-        # D should be 2 (only numeric covariates)
-        assert exp.config.model.hyperparameters["D"] == 2
+        assert "D" not in exp.config.model.hyperparameters
+        assert exp._assignment_svc._model.D == len(get_feature_order(exp.config)) == 5
+
+    @pytest.mark.parametrize("model", [BWD(), LinearThompsonSampling(n_mc=50)])
+    def test_covariate_models_with_categorical_and_boolean(self, model):
+        """Regression: D used to count numeric covariates only, so assign() crashed."""
+        exp = Experiment(
+            treatments=DiscreteTreatments(labels=("A", "B")),
+            covariates={
+                "x": Numeric(),
+                "flag": Boolean(),
+                "cat": Categorical(values=("a", "b", "c")),
+            },
+            model=model,
+            seed=0,
+        )
+        for i in range(6):
+            exp.assign(f"p{i}", {"x": float(i), "flag": i % 2 == 0, "cat": "abc"[i % 3]})
+            exp.submit_outcome(f"p{i}", i % 2)
+        exp.train()
+        exp.assign("p-next", {"x": 1.0, "flag": True, "cat": "a"})
 
     def test_bwd_no_feature_names_in_hyperparams(self):
         exp = Experiment(

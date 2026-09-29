@@ -14,9 +14,9 @@ The engine handles model update semantics transparently:
 
 - **Assignment-time models** (BWD): state updates inside
   ``assign_treatment()`` — no extra action needed.
-- **Outcome-time models** (Thompson Sampling, DTS, Tsallis-INF): the engine
-  calls ``partial_fit()`` with each participant's outcome after assignment,
-  using the "immediate outcome" model.
+- **Incremental outcome models** (Thompson Sampling, DTS, Tsallis-INF): the
+  engine calls ``partial_fit()`` with each participant's outcome and the
+  probability it was assigned with, using the "immediate outcome" model.
 - **Static models** (Fixed Probability): no state updates.
 """
 
@@ -29,8 +29,7 @@ from typing import Any
 
 import numpy as np
 from designate.config.schema import ExperimentConfig
-from designate.models import get_model_class
-from designate.models.base import BaseModel, UpdateSemantics
+from designate.models import IncrementalModel, OutcomeModel, build_model
 from designate.preprocessing import (
     build_normalizers,
     build_pipeline,
@@ -40,7 +39,7 @@ from designate.preprocessing import (
     normalize_covariates,
     preprocess_covariates,
 )
-from designate.types import DiscreteAssignment
+from designate.types import Observation
 from onorm.normalization_base import Normalizer
 
 from analysis.data import ParticipantData
@@ -97,44 +96,6 @@ class ReplayResult:
     n_replications: int
 
 
-def _build_model(config: ExperimentConfig, seed: int) -> BaseModel:
-    """Instantiate a fresh model from config with a specific seed.
-
-    For outcome-time models, also calls ``train()`` with empty data so
-    that the model is in the "trained" state and ready to compute
-    probabilities from its prior (and accept ``partial_fit`` updates).
-    """
-    model_cls = get_model_class(config.model.type)
-    hyperparams = dict(config.model.hyperparameters)
-    hyperparams["seed"] = seed
-
-    # Ensure treatment labels are available for models that need them
-    labels = list(config.treatments.labels or [])
-    if "treatment_labels" not in hyperparams and labels:
-        hyperparams["treatment_labels"] = labels
-
-    try:
-        model = model_cls(**hyperparams)
-    except TypeError:
-        # Model does not accept seed or treatment_labels (e.g. FixedProbabilityModel)
-        hyperparams.pop("seed", None)
-        hyperparams.pop("treatment_labels", None)
-        model = model_cls(**hyperparams)
-
-    # Outcome-time models need train() called to enter the "trained" state
-    # so they can compute probabilities from the prior.
-    match model.update_semantics:
-        case UpdateSemantics.OUTCOME_TIME:
-            model.train(covariates=np.empty((0, 0)), treatments=[], responses=[])
-        case UpdateSemantics.STATIC | UpdateSemantics.ASSIGNMENT_TIME:
-            pass
-        case _ as unreachable:
-            msg = f"Unhandled update semantics: {unreachable}"
-            raise ValueError(msg)
-
-    return model
-
-
 def _build_normalizer_state(
     config: ExperimentConfig,
 ) -> tuple[Pipeline | None, dict[str, Normalizer] | None, list[str]]:
@@ -182,7 +143,10 @@ def run_replication(
     if order is None:
         order = list(range(n))
 
-    model = _build_model(config, seed)
+    model = build_model(config, seed=seed)
+    if isinstance(model, OutcomeModel) and not isinstance(model, IncrementalModel):
+        msg = f"Replay needs an IncrementalModel; {type(model).__name__} only trains in batch"
+        raise TypeError(msg)
     pipeline, normalizers, normalizable_names = _build_normalizer_state(config)
     treatment_labels = list(config.treatments.labels or [])
     feature_order = get_feature_order(config)
@@ -190,8 +154,6 @@ def run_replication(
     n_treatments = len(treatment_labels)
     probs = np.zeros((n, n_treatments))
     assignments: list[str | None] = [None] * n
-
-    _is_outcome_time = model.update_semantics == UpdateSemantics.OUTCOME_TIME
 
     for idx in order:
         processed = preprocess_covariates(participants.covariates[idx], config)
@@ -205,15 +167,19 @@ def run_replication(
 
         # Assign and advance model state
         result = model.assign_treatment(covariates_array)
-        assert isinstance(result, DiscreteAssignment)
-        assignments[idx] = result.label
+        label = result.to_label()
+        assignments[idx] = label
 
-        # For outcome-time models, feed the response to update model state
-        if _is_outcome_time and participants.responses[idx] is not None:
+        # Outcome models learn from the response immediately.
+        response = participants.responses[idx]
+        if isinstance(model, IncrementalModel) and response is not None:
             model.partial_fit(
-                covariates=covariates_array,
-                treatment=result.label,
-                response=participants.responses[idx],
+                Observation(
+                    covariates=covariates_array,
+                    treatment=label,
+                    response=response,
+                    propensity=(model.last_assignment_probs or {}).get(label),
+                )
             )
 
     return ReplicationResult(
@@ -262,8 +228,8 @@ def replay(
 
     - **Assignment-time models** (BWD): state updates inside
       ``assign_treatment()``.
-    - **Outcome-time models** (Thompson Sampling, DTS): the engine calls
-      ``partial_fit()`` with each participant's outcome after assignment.
+    - **Incremental outcome models** (Thompson Sampling, DTS, Tsallis-INF):
+      the engine calls ``partial_fit()`` with each participant's outcome.
     - **Static models** (Fixed Probability): no state updates.
 
     Args:

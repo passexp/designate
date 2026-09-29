@@ -24,10 +24,6 @@ outcome:
 
 model:
   type: fixed_probability
-  hyperparameters:
-    treatments:
-      - control
-      - treatment
 
 # Optional: version-control training thresholds with the experiment.
 # Environment variables BATCH_SIZE / RETRAIN_THRESHOLD override these.
