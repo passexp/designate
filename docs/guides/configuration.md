@@ -1,46 +1,89 @@
 # Experiment Configuration
 
-Designate experiments are defined in YAML or JSON config files. This guide provides complete, annotated examples for common experiment types.
+Designate experiments are defined in YAML or JSON config files. This guide provides complete,
+annotated examples for common experiment types.
 
 For the full field-by-field schema, see the [Config Schema Reference](../reference/config-schema.md).
 
-!!! important "Model hyperparameters must repeat the treatment labels"
-
-    The runtime builds the model from `model.hyperparameters` alone — see
-    `ModelUpdateService` in
-    [`model_update.py`](https://github.com/passexp/designate/blob/main/designate/src/designate/services/model_update.py).
-    It does **not** read `treatments.labels` or the covariate list when constructing the model.
-
-    Every example below therefore repeats the treatment labels inside `hyperparameters`, and models
-    that take a covariate dimension repeat that too. If you omit them, the model falls back to its
-    own defaults: `fixed_probability` silently assigns the built-in labels
-    `["Control", "Treatment1", "Treatment2"]`, and the adaptive models either raise at construction
-    or fail at assignment time.
-
-    The Python [`Experiment`](../getting-started.md) API does derive these values from the
-    experiment definition. This duplication requirement applies to the YAML/JSON config path only.
-
 ## Config Structure
 
-Every config has four required sections and two optional ones:
-
 ```yaml
-experiment:       # Required — name and description
-covariates:       # Required — participant features
-treatments:       # Required — treatment arm labels (min 2)
-model:            # Required — assignment model type and hyperparameters
-outcome:          # Optional — response variable type and bounds
-balancer:         # Reserved — accepted by the schema but not consumed by any service
+experiment:   # Required — name and description
+covariates:   # Required — the input schema: what each participant sends
+features:     # Optional — the feature graph that turns covariates into the model input
+output:       # Required with features — the node(s) that form the model input
+treatments:   # Required — treatment arm labels (min 2)
+model:        # Required — model type, hyperparameters and seed
+outcome:      # Optional — response variable type and bounds
+updates:      # Optional — when the runner updates the model
+balancer:     # Reserved — accepted by the schema but not consumed by any service
 ```
 
-The `balancer` block is validated but never read at runtime. See
-[Reserved configuration](../reference/config-schema.md#reserved-and-unsupported-configuration).
+Unknown keys are rejected at every level, so a misspelled field fails when the config is loaded.
+
+### Values derived from the config
+
+The model is built from the whole config:
+
+- the arms come from `treatments.labels`,
+- the covariate dimension `D` of BWD and Linear Thompson Sampling is the width of `output`,
+- the random seed is `model.seed`.
+
+`model.hyperparameters` holds only the model's own parameters. It is validated against the model's
+parameter class when the config is loaded, and a config that repeats `treatment_labels`,
+`treatments`, `D` or `seed` there is rejected.
+
+`outcome` records the response type and bounds. The services do not read it: responses are not
+checked against it, and models that rescale outcomes take their bounds from their own
+`outcome_min`/`outcome_max` hyperparameters.
+
+### Covariates and features
+
+`covariates` declares types, bounds, vocabularies and defaults; it does not transform anything.
+A covariate with a `default` is optional, and one without is required.
+
+```yaml
+covariates:
+  age:      {type: numeric, min: 18, max: 85}
+  visits:   {type: integer, min: 0, default: 0}
+  member:   {type: boolean, default: false}
+  device:   {type: categorical, values: [mobile, desktop, tablet]}
+  referrer: {type: categorical}              # open vocabulary
+  emb:      {type: vector, dim: 16}          # client-supplied embedding
+```
+
+Normalization and encoding are steps of the feature graph under `features`. Without a `features`
+block, numeric, integer, boolean and vector covariates pass through unchanged and categoricals are
+one-hot encoded (with `values`) or hashed to 32 columns (without). See
+[Feature Graphs](feature-graph.md) for the full syntax and [Normalization](normalization.md) for
+choosing steps.
+
+### Updates
+
+The runner checks `updates` every `MONITOR_POLL_INTERVAL` seconds. Both thresholds count responses:
+
+```yaml
+updates:
+  incremental_every: 50   # default 50
+  retrain_every: 500      # default 500
+```
+
+- A **full retrain** rebuilds the model from every relevant participant once `retrain_every`
+  responses have arrived since the last full rebuild (or since the initial model).
+- Otherwise an **incremental update** folds in the responses that no model version has used yet,
+  once there are `incremental_every` of them. Models that cannot update incrementally are rebuilt
+  instead.
+
+Each version records which responses it used first (`participants.trained_version`), so an
+incremental update applies every response exactly once, including responses that arrive while an
+update is running. Fixed Probability never updates. The Python `Experiment` API has no monitor;
+call `train()` yourself.
 
 ---
 
 ## Example 1: Simple A/B Test
 
-The simplest possible experiment — two groups, equal probability, no adaptation.
+The simplest possible experiment: two groups, equal probability, no adaptation.
 
 ```yaml
 experiment:
@@ -52,26 +95,21 @@ covariates:
     type: numeric
   device:
     type: categorical
-    validation:
-      allowed_values: ["mobile", "desktop", "tablet"]
+    values: [mobile, desktop, tablet]
 
 treatments:
-  labels: ["control", "new_design"]
+  labels: [control, new_design]
 
 outcome:
   type: binary  # converted or not
 
 model:
   type: fixed_probability
-  hyperparameters:
-    treatments: ["control", "new_design"]  # Required — not derived from treatments.labels
 ```
 
-**Behavior:** Every participant gets `control` or `new_design` with 50/50 probability, regardless of covariates or outcomes. The model never adapts. This is a standard randomized controlled trial.
-
-Omitting `hyperparameters.treatments` does not produce a 50/50 split over these two labels. It
-produces a uniform split over `Control`, `Treatment1`, and `Treatment2`, and the experiment's own
-`treatments.labels` are never assigned.
+**Behavior:** Every participant gets `control` or `new_design` with probability 1/2, regardless of
+covariates or outcomes. The model never adapts. This is a standard randomized controlled trial.
+The covariates are validated and stored with each participant but do not affect assignment.
 
 **When to use:** You want an unbiased treatment-effect estimate under known, constant assignment
 probabilities, and minimizing regret during the experiment is not a goal.
@@ -80,7 +118,8 @@ probabilities, and minimizing regret during the experiment is not a goal.
 
 ## Example 2: Multi-Arm Bandit with Thompson Sampling
 
-Adaptive assignment that shifts probability toward better-performing treatments as outcomes accumulate.
+Adaptive assignment that shifts probability toward better-performing treatments as outcomes
+accumulate.
 
 ```yaml
 experiment:
@@ -90,16 +129,13 @@ experiment:
 covariates:
   user_segment:
     type: categorical
-    required: true
-    validation:
-      allowed_values: ["free", "basic", "premium"]
+    values: [free, basic, premium]
   account_age_days:
     type: integer
-    validation:
-      min: 0
+    min: 0
 
 treatments:
-  labels: ["price_9", "price_19", "price_29", "price_49"]
+  labels: [price_9, price_19, price_29, price_49]
 
 outcome:
   type: continuous
@@ -109,23 +145,31 @@ outcome:
 model:
   type: thompson_sampling
   hyperparameters:
-    treatment_labels: ["price_9", "price_19", "price_29", "price_49"]  # Must match treatments.labels
-    prior_alpha: 1.0       # Uniform Beta(1,1) prior — no initial bias
+    prior_alpha: 1.0   # Uniform Beta(1,1) prior — no initial bias
     prior_beta: 1.0
-    outcome_min: 0         # Outcomes are rescaled to [0,1] internally
+    outcome_min: 0     # Outcomes are rescaled to [0, 1] with these bounds
     outcome_max: 100
-    seed: 42               # Reproducible sampling
+  seed: 42             # Reproducible sampling
+
+updates:
+  incremental_every: 25
+  retrain_every: 1000
 ```
 
-**Behavior:** Starts with roughly equal assignment across all four prices. As participant responses arrive, the model updates Beta posteriors per arm and shifts probability toward prices with better outcomes. The `seed` ensures reproducible treatment selection.
+**Behavior:** Starts with roughly equal assignment across all four prices. Every 25 responses the
+runner folds the new responses into the Beta posteriors, shifting probability toward prices with
+better outcomes. Every 1000 responses it rebuilds the posteriors from all responses. `model.seed`
+makes treatment selection reproducible.
 
-**When to use:** You want to minimize regret during the experiment — quickly identifying the best option matters more than perfectly balanced groups.
+**When to use:** You want to minimize regret during the experiment, and quickly identifying the
+best option matters more than perfectly balanced groups.
 
 ---
 
 ## Example 3: Covariate-Adaptive Design with BWD
 
-Uses the Balancing Walk Design to maintain covariate balance across treatment arms while normalizing covariates with onorm.
+Uses the Balancing Walk Design to maintain covariate balance across treatment arms, on covariates
+normalized by a feature graph.
 
 ```yaml
 experiment:
@@ -135,33 +179,36 @@ experiment:
 covariates:
   age:
     type: numeric
-    required: true
-    validation:
-      min: 18
-      max: 85
-    normalization:
-      method: standard  # Welford's online z-score normalization
+    min: 18
+    max: 85
   bmi:
     type: numeric
-    required: true
-    normalization:
-      method: winsorize  # Clip outliers via TDigest quantiles
   severity_score:
     type: integer
-    required: true
-    validation:
-      min: 0
-      max: 10
-    normalization:
-      method: minmax  # Scale to [0, 1]
+    min: 0
+    max: 10
   sex:
     type: categorical
-    validation:
-      allowed_values: ["M", "F"]
-    encoding: onehot
+    values: [M, F]
+
+features:
+  age_z:
+    inputs: [age]
+    steps: [standard]                              # Welford's online z-score
+  bmi_w:
+    inputs: [bmi]
+    steps: [{winsorize: {clip_q: [0.01, 0.99]}}, standard]  # clip outliers, then z-score
+  severity_mm:
+    inputs: [severity_score]
+    steps: [minmax]                                # scale to [0, 1]
+  sex_oh:
+    inputs: [sex]
+    steps: [onehot]
+
+output: [age_z, bmi_w, severity_mm, sex_oh]
 
 treatments:
-  labels: ["placebo", "treatment"]
+  labels: [placebo, treatment]
 
 outcome:
   type: continuous
@@ -171,48 +218,34 @@ outcome:
 model:
   type: bwd
   hyperparameters:
-    treatment_labels: ["placebo", "treatment"]  # Required
-    D: 5         # Required — processed feature count, before the intercept column
-    delta: 0.05  # Imbalance tolerance
-    q: 0.5       # Target assignment probability
+    delta: 0.05   # Failure-probability bound
+    q: 0.5        # Probability of the second arm (treatment)
 ```
 
-`D` counts **processed** features, not config covariates. One-hot categoricals expand to one column
-per allowed value, so the four covariates above become five features:
-`age`, `bmi`, `severity_score`, `sex_M`, `sex_F`. Hashed categoricals contribute
-`hashing.n_features_out` columns. Do not include the intercept — `BWDModel` adds that itself when
-`intercept: true`.
-
-To confirm the count for your own config:
+The model input has five columns, `age`, `bmi`, `severity_score`, `sex=M` and `sex=F`, so BWD is
+built with `D = 5`. To check the width and names for your own config:
 
 ```python
-from designate.config.loader import load_config
-from designate.preprocessing import get_feature_order
+from designate.config import load_config
+from designate.preprocessing import Preprocessor
 
-print(len(get_feature_order(load_config("experiment.yaml"))))
+pre = Preprocessor(load_config("experiment.yaml"))
+print(len(pre.feature_names), pre.feature_names)
 ```
 
-**Behavior:** Incoming covariates are normalized incrementally (z-score for age, winsorization for BMI, min-max for severity). The BWD algorithm uses normalized covariates to make assignment decisions that maintain multivariate balance across treatment arms. No raw covariate data is stored in the normalizers — only running statistics.
+**Behavior:** Each participant's covariates update the feature graph's running statistics and are
+then transformed (z-score for age, winsorization then z-score for BMI, min-max for severity, one-hot
+for sex). BWD uses the transformed vector to choose assignments that keep the arms balanced. The
+feature graph stores only running statistics, never raw covariate values.
 
-**When to use:** You need balanced covariate distributions across arms (common in clinical trials), especially with continuous covariates that vary in scale.
+**When to use:** You need balanced covariate distributions across arms (common in clinical trials),
+especially with continuous covariates that vary in scale.
 
 ---
 
-## Example 4: Double Thompson Sampling (experimental)
+## Example 4: Pairwise Comparisons with Double Thompson Sampling
 
-!!! danger "Not usable through the YAML config path"
-
-    `DoubleThompsonSamplingModel.__init__` accepts only `alpha`, `n_mc`, and `seed`. There is no
-    hyperparameter that carries treatment labels, so a model built from config alone starts with an
-    empty arm set and cannot assign any of the labels in `treatments.labels`. DTS only acquires arms
-    from `train()`, which reads them off historical treatment data.
-
-    DTS also expects pairwise preference feedback, which the service does not collect — see
-    [Double Thompson Sampling](models/double-thompson-sampling.md) for the full gap between the
-    implementation and the published method. The example below is kept for reference. Do not use it
-    for a live experiment.
-
-Pairwise comparison model that explores through confidence bounds and exploits through Thompson sampling.
+Each participant is shown two arms and reports which one they prefer.
 
 ```yaml
 experiment:
@@ -220,54 +253,55 @@ experiment:
   description: "Dueling bandits to find the best recommendation algorithm"
 
 covariates:
-  user_id:
-    type: categorical
   session_count:
     type: integer
-    validation:
-      min: 0
-    normalization:
-      method: standard
+    min: 0
 
 treatments:
-  labels: ["algo_collaborative", "algo_content", "algo_hybrid"]
-
-outcome:
-  type: continuous
-  min: 0
-  max: 1  # click-through rate
+  labels: [algo_collaborative, algo_content, algo_hybrid]
 
 model:
   type: double_thompson_sampling
   hyperparameters:
-    alpha: 0.5    # Confidence parameter — lower = more exploration
-    n_mc: 1000    # Monte Carlo samples for probability estimation
-    seed: 42
+    alpha: 0.5   # Confidence-bound scale — higher = wider bounds, more exploration
+    n_mc: 1000   # Monte Carlo draws for pair probabilities
+  seed: 42
 ```
 
-**Behavior:** DTS maintains pairwise win/loss statistics between all treatment pairs. In each round it
-selects a champion by upper confidence bound, then a challenger by the Monte Carlo probability of
-beating the champion.
+**Behavior:** Every assignment is a pair of distinct arms, returned as one label such as
+`"algo_collaborative,algo_hybrid"` (arms in `treatments.labels` order). The response is the label
+of the preferred arm, or `"tie"`. DTS keeps pairwise win counts and chooses the next pair by
+confidence bounds and Thompson sampling. The logged `assignment_probs` are probabilities over
+pairs.
 
-In Designate, `train()` derives the arm set from observed treatments and forms comparisons by pairing
-**adjacent rows** of the training data — participants who happen to be next to each other in
-assignment order, not participants who were shown a duel. `partial_fit` likewise synthesizes a
-comparison from consecutive responses.
+```bash
+curl -X POST http://localhost:8000/submit-response \
+  -H "Content-Type: application/json" \
+  -d '{"participant_id": "user-001", "response": "algo_hybrid"}'
+```
 
-**When to use:** Not in production. See the warning above.
+Responses are not validated when they are submitted. A response that is neither arm of the pair
+nor `"tie"` makes every later model update fail with a `ValueError` until the stored response is
+corrected.
+
+**When to use:** Participants can compare alternatives side by side but cannot score them on an
+absolute scale. See [Double Thompson Sampling](models/double-thompson-sampling.md).
 
 ---
 
 ## Weighted Assignment
 
-For fixed-probability models, you can specify unequal assignment weights. `treatments` and the keys of
-`treatment_probs` must be identical sets, or construction raises `ValueError`:
+For fixed-probability models, you can specify unequal assignment weights. The keys of
+`treatment_probs` must be exactly `treatments.labels`, or the model raises `ValueError` when it is
+built:
 
 ```yaml
+treatments:
+  labels: [control, treatment_a, treatment_b]
+
 model:
   type: fixed_probability
   hyperparameters:
-    treatments: ["control", "treatment_a", "treatment_b"]
     treatment_probs:
       control: 0.5
       treatment_a: 0.25

@@ -3,6 +3,7 @@
 Static treatment assignment with pre-specified probabilities. The simplest model — no adaptation, no covariate dependence.
 
 **Registry key:** `fixed_probability`
+**Base class:** `StaticModel` — never updates
 
 ## When to Use
 
@@ -30,17 +31,20 @@ Assigns 50/50 for two arms, 33/33/33 for three, etc.
 ### Weighted assignment
 
 ```yaml
+treatments:
+  labels: [control, treatment_a, treatment_b]
+
 model:
   type: fixed_probability
   hyperparameters:
-    treatments: ["control", "treatment_a", "treatment_b"]
     treatment_probs:
       control: 0.5
       treatment_a: 0.25
       treatment_b: 0.25
 ```
 
-Probabilities must sum to 1.0.
+The keys must be exactly `treatments.labels`, each probability must lie in [0, 1], and they must sum
+to 1 (within 0.01). Otherwise the model raises `ValueError` when it is built.
 
 ### Python API
 
@@ -48,14 +52,14 @@ Probabilities must sum to 1.0.
 from designate import Experiment, DiscreteTreatments, Numeric, FixedProbability
 
 exp = Experiment(
-    treatments=DiscreteTreatments(labels=("control", "treatment")),
+    treatments=DiscreteTreatments(labels=["control", "treatment"]),
     covariates={"age": Numeric()},
     model=FixedProbability(),  # equal probability
 )
 
 # Or with custom weights:
 exp = Experiment(
-    treatments=DiscreteTreatments(labels=("control", "low_dose", "high_dose")),
+    treatments=DiscreteTreatments(labels=["control", "low_dose", "high_dose"]),
     covariates={"age": Numeric()},
     model=FixedProbability(treatment_probs={"control": 0.5, "low_dose": 0.25, "high_dose": 0.25}),
 )
@@ -65,8 +69,9 @@ exp = Experiment(
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `treatments` | list[str] | from config | Treatment arm labels |
-| `treatment_probs` | dict[str, float] | equal | Per-arm probabilities (must sum to 1) |
+| `treatment_probs` | dict[str, float] \| None | `None` (equal) | Per-arm probabilities (must sum to 1) |
+
+The arms come from `treatments.labels`.
 
 ## What to Watch For
 

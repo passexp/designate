@@ -1,459 +1,394 @@
 # Config Schema Reference
 
-The experiment config defines your experimental design: covariates, treatments, and model. It is loaded from a YAML or JSON file specified by `DESIGNATE_CONFIG`.
+An experiment config is a YAML or JSON document validated by
+`designate.config.ExperimentConfig` (`designate/src/designate/config/schema.py`).
+The runner loads it from the path in [`DESIGNATE_CONFIG`](environment-variables.md);
+Python code loads it with `designate.config.load_config(path)` (`.json`,
+`.yaml` or `.yml`; YAML needs `pyyaml`, installed by
+`designate-core[yaml]`).
 
-For annotated examples, see the [Experiment Configuration](../guides/configuration.md) guide.
+Every block rejects keys it does not define, so a misspelled or removed key
+(for example `monitoring`, `normalization`, `encoding` or `required`) fails
+validation. The feature graph and the model hyperparameters are checked when
+the config is loaded, not at the first assignment.
 
-## Schema Overview
+For annotated walkthroughs, see [Configuring Experiments](../guides/configuration.md)
+and [Normalization](../guides/normalization.md).
 
-```yaml
-experiment:
-  name: string          # required
-  description: string   # optional, default ""
+## Overview
 
-covariates:             # required, at least one
+```text
+experiment:                 # required
+  name: string              # required
+  description: string       # default ""
+
+covariates:                 # required: input schema, name -> covariate
   <name>:
-    type: numeric | categorical | boolean | integer
-    required: bool          # default false
-    description: string     # default ""
-    validation: ...         # optional, type-dependent
-    normalization: ...      # optional, numeric/integer only
-    encoding: ...           # optional, categorical only
+    type: numeric | integer | boolean | categorical | vector
+    ...                     # kind-specific fields, see below
 
-treatments:
-  structure: discrete | factorial | continuous  # default "discrete"
-  labels: [string, ...]    # discrete: required, min 2
-  factors: {name: [...]}   # factorial: required
-  range: [min, max]        # continuous: required
-  name: string             # continuous: default "treatment"
+features:                   # optional: feature graph, node name -> node
+  <node>:
+    inputs: [name, ...]     # covariates or other nodes, at least one
+    steps: [step, ...]      # default []
 
-outcome:                   # optional
+output: name | [name, ...]  # required when features is non-empty
+
+treatments:                 # required
+  structure: discrete       # default; factorial and continuous are rejected
+  labels: [string, ...]     # at least 2, unique
+
+outcome:                    # optional
   type: binary | continuous | ordinal
-  min: float               # optional, not allowed for binary
-  max: float               # optional, not allowed for binary
+  min: float                # not allowed for binary
+  max: float                # not allowed for binary
 
-model:
-  type: string             # required
-  hyperparameters: {}      # optional, type-dependent
+model:                      # required
+  type: string              # a registered model name
+  hyperparameters: {}       # validated against the model's Params
+  seed: int                 # default null
 
-balancer:                  # optional
-  type: string             # balancer type
-  params: {}               # balancer-specific parameters
+updates:                    # optional
+  incremental_every: int    # default 50
+  retrain_every: int        # default 500
 
-monitoring:                  # optional
-  batch_size: int            # default 50
-  retrain_threshold: int     # default 500
+balancer:                   # optional, not used by any component
+  type: string
+  params: {}
 ```
 
-## Covariates
+## `experiment`
 
-Each covariate has a name (the dict key) and a type that determines which validation and preprocessing options are available.
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `name` | string | required | Experiment name |
+| `description` | string | `""` | Free text |
 
-### Types
+## `covariates`
 
-| Type | Description | Validation | Normalization | Encoding |
-|------|-------------|-----------|---------------|----------|
-| `numeric` | Continuous float | `min`, `max` | Yes | No |
-| `integer` | Discrete int | `min`, `max` | Yes | No |
-| `categorical` | Finite set of strings | `allowed_values` | No | `onehot`, `ordinal`, `hashing` |
-| `boolean` | True/false | None | No | No |
+The input schema: one entry per value a participant submits, keyed by the
+name used in the request's `covariates` object. Covariates only validate and
+encode values; they do not normalize. Transformations belong in
+[`features`](#features-and-output).
 
-### Numeric / Integer Validation
+A covariate with a `default` is optional: the default is used when the
+participant omits it or sends `null`. A covariate without a `default` is
+required, and a missing value is rejected (`Missing required covariate: <name>`,
+HTTP 422 from the runner). Keys in a submission that are not declared
+covariates are ignored for assignment and stored unchanged in `raw_data`.
+
+Fields shared by every kind:
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `type` | string | required | `numeric`, `integer`, `boolean`, `categorical` or `vector` |
+| `description` | string | `""` | Free text |
+| `default` | kind-specific | `null` | Value used when the covariate is missing |
+
+### Kinds
+
+| `type` | Extra fields | Accepted values | Encoded as | Width |
+|--------|--------------|-----------------|------------|-------|
+| `numeric` | `min`, `max` (float, optional) | Anything `float()` accepts, finite, within `[min, max]` | The float | 1 |
+| `integer` | `min`, `max` (float, optional) | A number with no fractional part (`3` or `3.0`), within `[min, max]` | The value as a float | 1 |
+| `boolean` | — | `true`, `false`, `0`, `1` | `0.0` / `1.0` | 1 |
+| `categorical` | `values` (list of strings, optional) | With `values`: one of them (compared as strings). Without: any value | With `values`: the index in `values`. Without: a stable 48-bit hash id of the string | 1 |
+| `vector` | `dim` (int ≥ 1, required) | A list of exactly `dim` finite numbers | The vector | `dim` |
+
+Load-time checks:
+
+- `numeric` / `integer`: `min` ≤ `max` when both are given. An `integer`
+  `default` must be an integer.
+- `categorical`: `values` is non-empty and unique; a `default` must be one of
+  `values` when `values` is given.
+- `vector`: a `default` has length `dim`.
+
+A `categorical` covariate is not a number the model can use: it must be the
+input of an encoding step (`onehot`, `ordinal` or `hash`) before it reaches
+the model. A categorical with `values` is a *closed* vocabulary and can use any
+of the three; one without `values` is *open* and can only be hashed.
 
 ```yaml
 covariates:
-  age:
-    type: numeric
-    validation:
-      min: 18
-      max: 100
+  age:      {type: numeric, min: 0, max: 120, default: 30.0}
+  visits:   {type: integer, min: 0}
+  member:   {type: boolean, default: false}
+  country:  {type: categorical, values: [DE, FR, US]}   # closed vocabulary
+  city:     {type: categorical}                         # open vocabulary
+  text_emb: {type: vector, dim: 8}                      # client-supplied embedding
 ```
 
-Both `min` and `max` are optional. If both are provided, `min` must be ≤ `max`.
+## `features` and `output`
 
-### Categorical Validation and Encoding
+`features` is a directed acyclic graph of named nodes. Each node concatenates
+its `inputs` (covariates or other nodes, in the order listed) and applies its
+`steps` in sequence; with no steps the node is a plain concatenation.
+`output` names the node(s) or covariate(s) whose values, concatenated in
+order, form the model's input vector.
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `inputs` | list of strings | required (≥ 1) | Covariate or node names |
+| `steps` | list of steps | `[]` | Transformations applied in order |
+
+A step is a name (`standard`) or a mapping with exactly one key from the step
+name to its parameters (`{winsorize: {clip_q: [0.01, 0.99]}}`).
+
+Every node is evaluated for every participant in dependency order, and each
+stateful step learns from its parents' *transformed* values (a `whiten` node
+downstream of a `winsorize` node learns from winsorized values). Learned state
+is constant-memory and is stored with each model version.
 
 ```yaml
-covariates:
-  gender:
-    type: categorical
-    validation:
-      allowed_values: ["M", "F", "Non-binary"]
-    encoding: onehot
+features:
+  age_w:      {inputs: [age], steps: [{winsorize: {clip_q: [0.01, 0.99]}}]}
+  numeric:    {inputs: [age_w, visits], steps: [standard]}
+  country_oh: {inputs: [country], steps: [onehot]}
+  city_h:     {inputs: [city], steps: [{hash: {n_features_out: 16}}]}
+  x:          {inputs: [numeric, country_oh, city_h, text_emb, member], steps: [whiten]}
+output: x
 ```
 
-Encoding options:
+### Steps
 
-| Encoding | Requires `allowed_values` | Output columns | Description |
-|----------|:------------------------:|:--------------:|-------------|
-| `onehot` | Yes | One per category | Binary columns via `OneHotEncoder` |
-| `ordinal` | Yes | 1 | Integer index via `OrdinalEncoder` |
-| `hashing` | No | `n_features_out` | Fixed-size vector via `FeatureHasher` |
+Numeric steps receive the node's input width as `n_dim` automatically and
+accept the parameters below. Passing `n_dim` or any other unlisted parameter is
+rejected.
 
-For `hashing` encoding, an optional `hashing` block can specify the output dimensionality:
+| Step | onorm class | Parameters | Output |
+|------|-------------|------------|--------|
+| `standard` | `StandardScaler` | `with_mean` (bool, default `true`), `with_std` (bool, default `true`), `ddof` (int, default `1`) | Running z-score per column; zeros until more than `ddof` observations with `with_std: true` |
+| `minmax` | `MinMaxScaler` | — | Scaled to `[0, 1]` by the running min and max; `0` for a constant column |
+| `winsorize` | `Winsorizer` | `clip_q` (`[low, high]`, `0 ≤ low ≤ high ≤ 1`, default `[0, 1]`), `max_centroids` (int, default `1000`) | Values clipped to the running `low` / `high` quantiles |
+| `quantile` | `QuantileTransformer` | `max_centroids` (int, default `1000`), `target_distribution` (`uniform` or `normal`, default `uniform`) | Running empirical CDF value, or its standard-normal quantile |
+| `whiten` | `MultivariateNormalizer` | `shrinkage` (float in `[0, 1]` or `null`, default `null`) | `L⁻¹(x − μ̂)` with `LLᵀ = (1 − α)Σ̂ + α·(tr Σ̂ / d)·I`; `α = d/(n + d)` when `shrinkage` is `null`, `0` is exact whitening. Zeros before two observations |
+| `onehot` | `OneHotEncoder` | — | One column per category in `values` |
+| `ordinal` | `OrdinalEncoder` | `scale` (bool, default `false`) | The category index, or `index / (K − 1)` with `scale: true` |
+| `hash` | `FeatureHasher` | `n_features_out` (int, default `256`), `seed` (int, default `0`) | Signed feature hashing into `n_features_out` columns |
 
-```yaml
-covariates:
-  browser:
-    type: categorical
-    encoding: hashing
-    hashing:
-      n_features_out: 64    # default 32
-```
+Encoding rules, all checked at load time:
 
-All encoding uses [onorm](onorm-api.md) encoders internally. See [Normalization](../guides/normalization.md) for guidance on choosing an encoding strategy.
+- A node with a categorical input must start with an encoding step
+  (`onehot`, `ordinal` or `hash`), and a categorical covariate cannot appear in
+  `output` directly.
+- `onehot` and `ordinal` must be the first step of a node whose single input is
+  a categorical covariate with `values`.
+- `hash` as the first step treats its categorical inputs as categories (each
+  value hashes to one signed bucket) and its numeric inputs as values (each
+  column hashes to a fixed signed bucket, scaled by the value). As a later
+  step, every input is numeric.
+- Open-vocabulary categoricals (no `values`) can only be hashed.
 
-### Normalization
+### Structural rules
 
-Available for `numeric` and `integer` covariates only. All normalizers update incrementally with constant memory. See [Normalization](../guides/normalization.md) for details on each method.
+- Node names must differ from covariate names.
+- Every input must name a covariate or a node; cycles are rejected.
+- `output` is required when `features` is non-empty; each name must be a node
+  or a covariate.
+- The output feature names must be unique (listing a node and one of its
+  inputs, for example, repeats names).
 
-```yaml
-covariates:
-  income:
-    type: numeric
-    normalization:
-      method: standard
-```
+### Default graph
 
-| Method | Description |
-|--------|-------------|
-| `standard` | Zero-mean, unit-variance (Welford's algorithm) |
-| `minmax` | Scale to [0, 1] based on observed range |
-| `winsorize` | Clip outliers at quantile bounds (TDigest-based) |
-| `quantile` | Map to uniform/normal via empirical CDF (TDigest-based) |
+When `features` is empty (or omitted), the model input is every covariate in
+declaration order: numeric, integer, boolean and vector covariates pass
+through unchanged, a categorical with `values` is one-hot encoded by a node
+named `<name>_onehot`, and a categorical without `values` is hashed into 32
+columns by a node named `<name>_hash`. `output` is ignored in this case.
 
-### Parameterized Steps
+### Feature names
 
-Instead of a string shorthand, you can pass a step object with parameters:
+The model input is a plain vector; each position has a name, used as the key
+in the stored `processed_data` and reported by
+`AssignmentService.feature_names`:
 
-```yaml
-covariates:
-  income:
-    type: numeric
-    normalization:
-      method:
-        name: winsorize
-        clip_q: [0.05, 0.95]
-        max_centroids: 500
-```
+| Source | Names |
+|--------|-------|
+| Width-1 covariate, elementwise steps (`standard`, `minmax`, `winsorize`, `quantile`, `ordinal`) | The input names, unchanged (`age`) |
+| `vector` covariate | `<name>[i]` (`text_emb[0]`) |
+| `onehot` | `<input>=<value>` (`country=DE`) |
+| `hash` | `<input>#i` for a single input (`city#0`), `hash#i` for several |
+| `whiten` | `<node>[i]` (`x[0]`) |
 
-Step parameters by type:
+The model's covariate dimension `D` is the number of output names; it is
+injected into covariate-aware models automatically.
 
-| Step | Parameters |
-|------|-----------|
-| `standard` | `with_mean` (bool, default true), `with_std` (bool, default true), `ddof` (int, default 1) |
-| `minmax` | *(none)* |
-| `winsorize` | `clip_q` (tuple, default [0.0, 1.0]), `max_centroids` (int, default 1000) |
-| `quantile` | `max_centroids` (int, default 1000), `target_distribution` (`"uniform"` or `"normal"`, default `"uniform"`) |
+## `treatments`
 
-### Pipeline Chaining
-
-You can chain two or more steps into a pipeline:
-
-```yaml
-covariates:
-  income:
-    type: numeric
-    normalization:
-      method:
-        - name: winsorize
-          clip_q: [0.05, 0.95]
-        - standard
-```
-
-A pipeline must have at least 2 steps. Steps execute in order.
-
-## Treatments
-
-The treatment config supports three structures via the `structure` field. The default is `discrete`.
-
-### Discrete (default)
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `structure` | string | `discrete` | Only `discrete` is accepted by an experiment |
+| `labels` | list of strings | required | Arm labels, at least 2, unique, in a fixed order |
 
 ```yaml
 treatments:
-  labels: ["Control", "Treatment"]
+  labels: [control, treatment]
 ```
 
-At least two labels are required. Labels are strings used throughout the system to identify treatment arms.
+Labels are the strings stored in the `treatment` column, returned by the
+runner and used as keys of `assignment_probs`. Models that assign pairs
+(`double_thompson_sampling`) store `"A,B"` pair labels instead.
 
-### Factorial (reserved — not supported)
+## Reserved and unsupported configuration
+
+The schema defines two further treatment structures, but an
+`ExperimentConfig` containing either is rejected when it is loaded
+(`<structure> treatments are reserved and not yet supported by any model; use structure: discrete`):
 
 ```yaml
 treatments:
   structure: factorial
-  factors:
-    dosage: ["low", "high"]
-    timing: ["morning", "evening"]
+  factors: {dosage: [low, high], timing: [morning, evening]}   # each factor >= 2 levels
 ```
-
-Each factor must have at least two levels. The treatment space is the Cartesian product of all factor levels.
-
-!!! warning "Validated but not usable"
-
-    No assignment model accepts factorial treatments. The `Experiment` API raises `TypeError`
-    (`Model requires discrete treatment labels`) from `_discrete_labels`, and every model's
-    `treatment_labels` hyperparameter is a flat list of strings. Use `structure: discrete` with the
-    Cartesian product written out as explicit labels instead:
-
-    ```yaml
-    treatments:
-      labels: ["low_morning", "low_evening", "high_morning", "high_evening"]
-    ```
-
-    You lose the factor structure, so any factor-level analysis has to be done by parsing labels
-    yourself downstream.
-
-### Continuous (reserved — not supported)
 
 ```yaml
 treatments:
   structure: continuous
-  range: [0.0, 1.0]
-  name: dosage
+  min: 0.0
+  max: 1.0            # min < max
+  name: dosage        # default "treatment"
 ```
 
-`range` specifies the `[min, max]` interval. `name` defaults to `"treatment"`.
+Write out a factorial design as discrete labels (`low_morning`,
+`low_evening`, ...) and discretize a continuous treatment into arms.
 
-!!! warning "Validated but not usable"
+`outcome` and `balancer` are validated but not read by any service, model or
+runner code path; they have no effect on assignment or training. Response
+bounds that a model uses are set in its hyperparameters (for example
+`outcome_min` / `outcome_max`).
 
-    All assignment models are finite-armed and assign one label from a discrete set. Continuous
-    treatments are rejected on the same path as factorial ones. Discretize the range into arms.
+## `outcome`
 
-## Outcome
-
-Optional. Defines the type and bounds of participant responses.
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `type` | string | required | `binary`, `continuous` or `ordinal` |
+| `min` | float | `null` | Lower bound; not allowed for `binary` |
+| `max` | float | `null` | Upper bound; not allowed for `binary`; `min` < `max` when both are given |
 
 ```yaml
 outcome:
   type: continuous
-  min: 0.0
-  max: 100.0
+  min: 0
+  max: 100
 ```
 
-| Type | Bounds | Notes |
-|------|--------|-------|
-| `binary` | Implicit [0, 1] | `min`/`max` not allowed |
-| `continuous` | Optional `min`/`max` | `min` must be < `max` if both specified |
-| `ordinal` | Optional `min`/`max` | `min` must be < `max` if both specified |
+## `model`
 
-## Models
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `type` | string | required | A name in the model registry: a built-in below, or one added with [`register_model`](../development/custom-models.md#registration) |
+| `hyperparameters` | mapping | `{}` | Validated against the model's `Params` class; unknown keys are rejected |
+| `seed` | int | `null` | Seed for the model's random generator |
 
-### `fixed_probability`
+Treatment labels, the covariate dimension and the seed are derived from the
+rest of the config. The keys `treatment_labels`, `treatments`, `D` and `seed`
+are rejected inside `hyperparameters`.
 
-Assigns treatments with fixed probabilities. No training needed.
+Types and bounds of hyperparameters are checked at load time. Checks that
+involve the treatment labels (the keys of `treatment_probs`, the length of a
+`q` list) run when the model is first constructed, which the runner does at
+startup.
 
-```yaml
-model:
-  type: fixed_probability
-  hyperparameters:
-    treatments: ["Control", "Treatment"]
-    treatment_probs:              # optional — equal probability if omitted
-      Control: 0.5
-      Treatment: 0.5
-```
+### Built-in models
 
-### `thompson_sampling`
+| `type` | Hyperparameters (default) |
+|--------|---------------------------|
+| `fixed_probability` | `treatment_probs` (mapping label → probability covering every label exactly and summing to 1; `null` = uniform) |
+| `thompson_sampling` | `prior_alpha` (1.0), `prior_beta` (1.0), `outcome_min` (0.0), `outcome_max` (1.0) |
+| `double_thompson_sampling` | `alpha` (0.5, > 0), `n_mc` (1000, ≥ 1) |
+| `bwd` | `delta` (0.05, in (0, 1)), `q` (`null` = uniform; a float in (0, 1) = probability of the second arm, 2 arms only; or a list of one positive weight per arm), `intercept` (true), `phi` (1.0, in [0, 1]), `initial_N` (128, ≥ 1) |
+| `linear_thompson_sampling` | `alpha` (1.0, > 0), `lam` (1.0, > 0), `intercept` (true), `outcome_min` (0.0), `outcome_max` (1.0), `n_mc` (1000, ≥ 1) |
+| `tsallis_inf` | `outcome_mode` (`reward` or `loss`, default `reward`), `outcome_min` (0.0), `outcome_max` (1.0) |
 
-Monte Carlo probability matching over per-arm Beta posteriors. Adapts assignment probabilities based
-on observed outcomes. See [Thompson Sampling](../guides/models/thompson-sampling.md) for what the
-continuous-outcome update does and does not guarantee.
-
-```yaml
-model:
-  type: thompson_sampling
-  hyperparameters:
-    treatment_labels: ["Control", "Treatment"]   # required via config
-    prior_alpha: 1.0    # Beta prior shape (default 1.0)
-    prior_beta: 1.0     # Beta prior shape (default 1.0)
-    outcome_min: 0.0    # For rescaling continuous outcomes (default 0.0)
-    outcome_max: 1.0    # For rescaling continuous outcomes (default 1.0)
-    seed: 42            # Optional random seed
-```
-
-Continuous outcomes are rescaled to [0, 1] using `(y - outcome_min) / (outcome_max - outcome_min)`.
-
-### `double_thompson_sampling` (experimental)
-
-Dueling bandits via pairwise comparisons. Maintains Beta posteriors over win/loss ratios between treatment pairs.
-
-```yaml
-model:
-  type: double_thompson_sampling
-  hyperparameters:
-    alpha: 0.5      # Confidence parameter (default 0.5)
-    n_mc: 1000      # Monte Carlo samples (default 1000)
-    seed: 42        # Optional random seed
-```
-
-!!! danger "Cannot be configured for a live experiment"
-
-    There is no `treatment_labels` hyperparameter. A DTS model built from config alone has an empty
-    arm set and cannot assign any label from `treatments.labels`; arms are only ever populated by
-    `train()` reading historical treatment data. DTS also requires pairwise preference feedback that
-    the service does not collect. See
-    [Double Thompson Sampling](../guides/models/double-thompson-sampling.md).
-
-### `bwd`
-
-Balancing Walk Design for covariate-adaptive treatment assignment. See [BWD](../guides/models/bwd.md) for details.
+`bwd` and `linear_thompson_sampling` read the covariate vector; the others
+ignore it. `thompson_sampling`, `linear_thompson_sampling` and `tsallis_inf`
+rescale responses to `[0, 1]` with `outcome_min` / `outcome_max`, clipping
+values outside. `tsallis_inf` importance-weights each response by its logged
+assignment probability, which the assignment service always records.
+`double_thompson_sampling` assigns a pair of arms (label `"A,B"`) and expects
+the response to be the winning label or `"tie"`. See
+[Choosing a Model](../guides/models/index.md) for what each model does.
 
 ```yaml
 model:
   type: bwd
   hyperparameters:
-    treatment_labels: ["Control", "Treatment"]   # required
-    D: 3              # Processed feature count, excluding intercept (required)
-    delta: 0.05       # Imbalance tolerance (default 0.05)
-    q: 0.5            # Target assignment probability (default 0.5)
-    intercept: true   # Add intercept term (default true)
-    phi: 1.0          # Balance-randomization tradeoff (default 1.0)
-    seed: 42          # Optional random seed
-    initial_N: 128    # Initial horizon (default 128)
+    q: [1, 1, 2]    # 25% / 25% / 50% for three arms
+    phi: 0.9
+  seed: 42
 ```
 
-`D` counts processed features, not config covariates: one-hot categoricals expand to one column per
-allowed value and hashed categoricals to `n_features_out` columns. Compute it with
-`len(get_feature_order(config))` from `designate.preprocessing`. Exclude the intercept; the model adds
-it when `intercept: true`.
+## `updates`
 
-### `tsallis_inf`
-
-Adversarial bandit using Tsallis-1/2 entropy regularization. See [Tsallis-INF](../guides/models/tsallis-inf.md) for details.
-
-```yaml
-model:
-  type: tsallis_inf
-  hyperparameters:
-    treatment_labels: ["Control", "Treatment"]   # required
-    outcome_mode: reward    # "reward" or "loss" (default "reward")
-    outcome_min: 0.0        # For rescaling outcomes (default 0.0)
-    outcome_max: 1.0        # For rescaling outcomes (default 1.0)
-    seed: 42                # Optional random seed
-```
-
-### `linear_thompson_sampling`
-
-Contextual bandit with per-arm Bayesian linear regression. See [Linear Thompson Sampling](../guides/models/linear-thompson-sampling.md) for details.
-
-```yaml
-model:
-  type: linear_thompson_sampling
-  hyperparameters:
-    treatment_labels: ["Control", "Treatment"]   # required
-    D: 3               # Processed feature count, excluding intercept (required)
-    alpha: 1.0         # Exploration parameter (default 1.0)
-    lam: 1.0           # Ridge regularization (default 1.0)
-    intercept: true    # Add bias term (default true)
-    outcome_min: 0.0   # For rescaling outcomes (default 0.0)
-    outcome_max: 1.0   # For rescaling outcomes (default 1.0)
-    n_mc: 1000         # Monte Carlo samples (default 1000)
-    seed: 42           # Optional random seed
-```
-
-## Balancer (reserved — not consumed)
-
-```yaml
-balancer:
-  type: string       # Balancer type
-  params: {}         # Balancer-specific parameters
-```
-
-!!! warning "Validated but ignored"
-
-    The `balancer` block is accepted by the schema and then never read. No service, model, or runner
-    code path consumes it, so setting it has no effect on assignment. For covariate-adaptive
-    assignment, use the [`bwd`](#bwd) model instead.
-
-## Reserved and unsupported configuration
-
-The schema accepts more than the runtime implements. These fields validate successfully and then
-either raise later or do nothing:
-
-| Field | Status | Use instead |
-|-------|--------|-------------|
-| `treatments.structure: factorial` | Rejected by every model | Discrete labels for the Cartesian product |
-| `treatments.structure: continuous` | Rejected by every model | Discretized arms |
-| `balancer` | Never read | The `bwd` model |
-| `model.type` outside the built-in list | Rejected by the `ModelType` enum | No supported extension point — see [Custom Models](../development/custom-models.md) |
-
-### Model hyperparameters are not derived from the config
-
-`ModelUpdateService` constructs models with `model_cls(**config.model.hyperparameters)` and passes
-nothing else. Treatment labels and covariate dimensions must be repeated inside `hyperparameters`
-even though they also appear under `treatments` and `covariates`. The Python `Experiment` API does
-derive them; this applies to the YAML/JSON path only.
-
-## Monitoring
-
-Optional. Configures the training trigger thresholds used by `MonitorService`. When present, these values are used instead of the built-in defaults. Environment variables (`BATCH_SIZE`, `RETRAIN_THRESHOLD`) override these when explicitly set.
-
-```yaml
-monitoring:
-  batch_size: 25
-  retrain_threshold: 200
-```
+When the runner updates the model, counted in responses. Only models that
+learn are updated; `fixed_probability` never is.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `batch_size` | int | `50` | Responses since the last checkpoint that trigger a batch update |
-| `retrain_threshold` | int | `500` | Responses since the last checkpoint that trigger a full retrain |
+| `incremental_every` | int ≥ 1 | `50` | Fold the responses not yet used by any model version into the current model once this many have accumulated. Models that cannot update incrementally are rebuilt instead. |
+| `retrain_every` | int ≥ 1 | `500` | Rebuild the model from every response once this many have arrived since the last full rebuild (or the initial model). Takes precedence when both are due. |
 
-`retrain_threshold` must be strictly greater than `batch_size`.
+The two counters are independent: incremental updates do not reset the
+`retrain_every` count. The runner checks them every
+[`MONITOR_POLL_INTERVAL`](environment-variables.md#monitor_poll_interval)
+seconds.
 
-Both thresholds read the **same** counter — responses since the most recent checkpoint — and every
-completed update writes a checkpoint. `retrain_threshold` therefore does not fire under steady
-polling; see
-[`BATCH_SIZE` and `RETRAIN_THRESHOLD`](environment-variables.md#batch_size-and-retrain_threshold).
+```yaml
+updates:
+  incremental_every: 25
+  retrain_every: 1000
+```
 
-This allows different experiments sharing a runner to have different thresholds, and lets you version-control training thresholds alongside the experiment definition.
+## `balancer`
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `type` | string | required | Free-form |
+| `params` | mapping | `{}` | Free-form |
+
+Validated and otherwise ignored (see
+[Reserved and unsupported configuration](#reserved-and-unsupported-configuration)).
+For covariate-adaptive assignment, use the [`bwd`](#built-in-models) model.
 
 ## Complete Examples
 
-### Simple A/B Test
+### A/B test
 
 ```yaml
 experiment:
   name: homepage-ab-test
 
 covariates:
-  age:
-    type: numeric
-  is_premium:
-    type: boolean
+  age: {type: numeric}
+  is_premium: {type: boolean, default: false}
 
 treatments:
-  labels: ["Control", "NewDesign"]
+  labels: [Control, NewDesign]
 
 model:
   type: fixed_probability
   hyperparameters:
-    treatments: ["Control", "NewDesign"]
+    treatment_probs: {Control: 0.5, NewDesign: 0.5}
 ```
 
-### Adaptive Trial with Covariate Balancing
+### Adaptive trial with a continuous outcome
 
 ```yaml
 experiment:
   name: adaptive-clinical-trial
-  description: Bayesian adaptive assignment with covariate balance
+  description: Bayesian adaptive assignment
 
 covariates:
-  age:
-    type: numeric
-    required: true
-    validation:
-      min: 18
-      max: 100
-    normalization:
-      method: standard
-  severity:
-    type: categorical
-    validation:
-      allowed_values: ["mild", "moderate", "severe"]
-    encoding: ordinal
+  age: {type: numeric, min: 18, max: 100}
+  severity: {type: categorical, values: [mild, moderate, severe]}
+
+features:
+  age_s: {inputs: [age], steps: [standard]}
+  severity_o: {inputs: [severity], steps: [{ordinal: {scale: true}}]}
+output: [age_s, severity_o]
 
 treatments:
-  labels: ["Placebo", "LowDose", "HighDose"]
+  labels: [Placebo, LowDose, HighDose]
 
 outcome:
   type: continuous
@@ -463,9 +398,46 @@ outcome:
 model:
   type: thompson_sampling
   hyperparameters:
-    treatment_labels: ["Placebo", "LowDose", "HighDose"]
-    prior_alpha: 1.0
-    prior_beta: 1.0
     outcome_min: 0
     outcome_max: 100
+  seed: 7
+
+updates:
+  incremental_every: 20
+  retrain_every: 400
 ```
+
+### Covariate-balanced assignment with a whitened feature vector
+
+```yaml
+experiment:
+  name: balanced-onboarding
+
+covariates:
+  age: {type: numeric, min: 0, max: 120, default: 30.0}
+  visits: {type: integer, min: 0}
+  member: {type: boolean, default: false}
+  country: {type: categorical, values: [DE, FR, US]}
+  city: {type: categorical}
+  text_emb: {type: vector, dim: 8}
+
+features:
+  age_w: {inputs: [age], steps: [{winsorize: {clip_q: [0.01, 0.99]}}]}
+  numeric: {inputs: [age_w, visits], steps: [standard]}
+  country_oh: {inputs: [country], steps: [onehot]}
+  city_h: {inputs: [city], steps: [{hash: {n_features_out: 16}}]}
+  x: {inputs: [numeric, country_oh, city_h, text_emb, member], steps: [whiten]}
+output: x
+
+treatments:
+  labels: [control, treatment]
+
+model:
+  type: bwd
+  hyperparameters:
+    phi: 1.0
+  seed: 42
+```
+
+The model input here has 30 columns named `x[0]` … `x[29]`: 2 numeric, 3
+one-hot, 16 hashed, 8 embedding and 1 boolean column, whitened together.
