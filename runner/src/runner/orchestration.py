@@ -18,6 +18,7 @@ from designate.storage.base import StorageBackend
 from designate.types import AssignmentResult
 
 from runner.config import RuntimeConfig
+from runner.metrics import Metrics
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +35,10 @@ class AsyncOrchestrator:
       newer version appears.
 
     Assignment is executed in a thread pool so the synchronous
-    :class:`AssignmentService` does not block the event loop.
+    :class:`AssignmentService` does not block the event loop.  Background
+    assignments (``submit_in_background``) are tracked as tasks until they
+    finish, so a participant is never assigned twice and a waiter that
+    times out does not cancel the work.
     """
 
     def __init__(
@@ -57,6 +61,8 @@ class AsyncOrchestrator:
         self._monitor_task: asyncio.Task[None] | None = None
         self._refresh_task: asyncio.Task[None] | None = None
         self._lock = asyncio.Lock()
+        self._pending: dict[str, asyncio.Task[AssignmentResult]] = {}
+        self.metrics = Metrics()
 
     # ── Lifecycle ──────────────────────────────────────────────────────
 
@@ -67,6 +73,7 @@ class AsyncOrchestrator:
             self._pool, self._updater.ensure_initial_model, self._assignment.preprocessor_state()
         )
         await loop.run_in_executor(self._pool, self._assignment.load_model)
+        self.metrics.set_model_version(self.model_version)
         logger.info(
             "Loaded model version %s",
             self._assignment.model_version,
@@ -93,6 +100,7 @@ class AsyncOrchestrator:
         self._refresh_task = None
 
         # Let in-flight assignments finish, then persist the preprocessor state.
+        await asyncio.gather(*self._pending.values(), return_exceptions=True)
         self._pool.shutdown(wait=True)
         try:
             self._assignment.save_preprocessor()
@@ -105,22 +113,62 @@ class AsyncOrchestrator:
     async def submit_and_assign(
         self, participant_id: str, covariates: dict[str, Any]
     ) -> AssignmentResult:
-        """Run synchronous assignment in the thread pool.
+        """Assign a treatment (in the thread pool) and return it.
 
-        Args:
-            participant_id: Unique participant identifier.
-            covariates: Raw covariate dict.
-
-        Returns:
-            A typed assignment result.
+        Raises:
+            ValueError: If the covariates fail validation.
+            RuntimeError: If no model is loaded.
         """
+        pending = self._pending.get(participant_id)
+        if pending is not None:
+            return await asyncio.shield(pending)
+        return await self._assign(participant_id, covariates)
+
+    async def _assign(self, participant_id: str, covariates: dict[str, Any]) -> AssignmentResult:
         loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(
-            self._pool,
-            self._assignment.assign,
-            participant_id,
-            covariates,
-        )
+        with self.metrics.time_assignment():
+            result = await loop.run_in_executor(
+                self._pool, self._assignment.assign, participant_id, covariates
+            )
+        self.metrics.set_model_version(self.model_version)
+        return result
+
+    def submit_in_background(self, participant_id: str, covariates: dict[str, Any]) -> bool:
+        """Start assigning *participant_id* without waiting.
+
+        Returns ``False`` if an assignment for that participant is already
+        in flight (no second one is started).
+        """
+        if participant_id in self._pending:
+            return False
+        task = asyncio.create_task(self._assign(participant_id, covariates))
+        self._pending[participant_id] = task
+
+        def done(t: asyncio.Task[AssignmentResult]) -> None:
+            self._pending.pop(participant_id, None)
+            if not t.cancelled() and t.exception() is not None:
+                logger.warning(
+                    "Background assignment failed for %s: %s", participant_id, t.exception()
+                )
+
+        task.add_done_callback(done)
+        return True
+
+    async def wait_for_assignment(self, participant_id: str, timeout: float) -> None:
+        """Wait (up to *timeout* seconds) for an in-flight assignment, if any.
+
+        Raises:
+            TimeoutError: If it is still running; it keeps running.
+            ValueError, RuntimeError: If the assignment itself failed.
+        """
+        task = self._pending.get(participant_id)
+        if task is not None:
+            await asyncio.wait_for(asyncio.shield(task), timeout)
+
+    def get_treatment(self, participant_id: str) -> dict[str, Any] | None:
+        """The stored treatment and model version, or ``None`` if not assigned."""
+        row = self._db.get_participant(participant_id, ["treatment", "model_version"])
+        return row if row is not None and row["treatment"] is not None else None
 
     async def manual_train(self) -> str:
         """Run a full retrain and switch to the new version; returns it.
@@ -135,15 +183,27 @@ class AsyncOrchestrator:
     async def _update(self, update: Callable[[str], str]) -> str:
         loop = asyncio.get_running_loop()
         async with self._lock:
-            state = await loop.run_in_executor(self._pool, self._assignment.preprocessor_state)
-            version = await loop.run_in_executor(self._pool, update, state)
-            await loop.run_in_executor(self._pool, self._assignment.load_model, version)
+            with self.metrics.time_training():
+                state = await loop.run_in_executor(self._pool, self._assignment.preprocessor_state)
+                version = await loop.run_in_executor(self._pool, update, state)
+                await loop.run_in_executor(self._pool, self._assignment.load_model, version)
+        self.metrics.set_model_version(version)
         return version
 
     @property
     def model_version(self) -> str | None:
         """Currently loaded model version."""
         return self._assignment.model_version
+
+    @property
+    def experiment_config(self) -> ExperimentConfig:
+        """The experiment configuration being run."""
+        return self._experiment
+
+    @property
+    def db(self) -> DatabaseBackend:
+        """The experiment database."""
+        return self._db
 
     # ── Background loops ───────────────────────────────────────────────
 

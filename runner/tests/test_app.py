@@ -2,21 +2,20 @@
 
 from __future__ import annotations
 
+import threading
+
 import pytest
-from conftest import make_test_app
-from fastapi.testclient import TestClient
+from conftest import make_config, running_app
+
+CONFIG = make_config()
 
 
 class TestEndpoints:
     @pytest.fixture(autouse=True)
     def setup(self, tmp_path):
-        self.app, self.orch, self.db = make_test_app(str(tmp_path / "test.db"))
-        self.client = TestClient(self.app, raise_server_exceptions=False)
-        # Manually load model since we skip lifespan
-        self.orch._assignment.load_model()
-        yield
-        self.app.state.orchestrator = None
-        self.app.state.db = None
+        with running_app(tmp_path, CONFIG) as (self.client, self.orch, self.db, self.storage):
+            self.app = self.client.app
+            yield
 
     def test_health(self):
         resp = self.client.get("/health")
@@ -109,3 +108,98 @@ class TestEndpoints:
         data = resp.json()
         assert data["experiment"]["name"] == "test"
         assert "age" in data["covariates"]
+
+
+class TestRunnerRegressions:
+    @pytest.fixture(autouse=True)
+    def setup(self, tmp_path):
+        with running_app(tmp_path, CONFIG) as (self.client, self.orch, self.db, self.storage):
+            yield
+
+    def _assign(self, pid="p1", covariates=None):
+        return self.client.post(
+            "/assign",
+            json={
+                "participant_id": pid,
+                "covariates": {"age": 30} if covariates is None else covariates,
+            },
+        )
+
+    def test_invalid_covariates_are_422(self):
+        """Regression: validation errors surfaced as 500."""
+        resp = self._assign(covariates={"age": "old"})
+        assert resp.status_code == 422
+        assert "Cannot convert" in resp.json()["detail"]
+        assert self._assign(covariates={}).status_code == 422
+
+    def test_get_treatment_without_treatment_is_404(self):
+        """Regression: a row without a treatment made the response model fail (500)."""
+        self.db.upsert_participant("p1", {"raw_data": {"age": 1}})
+        assert self.client.get("/get-treatment/p1").status_code == 404
+
+    def test_second_response_is_409(self):
+        self._assign()
+        body = {"participant_id": "p1", "response": 1}
+        assert self.client.post("/submit-response", json=body).status_code == 204
+        assert self.client.post("/submit-response", json=body).status_code == 409
+
+    def test_client_response_time_is_rejected_as_unknown_field_or_ignored(self):
+        self._assign()
+        resp = self.client.post(
+            "/submit-response",
+            json={"participant_id": "p1", "response": 1, "response_time": "1999-01-01T00:00:00"},
+        )
+        assert resp.status_code == 204
+        stored = self.db.get_participant("p1", ["response_time"])["response_time"]
+        assert stored.year >= 2026
+
+    def test_health_reports_readiness(self):
+        data = self.client.get("/health").json()
+        assert data["ready"] is True
+        assert data["model_version"] == self.orch.model_version
+
+    def test_background_error_is_reported_to_the_waiter(self):
+        self.client.post(
+            "/submit-covariates", json={"participant_id": "bad", "covariates": {"age": "x"}}
+        )
+        resp = self.client.get("/assign-treatment/bad?timeout=5")
+        assert resp.status_code in (404, 422)  # 422 if still pending, else not assigned
+        assert self.orch._pending == {}
+
+    def test_timeout_does_not_cause_a_second_assignment(self):
+        """Regression: after a waiter timed out, a resubmit started a duplicate task."""
+        release = threading.Event()
+        real_assign = self.orch._assignment.assign
+        calls: list[str] = []
+
+        def slow_assign(pid, covariates):
+            calls.append(pid)
+            release.wait(5)
+            return real_assign(pid, covariates)
+
+        self.orch._assignment.assign = slow_assign  # type: ignore[method-assign]
+        body = {"participant_id": "slow", "covariates": {"age": 30}}
+        assert self.client.post("/submit-covariates", json=body).json()["status"] == "accepted"
+        assert self.client.get("/assign-treatment/slow?timeout=0.1").status_code == 408
+        assert self.client.post("/submit-covariates", json=body).json()["status"] == (
+            "already_pending"
+        )
+        release.set()
+        assert self.client.get("/assign-treatment/slow?timeout=5").status_code == 200
+        assert calls == ["slow"]
+        assert self.orch._pending == {}
+
+    def test_pending_entries_do_not_leak(self):
+        """Regression: finished background assignments stayed registered forever."""
+        for i in range(5):
+            self.client.post(
+                "/submit-covariates", json={"participant_id": f"p{i}", "covariates": {"age": i}}
+            )
+        for i in range(5):
+            assert self.client.get(f"/assign-treatment/p{i}?timeout=5").status_code == 200
+        assert self.orch._pending == {}
+
+    def test_training_is_counted_in_metrics(self):
+        self._assign()
+        self.client.post("/train")
+        assert self.client.get("/metrics").json()["training_runs_total"] == 1

@@ -13,7 +13,6 @@ dependencies = [
     "designate-core[postgres,yaml]",
     "fastapi>=0.104",
     "uvicorn[standard]>=0.24",
-    "python-dotenv>=1.0",
 ]
 
 [build-system]

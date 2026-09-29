@@ -11,58 +11,10 @@ from pathlib import Path
 
 import httpx
 import pytest
-from designate.config.schema import (
-    DiscreteTreatments,
-    ExperimentConfig,
-    ExperimentMetadata,
-    ModelConfig,
-    NumericCovariate,
-)
-from designate.db.sqlite import SQLiteBackend
-from designate.models import ModelType
-from designate.storage.memory import MemoryStorage
-from fastapi.testclient import TestClient
+from conftest import make_config, running_app
 from runner.config import RuntimeConfig
-from runner.main import PendingAssignments
-from runner.metrics import Metrics
-from runner.orchestration import AsyncOrchestrator
 
-
-def _make_test_app(tmp_path: str):
-    """Build a test app with file-backed SQLite and fresh metrics."""
-    from runner.main import app
-
-    config = ExperimentConfig(
-        experiment=ExperimentMetadata(name="integration-test"),
-        covariates={
-            "age": NumericCovariate(),
-        },
-        treatments=DiscreteTreatments(labels=["control", "treatment"]),
-        model=ModelConfig(
-            type=ModelType.FIXED_PROBABILITY,
-        ),
-    )
-
-    db = SQLiteBackend(tmp_path)
-
-    storage = MemoryStorage()
-
-    runtime = RuntimeConfig(
-        config_path=Path("/tmp/test.yaml"),
-        monitor_poll_interval=999,
-        model_refresh_interval=999,
-    )
-
-    orch = AsyncOrchestrator(runtime, config, db, storage)
-    orch._updater.ensure_initial_model()
-
-    # Set state on app.state (no module-level mutation)
-    app.state.orchestrator = orch
-    app.state.db = db
-    app.state.metrics = Metrics()
-    app.state.pending = PendingAssignments()
-
-    return app, orch, db, storage
+CONFIG = make_config(("control", "treatment"))
 
 
 class TestEndToEndFlow:
@@ -70,12 +22,9 @@ class TestEndToEndFlow:
 
     @pytest.fixture(autouse=True)
     def setup(self, tmp_path):
-        self.app, self.orch, self.db, self.storage = _make_test_app(str(tmp_path / "test.db"))
-        self.client = TestClient(self.app, raise_server_exceptions=False)
-        self.orch._assignment.load_model()
-        yield
-        self.app.state.orchestrator = None
-        self.app.state.db = None
+        with running_app(tmp_path, CONFIG) as (self.client, self.orch, self.db, self.storage):
+            self.app = self.client.app
+            yield
 
     def test_full_participant_lifecycle(self):
         """Assign → get treatment → submit response → verify state."""
@@ -228,12 +177,9 @@ class TestMetricsEndpoint:
 
     @pytest.fixture(autouse=True)
     def setup(self, tmp_path):
-        self.app, self.orch, self.db, self.storage = _make_test_app(str(tmp_path / "test.db"))
-        self.client = TestClient(self.app, raise_server_exceptions=False)
-        self.orch._assignment.load_model()
-        yield
-        self.app.state.orchestrator = None
-        self.app.state.db = None
+        with running_app(tmp_path, CONFIG) as (self.client, self.orch, self.db, self.storage):
+            self.app = self.client.app
+            yield
 
     def test_metrics_initial_state(self):
         """Metrics should start at zero."""
@@ -284,12 +230,9 @@ class TestErrorHandling:
 
     @pytest.fixture(autouse=True)
     def setup(self, tmp_path):
-        self.app, self.orch, self.db, self.storage = _make_test_app(str(tmp_path / "test.db"))
-        self.client = TestClient(self.app, raise_server_exceptions=False)
-        self.orch._assignment.load_model()
-        yield
-        self.app.state.orchestrator = None
-        self.app.state.db = None
+        with running_app(tmp_path, CONFIG) as (self.client, self.orch, self.db, self.storage):
+            self.app = self.client.app
+            yield
 
     def test_get_treatment_before_assignment(self):
         """Getting treatment for unassigned participant returns 404."""
@@ -320,12 +263,9 @@ class TestTrainEndpoint:
 
     @pytest.fixture(autouse=True)
     def setup(self, tmp_path):
-        self.app, self.orch, self.db, self.storage = _make_test_app(str(tmp_path / "test.db"))
-        self.client = TestClient(self.app, raise_server_exceptions=False)
-        self.orch._assignment.load_model()
-        yield
-        self.app.state.orchestrator = None
-        self.app.state.db = None
+        with running_app(tmp_path, CONFIG) as (self.client, self.orch, self.db, self.storage):
+            self.app = self.client.app
+            yield
 
     def _assign_and_respond(self, n: int) -> str:
         """Assign n participants and submit responses. Returns first version."""
