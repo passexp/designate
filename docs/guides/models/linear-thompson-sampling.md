@@ -4,7 +4,9 @@ Contextual bandit with per-arm Bayesian linear regression. Uses participant cova
 
 **Registry key:** `linear_thompson_sampling`
 
-**Update semantics:** `OUTCOME_TIME` — model state changes when outcomes arrive via `partial_fit()`. Training uses only responded units in `response_time` order.
+**Base class:** `IncrementalModel` — state changes when outcomes arrive, via `partial_fit()`. A full
+retrain replays responded participants in assignment (`created_at`) order; an incremental update
+folds in the responses no version has used yet.
 
 ## When to Use
 
@@ -37,31 +39,50 @@ The probability returned by `compute_treatment_probs()` is estimated via Monte C
 ## Configuration
 
 ```yaml
+covariates:
+  age:              {type: numeric, min: 18, max: 100}
+  engagement_score: {type: numeric}
+
+features:
+  x: {inputs: [age, engagement_score], steps: [standard]}
+
+output: x
+
+treatments:
+  labels: [control, personalised_a, personalised_b]
+
 model:
   type: linear_thompson_sampling
   hyperparameters:
-    alpha: 1.0         # Exploration (posterior variance scale)
-    lam: 1.0           # Ridge regularization (prior precision)
+    alpha: 1.0          # Exploration (posterior variance scale)
+    lam: 1.0            # Ridge regularization (prior precision)
     intercept: true     # Add bias term to feature vector
     outcome_min: 0      # For rescaling continuous outcomes
     outcome_max: 100
-    seed: 42
+  seed: 42
 ```
+
+The covariate dimension `D` is the width of `output` (2 here) and is supplied automatically. See
+[Feature Graphs](../feature-graph.md).
 
 ### Python API
 
 ```python
 from designate import (
-    Experiment, DiscreteTreatments, Numeric, LinearThompsonSampling, ContinuousOutcome,
+    ContinuousOutcome, DiscreteTreatments, Experiment, Feature, LinearThompsonSampling, Numeric,
 )
 
 exp = Experiment(
-    treatments=DiscreteTreatments(labels=("control", "personalised_a", "personalised_b")),
+    treatments=DiscreteTreatments(labels=["control", "personalised_a", "personalised_b"]),
     covariates={
         "age": Numeric(),
         "engagement_score": Numeric(),
         "tenure_days": Numeric(min=0),
     },
+    features={
+        "x": Feature(inputs=["age", "engagement_score", "tenure_days"], steps=["standard"]),
+    },
+    output="x",
     model=LinearThompsonSampling(
         alpha=1.0,
         lam=1.0,
@@ -78,9 +99,10 @@ Or using the model directly:
 ```python
 import numpy as np
 from designate.models.linear_thompson_sampling import LinearThompsonSamplingModel
+from designate.types import Observation
 
 model = LinearThompsonSamplingModel(
-    treatment_labels=["control", "treatment"],
+    ["control", "treatment"],
     D=3,            # covariate dimension
     alpha=1.0,      # exploration parameter
     lam=1.0,        # ridge regularization
@@ -90,9 +112,7 @@ model = LinearThompsonSamplingModel(
 
 # Online update
 model.partial_fit(
-    covariates=np.array([0.3, 0.8, -0.5]),
-    treatment="treatment",
-    response=0.75,
+    Observation(covariates=np.array([0.3, 0.8, -0.5]), treatment="treatment", response=0.75)
 )
 
 # Assignment
@@ -110,7 +130,9 @@ result = model.assign_treatment(np.array([0.1, 0.5, 0.2]))
 | `outcome_min` | float | 0.0 | Minimum possible outcome (for rescaling to [0,1]) |
 | `outcome_max` | float | 1.0 | Maximum possible outcome (for rescaling to [0,1]) |
 | `n_mc` | int | 1000 | Number of Monte Carlo samples for probability estimation |
-| `seed` | int | None | Random seed for reproducible sampling |
+
+`D` is supplied from the feature graph. The seed is set with `model.seed` in a config, or `seed=` in
+the Python API.
 
 ## Behavior Over Time
 
@@ -132,7 +154,7 @@ Linear Thompson Sampling is the right choice when you believe the optimal treatm
 
 ## What to Watch For
 
-- **The linear assumption matters.** Linear TS assumes reward is a linear function of covariates. If the true relationship is nonlinear (e.g., age has a U-shaped effect), the model will learn a best-fitting linear approximation, which may miss important patterns. Consider feature engineering (squared terms, interactions) or the [custom model system](../../development/custom-models.md) for richer function classes.
+- **The linear assumption matters.** Linear TS assumes reward is a linear function of covariates. If the true relationship is nonlinear (e.g., age has a U-shaped effect), the model will learn a best-fitting linear approximation, which may miss important patterns. Consider feature engineering (squared terms or interactions, supplied as additional covariates) or the [custom model system](../../development/custom-models.md) for richer function classes.
 - **More covariates = slower convergence.** Each arm maintains a $D \times D$ precision matrix, where $D$ is the covariate dimension. High-dimensional covariates require more data to learn reliable reward functions. Start with the most predictive covariates and add more if the model converges too slowly.
 - **Set `outcome_min` / `outcome_max` correctly.** Outcomes are rescaled to [0, 1] internally. Incorrect bounds distort the reward signal and can cause the model to over- or under-explore.
 - **`alpha` controls exploration.** Higher values of `alpha` widen the posterior, encouraging more exploration. If the model is exploiting too aggressively early on, increase `alpha`. If it's still exploring after many observations, decrease it.

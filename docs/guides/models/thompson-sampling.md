@@ -4,7 +4,9 @@ Bayesian adaptive assignment using Beta-Bernoulli posteriors. Shifts probability
 
 **Registry key:** `thompson_sampling`
 
-**Update semantics:** `OUTCOME_TIME` — model state changes when outcomes arrive via `partial_fit()`. Training uses only responded units in `response_time` order.
+**Base class:** `IncrementalModel` — state changes when outcomes arrive, via `partial_fit()`. A full
+retrain replays responded participants in assignment (`created_at`) order; an incremental update
+folds in the responses no version has used yet.
 
 ## When to Use
 
@@ -65,15 +67,17 @@ posterior update: $\alpha_k \mathrel{+}= r$ and $\beta_k \mathrel{+}= 1 - r$.
 ## Configuration
 
 ```yaml
+treatments:
+  labels: [control, treatment]
+
 model:
   type: thompson_sampling
   hyperparameters:
-    treatment_labels: ["control", "treatment"]  # Required — not read from treatments.labels
     prior_alpha: 1.0       # Uniform Beta(1,1) prior — no initial bias
     prior_beta: 1.0
     outcome_min: 0         # For rescaling continuous outcomes
     outcome_max: 100
-    seed: 42               # Reproducible sampling
+  seed: 42                 # Reproducible sampling
 ```
 
 ### Python API
@@ -82,7 +86,7 @@ model:
 from designate import Experiment, DiscreteTreatments, Numeric, ThompsonSampling, ContinuousOutcome
 
 exp = Experiment(
-    treatments=DiscreteTreatments(labels=("price_9", "price_19", "price_29")),
+    treatments=DiscreteTreatments(labels=["price_9", "price_19", "price_29"]),
     covariates={"account_age": Numeric()},
     model=ThompsonSampling(
         prior_alpha=1.0,
@@ -103,7 +107,8 @@ exp = Experiment(
 | `prior_beta` | float | 1.0 | Beta prior shape (higher = more prior "failures") |
 | `outcome_min` | float | 0.0 | Minimum possible outcome (for rescaling to [0,1]) |
 | `outcome_max` | float | 1.0 | Maximum possible outcome (for rescaling to [0,1]) |
-| `seed` | int | None | Random seed for reproducible sampling |
+
+The seed is set with `model.seed` in a config, or `seed=` in the Python API.
 
 ## Behavior Over Time
 
@@ -115,7 +120,10 @@ To start with a stronger prior (e.g., you believe all arms are initially equal a
 
 ## What to Watch For
 
-- **Retrain regularly.** The model only updates when you call `train()` (or `POST /train` in the runner). If you forget to retrain, the model continues assigning uniformly. Build retraining into your workflow — for example, after every N outcomes or on a schedule.
+- **Updates are batched.** Assignments use the loaded model version, which changes only when a new
+  version is built. The runner builds one automatically according to the config's
+  [`updates`](../configuration.md#updates) thresholds, or on `POST /train`. The Python `Experiment`
+  API updates only when you call `train()`; without it, assignment stays at the prior.
 - **Set `outcome_min` / `outcome_max` correctly.** For continuous outcomes, these bounds determine how values are rescaled to [0, 1]. If actual outcomes fall outside these bounds, the rescaled value is clipped, which can distort the posterior. Use bounds that cover the range of plausible outcomes.
 - **Inference requires weighting.** Naive difference-in-means is biased because the model assigns
   more participants to better-performing arms. Weight by the **logged** `assignment_probs` — the

@@ -10,11 +10,14 @@ All contributors are expected to follow the [Code of Conduct](code-of-conduct.md
 ```bash
 git clone https://github.com/passexp/designate.git
 cd designate
-uv sync
+uv sync --all-packages
 ```
 
 This installs all workspace packages (designate-core, onorm, runner, analysis)
-in development mode inside a single virtual environment.
+in editable mode inside a single virtual environment, together with the `dev`
+dependency group (ruff, ty, joblib, matplotlib). Add `--all-extras` for the
+optional PostgreSQL/DoltgreSQL, YAML and joblib extras, and `--group docs` to
+build the documentation.
 
 ## Code Quality
 
@@ -36,7 +39,18 @@ uv run ruff format .
 uv run ty check
 ```
 
-All four commands must pass before a PR will be merged.
+All four commands must pass before a PR will be merged. CI type-checks the
+package sources: `uv run ty check designate/src/ onorm/src/ runner/src/ analysis/src/`.
+
+## Documentation
+
+The site is built with MkDocs; API pages use mkdocstrings and the example
+notebooks under `docs/examples/` are executed during the build:
+
+```bash
+uv sync --all-packages --all-extras --group docs
+uv run mkdocs build --strict
+```
 
 ## Testing
 
@@ -57,8 +71,8 @@ uv run pytest analysis/tests/
 
 ### Integration Tests
 
-Cross-package end-to-end tests live in `integration_tests/`. These exercise the
-full assign → respond → monitor → retrain cycle without Docker:
+Cross-package end-to-end tests live in `integration_tests/`. They exercise the
+assign → respond → update cycle through the services without Docker:
 
 ```bash
 uv run pytest integration_tests/
@@ -66,18 +80,21 @@ uv run pytest integration_tests/
 
 ### Deployment Tests
 
-Docker-based integration tests live in `deployment_tests/`. They spin up
-PostgreSQL and the runner via `deployment_tests/docker-compose.test.yml` and
-exercise health endpoints, synchronous and async assignment, response recording,
-metrics, manual training, and a full adaptation lifecycle.
+Docker-based tests live in `deployment_tests/`. They start DoltgreSQL and the
+runner with `deployment_tests/docker-compose.test.yml` and exercise the REST
+API against the running container.
 
 **Requires Docker.**
 
 ```bash
+cd deployment_tests
+docker compose -f docker-compose.test.yml build
+docker compose -f docker-compose.test.yml up -d
+cd ..
 uv run pytest deployment_tests/ -v
 ```
 
-CI runs deployment tests on a schedule (every 3 days). Run them locally before
+CI runs deployment tests on a schedule (every 3 days) and on manual dispatch. Run them locally before
 submitting changes to `runner/`, `deployment_tests/`, or any deployment
 infrastructure (Dockerfiles, Compose files, CI workflows).
 
@@ -90,11 +107,11 @@ with four packages:
 |---------|-----------|-------------|
 | `designate/` | `designate-core` | Models, services, storage, config |
 | `onorm/` | `onorm` | Online normalization (streaming covariate preprocessing) |
-| `runner/` | — (not published) | FastAPI deployment app |
+| `runner/` | `designate-runner` | FastAPI deployment app |
 | `analysis/` | `designate-analysis` | JupyterLab analysis environment |
 
 Each package has its own `pyproject.toml`. designate-core depends on onorm;
-runner depends on designate-core; analysis depends on designate-core and pandas.
+runner depends on designate-core; analysis depends on designate-core and onorm.
 
 See [Architecture](architecture.md) for details on data flow and
 package responsibilities.

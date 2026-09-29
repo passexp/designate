@@ -1,128 +1,128 @@
 # Environment Variables
 
-The runner is configured entirely through environment variables. Set these in your `.env` file or container environment.
-
-## Variables
+The runner reads its runtime settings from environment variables
+(`runner/src/runner/config.py`, `RuntimeConfig.from_env`). What the
+experiment is, and when the model updates, is in the
+[experiment config](config-schema.md) (`updates:`), not the environment.
 
 | Variable | Type | Default | Description |
 |----------|------|---------|-------------|
-| `DESIGNATE_CONFIG` | path | **required** | Path to experiment config file (YAML or JSON) |
-| `DATABASE_URL` | string | `sqlite:///designate.db` | Database connection string |
-| `STORAGE_PATH` | string | `./model_storage` | Directory for serialized model artifacts |
-| `MONITOR_POLL_INTERVAL` | float | `30.0` | Seconds between threshold checks |
-| `MODEL_REFRESH_INTERVAL` | float | `30.0` | Seconds between model reload checks |
-| `BATCH_SIZE` | int | config or `50` | Responses since the last checkpoint that trigger a batch update |
-| `RETRAIN_THRESHOLD` | int | config or `500` | Responses since the last checkpoint that trigger a full retrain |
-| `MAX_WORKERS` | int | `4` | Thread pool size for async orchestrator |
-| `HOST` | string | `0.0.0.0` | Server bind address |
-| `PORT` | int | `8000` | Server bind port |
-| `LOG_LEVEL` | string | `INFO` | Python logging level (`DEBUG`, `INFO`, `WARNING`, `ERROR`) |
+| `DESIGNATE_CONFIG` | path | **required** | Experiment config file (`.yaml`, `.yml` or `.json`) |
+| `DATABASE_URL` | string | `sqlite:///designate.db` | Database connection URL |
+| `STORAGE_PATH` | path | `./model_storage` | Directory for model version blobs |
+| `MONITOR_POLL_INTERVAL` | float (seconds) | `30.0` | Interval between update-threshold checks |
+| `MODEL_REFRESH_INTERVAL` | float (seconds) | `30.0` | Interval between checks for a newer model version |
+| `MAX_WORKERS` | int | `4` | Size of the orchestrator's thread pool |
+| `LOG_LEVEL` | string | `INFO` | Python logging level name (`DEBUG`, `INFO`, `WARNING`, `ERROR`) |
+
+Startup fails with `ValueError` if `DESIGNATE_CONFIG` is unset or empty, or
+if a numeric variable does not parse. No other variables are read by the
+runner. The listen address and port are arguments to `uvicorn`; the image's
+command is `uvicorn runner.main:app --host 0.0.0.0 --port 8000`.
 
 ## Details
 
 ### `DESIGNATE_CONFIG`
 
-Path to your experiment YAML or JSON file. This is the only required variable.
+Path to the experiment config, loaded and validated at startup; an invalid
+config stops the runner. The Docker Compose file mounts `runner/config/`
+read-only at `/app/config/`:
 
-In Docker, the compose file mounts `runner/config/` to `/app/config/`, so a typical value is:
-
-```
+```bash
 DESIGNATE_CONFIG=/app/config/experiment.yaml
 ```
 
 ### `DATABASE_URL`
 
-Connection string for participant and checkpoint storage.
+Where participant records and model versions are stored. The scheme selects
+the backend (`designate.db.connect_db`):
 
-**SQLite** (development):
-```
-DATABASE_URL=sqlite:///designate.db
+| URL | Backend |
+|-----|---------|
+| `sqlite:///relative/path.db` | SQLite, path relative to the working directory |
+| `sqlite:////absolute/path.db` | SQLite, absolute path |
+| `sqlite://` or `sqlite:///:memory:` | SQLite, in memory (lost on exit) |
+| `postgresql://…` or `postgres://…` | PostgreSQL |
+| `dolt://…` | DoltgreSQL; rewritten to `postgresql://` for psycopg, with a Dolt commit after every model version |
+
+```bash
+DATABASE_URL=postgresql://user:password@db:5432/designate
+DATABASE_URL=dolt://postgres:${DOLT_PASSWORD}@doltgresql:5432/designate
 ```
 
-**PostgreSQL** (production):
-```
-DATABASE_URL=postgresql://user:password@host:5432/designate
-```
-
-**DoltgreSQL** (production with versioning):
-```
-DATABASE_URL=dolt://postgres@doltgresql:5432/designate
-```
-
-The `dolt://` prefix tells the runner to use `DoltBackend` (which inherits from `PostgresBackend` and adds Git-style versioning). The URL is internally rewritten to `postgresql://` for the `psycopg` driver.
-
-The Docker Compose setup defaults to DoltgreSQL. To use vanilla PostgreSQL instead, change the prefix to `postgresql://` and swap the database service.
+The Docker image sets `DATABASE_URL=sqlite:////data/designate.db`. A
+`dolt://` URL without a password logs a warning at startup. A database
+created by an older, incompatible version of designate is rejected at startup;
+start from a new database.
 
 ### `STORAGE_PATH`
 
-Directory where model artifacts (JSON model state) are stored. Each model version is a separate file named by its version timestamp.
-
-In Docker, this is backed by a named volume at `/data/model_storage`.
+Root directory for model blobs, one `<version>/model.bin` per version, written
+atomically. Which versions exist is recorded in the database; the directory is
+only read by version name. Runners that share a database must share this
+directory. The Docker image sets it to `/data/model_storage`.
 
 ### `MONITOR_POLL_INTERVAL`
 
-How often the background monitor loop checks whether the model needs updating. On each poll the
-monitor counts responses recorded since the most recent checkpoint and compares that single count to
-both thresholds — `RETRAIN_THRESHOLD` first, then `BATCH_SIZE`.
+Every this many seconds the runner compares the response counts with the
+experiment's [`updates`](config-schema.md#updates) thresholds and, if one is
+reached, runs a full rebuild (`retrain_every`, checked first) or an
+incremental update (`incremental_every`). A threshold therefore triggers up to
+one interval after it is reached. Models that never learn
+(`fixed_probability`) are never updated.
 
 ### `MODEL_REFRESH_INTERVAL`
 
-How often the background refresh loop checks the storage directory for a newer model version. This allows multiple runner instances to share a storage volume — when one instance trains a new model, others pick it up within this interval.
+Every this many seconds the runner reads the latest model version from the
+database and loads it if it differs from the loaded one. This picks up
+versions recorded by another process sharing the database and storage (for
+example a second runner, or a retrain run from a script). Versions produced by
+the runner itself are loaded immediately.
 
-### `BATCH_SIZE` and `RETRAIN_THRESHOLD`
+### `MAX_WORKERS`
 
-Both thresholds are compared against **the same counter**: the number of responses recorded since the
-most recent checkpoint. `MonitorService.check_thresholds()` returns `FULL_RETRAIN` if that count is at
-or above `RETRAIN_THRESHOLD`, otherwise `BATCH_UPDATE` if it is at or above `BATCH_SIZE`, otherwise
-`NONE`.
+Threads available to the orchestrator. Assignments, update-threshold checks,
+updates and model loads all run in this pool; `RuntimeConfig` documents a
+minimum of 4 so that background work cannot starve assignments. The value is
+not validated.
 
-Every completed update — batch or full — writes a new checkpoint, which resets the counter to zero.
+### `LOG_LEVEL`
 
-!!! warning "The retrain threshold is unreachable under steady polling"
+Passed to `logging.basicConfig`. Each request is logged at `INFO` with its
+method, path, status, duration and request id.
 
-    Because the counter resets at each batch update, it can only reach `RETRAIN_THRESHOLD` if more
-    than `RETRAIN_THRESHOLD` responses arrive between two consecutive polls. With the defaults
-    (`BATCH_SIZE=50`, `RETRAIN_THRESHOLD=500`, `MONITOR_POLL_INTERVAL=30`), the monitor fires a batch
-    update at 50 and resets; an automatic full retrain will not normally occur.
+## Docker Compose
 
-    This is current behaviour, not a documented design goal. If you need periodic full retrains
-    today, drive `ModelUpdateService.full_retrain()` yourself on your own schedule rather than
-    relying on `RETRAIN_THRESHOLD`. Setting `RETRAIN_THRESHOLD` below `BATCH_SIZE` makes *every*
-    update a full retrain, since the retrain branch is checked first.
+`runner/docker-compose.yml` runs the runner with a DoltgreSQL server. It reads
+`runner/.env` (template: `runner/.env.example`) twice: as the runner's
+`env_file`, and for substitution in the compose file itself. Two variables are
+used only by Compose and never read by the runner:
 
-**Priority:** These environment variables act as overrides. If the experiment config includes a
-[`monitoring`](config-schema.md#monitoring) section, those values are used by default. When the
-environment variables are explicitly set, they take precedence over the config file values. If
-neither is provided, the built-in defaults (50 / 500) apply.
+| Variable | Default | Used for |
+|----------|---------|----------|
+| `PORT` | `8000` | Host port published for the runner's port 8000 (`"${PORT:-8000}:8000"`) |
+| `DOLT_PASSWORD` | empty | Password inserted into the runner's `DATABASE_URL` |
 
-## Example Production Configuration
+The compose file sets `DATABASE_URL`
+(`dolt://postgres:${DOLT_PASSWORD:-}@doltgresql:5432/designate`) and
+`STORAGE_PATH` (`/data/model_storage`) in the service's `environment:`, which
+takes precedence over the same keys in `.env`. Change them in
+`docker-compose.yml`, not in `.env`.
 
-Starting point for an experiment receiving on the order of a few responses per second. Adjust
-polling intervals, batch sizes, and worker counts to your own traffic volume and infrastructure.
+## Example
 
 ```bash
 # Required
 DESIGNATE_CONFIG=/app/config/experiment.yaml
 
-# Database (DoltgreSQL — recommended for production)
-DATABASE_URL=dolt://postgres:${DOLT_PASSWORD:-}@doltgresql:5432/designate
-
-# Storage
+# Backends
+DATABASE_URL=postgresql://designate:secret@db:5432/designate
 STORAGE_PATH=/data/model_storage
 
-# Tuning (adjust based on traffic)
+# Background loops
 MONITOR_POLL_INTERVAL=30
 MODEL_REFRESH_INTERVAL=30
-BATCH_SIZE=50
-RETRAIN_THRESHOLD=500
 MAX_WORKERS=4
 
-# Server
-HOST=0.0.0.0
-PORT=8000
 LOG_LEVEL=INFO
 ```
-
-If updates are consuming more capacity than you want, raise `BATCH_SIZE` so each update covers more
-responses. Note that `RETRAIN_THRESHOLD` will not trigger on its own at these values — see the
-warning above.

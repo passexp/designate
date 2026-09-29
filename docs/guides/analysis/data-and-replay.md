@@ -22,11 +22,13 @@ db = connect_db("dolt://designate:secret@localhost:5432/designate")
 # PostgreSQL (typical when connecting to a running experiment)
 db = connect_db("postgresql://designate:secret@localhost:5432/designate")
 
-# SQLite (local files or in-memory)
-db = connect_db("sqlite:///path/to/experiment.db")
+# SQLite: three slashes for a relative path, four for an absolute one
+db = connect_db("sqlite:///experiment.db")           # ./experiment.db
+db = connect_db("sqlite:////data/experiment.db")     # /data/experiment.db
 ```
 
-Returns a `DatabaseBackend` instance.
+Returns a `DatabaseBackend` instance. A database created by an older release of Designate is
+rejected with a `RuntimeError`.
 
 ### Storage
 
@@ -63,8 +65,10 @@ A structured dataclass carrying covariates, outcomes, and timestamps:
 | `covariates` | `list[dict[str, Any]]` | Raw covariate dicts |
 | `treatments` | `list[str \| None]` | Assigned treatment labels |
 | `responses` | `list[Any]` | Outcomes (`None` if not yet observed) |
-| `created_at` | `list[str \| None]` | Assignment timestamps (ISO 8601 UTC) |
-| `response_time` | `list[str \| None]` | Outcome timestamps (ISO 8601 UTC) |
+| `created_at` | `list[datetime \| None]` | Assignment times (timezone-aware, UTC) |
+| `response_time` | `list[datetime \| None]` | Times the responses were recorded (timezone-aware, UTC) |
+
+Both timestamps are set by the server when the row is written; clients cannot supply them.
 | `extra` | `dict[str, list[Any]]` | Additional columns requested via `extra_columns` |
 
 For ad-hoc pandas analysis:
@@ -88,70 +92,83 @@ participants = ParticipantData.from_covariates(
 ### Extra Columns
 
 For analysis needing additional database columns (`processed_data`,
-`assignment_probs`, `model_version`), pass `extra_columns`:
+`assignment_probs`, `model_version`, `trained_version`), pass `extra_columns`:
 
 ```python
 participants = load_participants(db, extra_columns=["processed_data", "assignment_probs"])
 
 # Access via the extra dict
-participants.extra["processed_data"]  # list of processed covariate dicts
+participants.extra["processed_data"]  # list of {feature name: value} dicts
 
 # Or convert to DataFrame (extra columns are included automatically)
 df = participants.to_dataframe()
 df["assignment_probs"]
 ```
 
-## Loading Model State
+## Model Versions
 
-### Specific or Latest Version
+The database records every model version in the `model_versions` table, and storage holds one model
+blob per version. Each participant row carries two version columns:
 
-`load_model` deserializes a model snapshot from storage.
-
-```python
-from analysis.data import load_model
-
-# Latest version
-model = load_model(storage)
-
-# Specific version
-model = load_model(storage, version="v20260215T120000")
-```
-
-Returns a `BaseModel` instance with the full internal state restored.
+- `model_version` — the version that assigned the participant.
+- `trained_version` — the first version whose training used the participant's response, or `None`
+  if no version has used it yet. Incremental updates consume exactly the responses with no
+  `trained_version`, so each response enters incremental updates once.
 
 ### Listing Versions
 
-`list_versions` returns all available version strings in chronological order.
+`list_versions` returns the `ModelVersion` rows, oldest first:
 
 ```python
 from analysis.data import list_versions
 
-versions = list_versions(storage)
-# ["v20260215T120000", "v20260216T080000", ...]
+for v in list_versions(db):
+    print(v.version, v.version_time, v.kind, v.n_responses)
+# v20260215T120000000000  2026-02-15 12:00:00+00:00  initial      0
+# v20260215T180000000000  2026-02-15 18:00:00+00:00  incremental  50
 ```
 
-## Loading Normalizer State
+| Field | Type | Description |
+|-------|------|-------------|
+| `version` | `str` | Version identifier, also the model blob's storage key |
+| `version_time` | `datetime` | When the version was recorded (UTC) |
+| `kind` | `VersionKind` | `initial` (the prior), `full` (rebuilt from all data) or `incremental` (previous version plus new responses) |
+| `n_responses` | `int` | Total responses the model had learned from |
+| `preprocessor` | `str \| None` | JSON of the feature graph state saved with the version |
 
-`load_normalizer` deserializes normalizer state from storage.
+### Loading a Model
+
+`load_model` reads a version's blob from storage and deserializes it. Which versions exist is read
+from the database.
 
 ```python
-from analysis.data import load_normalizer
+from analysis.data import load_model
 
-normalizer = load_normalizer(storage)
+model = load_model(db, storage)                                 # latest version
+model = load_model(db, storage, version="v20260215T120000000000")
 ```
 
-The return type depends on how normalization was configured for the experiment:
+Returns a `BaseModel` instance with its full internal state restored.
 
-- **Pipeline** — returned when the experiment uses a shared normalizer pipeline
-  across all covariates.
-- **dict[str, Normalizer]** — returned when the experiment uses per-covariate
-  normalizers. Keys are covariate names.
+### Loading the Preprocessor
 
-Pass `version` to load a specific snapshot:
+`load_preprocessor` rebuilds the experiment's feature graph from its config and restores the state
+stored with a version:
 
 ```python
-normalizer = load_normalizer(storage, version="v20260215T120000")
+from analysis.data import load_preprocessor
+from designate.config import load_config
+
+config = load_config("experiment.yaml")
+pre = load_preprocessor(config, db)                              # latest version
+pre = load_preprocessor(config, db, version="v20260215T120000000000")
+
+pre.feature_names                        # model-input column names
+pre.transform({"age": 32, "score": 0.8}) # feature vector, without updating state
 ```
+
+It raises `RuntimeError` if no state was stored with the version, and `ValueError` if the stored
+state belongs to a different feature graph than `config` describes.
 
 ## Logged assignments and factual propensities
 
@@ -172,17 +189,19 @@ probs = participants.extra["assignment_probs"]
 e = [p[t] for p, t in zip(probs, participants.treatments)]   # factual propensity per participant
 ```
 
-For BWD these values are exact. `_compute_tree_probs` reads each node's pre-update state, and only
-nodes on the assignment path advance, so the recorded probability is the true conditional assignment
-probability rather than an approximation. For Thompson Sampling and Linear Thompson Sampling the
-vector is a Monte Carlo estimate over `n_mc` posterior draws, so propensities are quantized to
-multiples of `1/n_mc`; check for zero or near-zero values before inverting them.
+For BWD these values are exact. `compute_treatment_probs` reads each walker's pre-update state, and
+only walkers on the assignment path advance, so the recorded probability is the true conditional
+assignment probability rather than an approximation. For Thompson Sampling, Linear Thompson
+Sampling and Double Thompson Sampling the vector is a Monte Carlo estimate (1000 draws for Thompson
+Sampling, `n_mc` for the others), so propensities are quantized to multiples of the inverse draw
+count; check for zero or near-zero values before inverting them. For Double Thompson Sampling the
+keys are pair labels such as `"A,B"`, matching the stored treatment.
 
 !!! warning "Check positivity before weighting"
 
-    Adaptive models can drive an arm's probability arbitrarily close to zero. `_factual_propensity`
-    in the service layer rejects values outside $(0, 1]$ and returns `None`; your analysis should
-    apply a comparable rule. Inverting a propensity of $10^{-4}$ gives one participant a weight of
+    Adaptive models can drive an arm's probability arbitrarily close to zero. When the model update
+    service reads logged propensities for training, it treats values outside $(0, 1]$ as missing;
+    your analysis should apply a comparable rule. Inverting a propensity of $10^{-4}$ gives one participant a weight of
     10,000 and will dominate any estimate.
 
 ### A worked estimator
@@ -258,31 +277,35 @@ participants = load_participants(db)
 result = replay(config, participants, n_replications=1000)
 ```
 
-## Update Semantics and Replay
+## Model Types and Replay
 
-The replay engine handles different model types automatically based on their
-[update semantics](../../development/custom-models.md#update-semantics):
+The replay engine handles different model types automatically based on their base class:
 
 - **Assignment-time models** (BWD) update state during each assignment call.
   Shuffling arrival order produces different walk states, which is exactly
   what's needed to integrate out order dependence.
-- **Outcome-time models** (Thompson Sampling, Tsallis-INF, Linear Thompson Sampling) receive outcome
-  feedback after each assignment within the replication ("immediate outcome"
-  model). Note that the response fed back is the participant's factual response paired with a
+- **Incremental outcome models** (Thompson Sampling, Double Thompson Sampling, Tsallis-INF, Linear
+  Thompson Sampling) receive outcome feedback after each assignment within the replication
+  ("immediate outcome" model), weighted by the propensity of the replayed assignment. Note that the response fed back is the participant's factual response paired with a
   counterfactual treatment — see the warning above. It also assumes outcomes arrive immediately,
   which no real experiment with delayed feedback satisfies.
 - **Static models** (Fixed Probability) never update. Probabilities are constant
   across all orderings.
 
-You don't need to configure this — the engine reads `update_semantics` from
-the model automatically.
+You don't need to configure this. An outcome model that is not an `IncrementalModel` cannot be
+replayed and raises `TypeError`.
+
+For Double Thompson Sampling the response fed back is the participant's recorded winner. A replayed
+pair that does not contain that arm makes the update raise `ValueError`, and replayed pairs differ
+from the ones shown, so replaying recorded DTS data fails unless every response is `"tie"` or
+`None`.
 
 ## Single Replication
 
 `run_replication` runs one full assignment sequence through the production
-pipeline: preprocess → normalize → compute probabilities → assign. For
-outcome-time models, it also feeds each participant's response to the model
-after assignment.
+pipeline: a fresh feature graph and a fresh model at its prior, then for each participant
+transform → compute probabilities → assign. For incremental outcome models, it also feeds each
+participant's response to the model after assignment.
 
 ```python
 from analysis.data import ParticipantData
@@ -314,7 +337,7 @@ result = run_replication(config, participants, seed=42)
 | `order` | `list[int]` | Participant indices in the processing order used |
 | `probs` | `ndarray` | Treatment probabilities at the moment of assignment, shape `(n_participants, n_treatments)`. Rows are in original participant order |
 | `assignments` | `list[str]` | Treatment label assigned to each participant, in original order |
-| `treatment_labels` | `list[str]` | Ordered treatment label names corresponding to columns of `probs` |
+| `treatment_labels` | `list[str]` | Assignment labels for the columns of `probs`: arm labels, or every `"A,B"` pair for Double Thompson Sampling |
 
 ## Monte Carlo Replay
 
@@ -357,7 +380,7 @@ print(result.marginal_probs.shape)
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `treatment_labels` | `list[str]` | Ordered treatment label names corresponding to columns of `marginal_probs` |
+| `treatment_labels` | `list[str]` | Assignment labels for the columns of `marginal_probs`: arm labels, or every `"A,B"` pair for Double Thompson Sampling |
 | `marginal_probs` | `ndarray` | Mean treatment probabilities averaged over replications, shape `(n_participants, n_treatments)` |
 | `assignment_counts` | `ndarray` | Number of times each treatment was assigned per participant, shape `(n_participants, n_treatments)` |
 | `n_replications` | `int` | Total replications executed |
