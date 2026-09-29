@@ -128,3 +128,19 @@ examples against a real runner lifecycle, compare endpoint examples with OpenAPI
 environment precedence, and check links, anchors, and primary-paper URLs. Add a claim ledger mapping
 each algorithm claim to its paper, code path, and conformance test — `TestBWDPaperConformance` and
 `TestTsallisInfPaperConformance` are the model for the rest.
+
+## Make assignment concurrency finer than one lock
+
+`AssignmentService.assign` (`designate/src/designate/services/assignment.py`) holds one lock
+around the duplicate check, the feature-graph update, the model call and the database write, so
+assignments are serialized and `MAX_WORKERS` adds no assignment throughput. Measure the lock's
+share of latency under the runner, then split it (e.g. a per-participant guard for duplicates plus
+a short critical section for preprocessor and model state) only if it matters.
+
+## Bound the cost of loading an assignment-time model
+
+`AssignmentService._catch_up` re-queries every assigned participant each time a BWD version is
+loaded, to absorb assignments made after it; this is O(assigned units) per refresh. Query only
+rows beyond the version's `n_training_samples` (e.g. an `OFFSET`, or an assignment sequence
+number stored on each row) once experiments are large enough for this to show up.
+
