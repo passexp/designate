@@ -181,7 +181,7 @@ def test_ordinal_serialization_structure():
     encoder = OrdinalEncoder(n_categories=6, scale=True)
     data = encoder.to_dict()
 
-    assert data["version"] == "1.0"
+    assert data["version"] == "2"
     assert data["class"] == "OrdinalEncoder"
     assert data["config"]["n_categories"] == 6
     assert data["config"]["scale"] is True

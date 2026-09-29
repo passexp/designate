@@ -5,12 +5,11 @@ from __future__ import annotations
 from pathlib import Path
 
 from designate.config.schema import (
-    CovariateConfig,
-    CovariateType,
+    DiscreteTreatments,
     ExperimentConfig,
     ExperimentMetadata,
     ModelConfig,
-    TreatmentConfig,
+    NumericCovariate,
 )
 from designate.db.sqlite import SQLiteBackend
 from designate.models import ModelType
@@ -29,8 +28,8 @@ def make_test_app(tmp_path: str):
 
     config = ExperimentConfig(
         experiment=ExperimentMetadata(name="test"),
-        covariates={"age": CovariateConfig(type=CovariateType.NUMERIC)},
-        treatments=TreatmentConfig(labels=["A", "B"]),
+        covariates={"age": NumericCovariate()},
+        treatments=DiscreteTreatments(labels=["A", "B"]),
         model=ModelConfig(type=ModelType.FIXED_PROBABILITY),
     )
 

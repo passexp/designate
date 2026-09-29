@@ -3,7 +3,7 @@
 Verifies that the internal ``threading.Lock`` correctly prevents:
 - duplicate assignments from concurrent ``assign()`` calls
 - torn reads from concurrent ``predict()`` + ``load_model()``
-- corrupted normalizer snapshots from concurrent ``save_normalizer()`` + ``assign()``
+- corrupted normalizer snapshots from concurrent ``save_preprocessor()`` + ``assign()``
 """
 
 from __future__ import annotations
@@ -15,14 +15,11 @@ from pathlib import Path
 
 import pytest
 from designate.config.schema import (
-    CovariateConfig,
-    CovariateType,
+    DiscreteTreatments,
     ExperimentConfig,
     ExperimentMetadata,
     ModelConfig,
-    Normalization,
-    NormalizationConfig,
-    TreatmentConfig,
+    NumericCovariate,
 )
 from designate.db.sqlite import SQLiteBackend
 from designate.models import ModelType
@@ -38,9 +35,9 @@ def config() -> ExperimentConfig:
     return ExperimentConfig(
         experiment=ExperimentMetadata(name="concurrency-test"),
         covariates={
-            "age": CovariateConfig(type=CovariateType.NUMERIC),
+            "age": NumericCovariate(),
         },
-        treatments=TreatmentConfig(labels=["A", "B"]),
+        treatments=DiscreteTreatments(labels=["A", "B"]),
         model=ModelConfig(type=ModelType.FIXED_PROBABILITY),
     )
 
@@ -50,12 +47,9 @@ def normalized_config() -> ExperimentConfig:
     return ExperimentConfig(
         experiment=ExperimentMetadata(name="concurrency-norm-test"),
         covariates={
-            "age": CovariateConfig(
-                type=CovariateType.NUMERIC,
-                normalization=NormalizationConfig(method=Normalization.STANDARD),
-            ),
+            "age": NumericCovariate(),
         },
-        treatments=TreatmentConfig(labels=["A", "B"]),
+        treatments=DiscreteTreatments(labels=["A", "B"]),
         model=ModelConfig(type=ModelType.FIXED_PROBABILITY),
     )
 
@@ -226,10 +220,10 @@ class TestConcurrentPredict:
         assert not errors, f"Concurrent predict/assign raised errors: {errors}"
 
 
-class TestConcurrentSaveNormalizer:
-    """Verify save_normalizer() during concurrent assigns doesn't corrupt state."""
+class TestConcurrentSavePreprocessor:
+    """Verify save_preprocessor() during concurrent assigns doesn't corrupt state."""
 
-    def test_save_normalizer_during_assigns(self, normalized_config, db, storage):
+    def test_save_preprocessor_during_assigns(self, normalized_config, db, storage):
         _seed_model(storage)
         svc = AssignmentService(normalized_config, db, storage)
         svc.load_model()
@@ -246,7 +240,7 @@ class TestConcurrentSaveNormalizer:
         def save_loop(n: int) -> None:
             for _ in range(n):
                 try:
-                    svc.save_normalizer()
+                    svc.save_preprocessor()
                 except Exception as exc:
                     errors.append(exc)
 
@@ -260,4 +254,4 @@ class TestConcurrentSaveNormalizer:
             for fut in as_completed(futures):
                 fut.result()
 
-        assert not errors, f"Concurrent save_normalizer/assign raised errors: {errors}"
+        assert not errors, f"Concurrent save_preprocessor/assign raised errors: {errors}"

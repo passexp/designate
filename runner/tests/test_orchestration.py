@@ -10,12 +10,11 @@ from pathlib import Path
 
 import pytest
 from designate.config.schema import (
-    CovariateConfig,
-    CovariateType,
+    DiscreteTreatments,
     ExperimentConfig,
     ExperimentMetadata,
     ModelConfig,
-    TreatmentConfig,
+    NumericCovariate,
 )
 from designate.db.sqlite import SQLiteBackend
 from designate.models import ModelType
@@ -33,8 +32,8 @@ from runner.orchestration import AsyncOrchestrator
 def experiment_config() -> ExperimentConfig:
     return ExperimentConfig(
         experiment=ExperimentMetadata(name="test-experiment"),
-        covariates={"age": CovariateConfig(type=CovariateType.NUMERIC)},
-        treatments=TreatmentConfig(labels=["A", "B"]),
+        covariates={"age": NumericCovariate()},
+        treatments=DiscreteTreatments(labels=["A", "B"]),
         model=ModelConfig(type=ModelType.FIXED_PROBABILITY),
     )
 
@@ -123,8 +122,8 @@ class TestAsyncOrchestrator:
         # Use a Thompson Sampling config so batch_update actually creates a new version
         ts_config = ExperimentConfig(
             experiment=ExperimentMetadata(name="test-experiment"),
-            covariates={"age": CovariateConfig(type=CovariateType.NUMERIC)},
-            treatments=TreatmentConfig(labels=["A", "B"]),
+            covariates={"age": NumericCovariate()},
+            treatments=DiscreteTreatments(labels=["A", "B"]),
             model=ModelConfig(
                 type=ModelType.THOMPSON_SAMPLING,
                 hyperparameters={

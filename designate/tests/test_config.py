@@ -8,22 +8,20 @@ from pathlib import Path
 import pytest
 from designate.config.loader import load_config
 from designate.config.schema import (
-    CategoricalValidation,
-    CovariateConfig,
-    CovariateType,
-    Encoding,
+    BooleanCovariate,
+    CategoricalCovariate,
+    ContinuousTreatment,
+    DiscreteTreatments,
     ExperimentConfig,
-    MinMaxStep,
+    FactorialTreatments,
+    IntegerCovariate,
     MonitoringConfig,
-    Normalization,
-    NormalizationConfig,
-    NumericValidation,
+    NumericCovariate,
     OutcomeConfig,
     OutcomeType,
-    QuantileStep,
-    StandardStep,
-    TreatmentConfig,
-    WinsorizeStep,
+    Step,
+    VectorCovariate,
+    stable_id,
 )
 from pydantic import ValidationError
 
@@ -76,188 +74,190 @@ def test_missing_model_raises():
         ExperimentConfig.model_validate(data)
 
 
-# ── Treatment labels ──
+# ── Treatments ──
 
 
 def test_treatment_labels_min_two():
     with pytest.raises(ValidationError):
-        TreatmentConfig(labels=["only_one"])
+        DiscreteTreatments(labels=["only_one"])
 
 
-def test_treatment_labels_valid():
-    tc = TreatmentConfig(labels=["A", "B", "C"])
-    assert tc.labels is not None and len(tc.labels) == 3
+def test_treatment_labels_unique():
+    with pytest.raises(ValidationError, match="unique"):
+        DiscreteTreatments(labels=["A", "A"])
 
 
-# ── Covariate type validation ──
+def test_structure_defaults_to_discrete():
+    config = ExperimentConfig.model_validate(_minimal_config())
+    assert isinstance(config.treatments, DiscreteTreatments)
+    assert config.treatment_labels == ["A", "B"]
 
 
-def test_numeric_covariate():
-    cov = CovariateConfig(type=CovariateType.NUMERIC, validation=NumericValidation(min=0, max=100))
-    assert cov.type == "numeric"
+@pytest.mark.parametrize(
+    "treatments",
+    [
+        {"structure": "factorial", "factors": {"color": ["red", "blue"]}},
+        {"structure": "continuous", "min": 0.0, "max": 1.0},
+    ],
+)
+def test_reserved_structures_rejected_at_load(treatments):
+    with pytest.raises(ValidationError, match="reserved"):
+        ExperimentConfig.model_validate(_minimal_config(treatments=treatments))
 
 
-def test_categorical_covariate_with_encoding():
-    cov = CovariateConfig(
-        type=CovariateType.CATEGORICAL,
-        validation=CategoricalValidation(allowed_values=["a", "b"]),
-        encoding=Encoding.ONEHOT,
+def test_reserved_structures_still_validate_their_fields():
+    with pytest.raises(ValidationError, match="at least 2 levels"):
+        FactorialTreatments(factors={"color": ["red"]})
+    with pytest.raises(ValidationError, match="must be <"):
+        ContinuousTreatment(min=1.0, max=0.0)
+
+
+# ── Covariates ──
+
+
+def _config_with(covariates: dict, **overrides) -> ExperimentConfig:
+    return ExperimentConfig.model_validate(_minimal_config(covariates=covariates, **overrides))
+
+
+@pytest.mark.parametrize(
+    ("spec", "cls"),
+    [
+        ({"type": "numeric", "min": 0, "max": 1}, NumericCovariate),
+        ({"type": "integer"}, IntegerCovariate),
+        ({"type": "boolean"}, BooleanCovariate),
+        ({"type": "categorical", "values": ["a", "b"]}, CategoricalCovariate),
+        ({"type": "vector", "dim": 3}, VectorCovariate),
+    ],
+)
+def test_covariate_kinds(spec, cls):
+    assert isinstance(_config_with({"c": spec}).covariates["c"], cls)
+
+
+@pytest.mark.parametrize(
+    ("spec", "match"),
+    [
+        ({"type": "numeric", "min": 2, "max": 1}, "must be <= max"),
+        ({"type": "numeric", "normalization": {"method": "standard"}}, "Extra inputs"),
+        ({"type": "categorical", "values": []}, "at least 1"),
+        ({"type": "categorical", "values": ["a", "a"]}, "unique"),
+        ({"type": "categorical", "values": ["a"], "default": "b"}, "not one of"),
+        ({"type": "vector"}, "dim"),
+        ({"type": "vector", "dim": 2, "default": [1.0]}, "expected dim=2"),
+        ({"type": "numeric", "dim": 2}, "Extra inputs"),
+        ({"type": "text"}, "type"),
+    ],
+)
+def test_invalid_covariates(spec, match):
+    with pytest.raises(ValidationError, match=match):
+        _config_with({"c": spec})
+
+
+@pytest.mark.parametrize(
+    ("cov", "raw", "expected"),
+    [
+        (NumericCovariate(min=0), 2.5, [2.5]),
+        (IntegerCovariate(), 3, [3.0]),
+        (BooleanCovariate(), True, [1.0]),
+        (CategoricalCovariate(values=["a", "b", "c"]), "c", [2.0]),
+        (VectorCovariate(dim=2), [1, 2], [1.0, 2.0]),
+        (NumericCovariate(default=7.0), None, [7.0]),
+    ],
+)
+def test_encode(cov, raw, expected):
+    assert cov.encode("c", raw).tolist() == expected
+
+
+@pytest.mark.parametrize(
+    ("cov", "raw", "match"),
+    [
+        (NumericCovariate(), None, "Missing required covariate"),
+        (NumericCovariate(min=0), -1, "below minimum"),
+        (NumericCovariate(), "abc", "Cannot convert"),
+        (NumericCovariate(), float("nan"), "not finite"),
+        (IntegerCovariate(), 2.5, "not an integer"),
+        (BooleanCovariate(), "yes", "not a boolean"),
+        (CategoricalCovariate(values=["a"]), "z", "Invalid value"),
+        (VectorCovariate(dim=2), [1.0], "length 2"),
+    ],
+)
+def test_encode_rejects(cov, raw, match):
+    with pytest.raises(ValueError, match=match):
+        cov.encode("c", raw)
+
+
+def test_open_categorical_ids_are_stable_and_exact():
+    cov = CategoricalCovariate()
+    a = cov.encode("c", "Berlin")[0]
+    assert a == cov.encode("c", "Berlin")[0] == float(stable_id("Berlin"))
+    assert a < 2**53 and a.is_integer()
+    assert a != cov.encode("c", "Paris")[0]
+
+
+# ── Feature graph ──
+
+
+def _feature_config(features: dict, output) -> dict:
+    return _minimal_config(
+        covariates={
+            "age": {"type": "numeric"},
+            "country": {"type": "categorical", "values": ["DE", "FR"]},
+            "city": {"type": "categorical"},
+            "emb": {"type": "vector", "dim": 3},
+        },
+        features=features,
+        output=output,
     )
-    assert cov.encoding == "onehot"
 
 
-def test_boolean_covariate():
-    cov = CovariateConfig(type=CovariateType.BOOLEAN)
-    assert cov.type == "boolean"
-
-
-def test_integer_covariate_with_normalization():
-    cov = CovariateConfig(
-        type=CovariateType.INTEGER,
-        normalization=NormalizationConfig(method=Normalization.STANDARD),
+def test_feature_graph_valid():
+    data = _feature_config(
+        {
+            "age_w": {"inputs": ["age"], "steps": [{"winsorize": {"clip_q": [0.01, 0.99]}}]},
+            "country_oh": {"inputs": ["country"], "steps": ["onehot"]},
+            "city_h": {"inputs": ["city"], "steps": [{"hash": {"n_features_out": 4}}]},
+            "x": {"inputs": ["age_w", "country_oh", "city_h", "emb"], "steps": ["whiten"]},
+        },
+        "x",
     )
-    assert cov.normalization is not None
+    config = ExperimentConfig.model_validate(data)
+    assert config.features["x"].parsed_steps() == [(Step.WHITEN, {})]
+    assert ExperimentConfig.model_validate(config.model_dump(mode="json")) == config
 
 
-# ── Normalization config: parameterized steps and pipelines ──
+@pytest.mark.parametrize(
+    ("features", "output", "match"),
+    [
+        ({"x": {"inputs": ["nope"]}}, "x", "unknown input or node 'nope'"),
+        ({"x": {"inputs": ["y"]}, "y": {"inputs": ["x"]}}, "x", "cycle"),
+        ({"x": {"inputs": ["country"], "steps": ["standard"]}}, "x", "must be encoded"),
+        ({"x": {"inputs": ["city"], "steps": ["onehot"]}}, "x", "with `values`"),
+        ({"x": {"inputs": ["age", "country"], "steps": ["onehot"]}}, "x", "single"),
+        ({"x": {"inputs": ["age"], "steps": ["standard", "onehot"]}}, "x", "first step"),
+        (
+            {"x": {"inputs": ["age"], "steps": [{"standard": {"nope": 1}}]}},
+            "x",
+            "invalid parameters",
+        ),
+        ({"x": {"inputs": ["age"], "steps": ["nope"]}}, "x", "Input should be"),
+        ({"x": {"inputs": ["age"], "steps": [{"standard": {}, "minmax": {}}]}}, "x", "one key"),
+        ({"age": {"inputs": ["age"]}}, "age", "both inputs and nodes"),
+        ({"x": {"inputs": ["age"]}}, "country", "must be encoded"),
+        ({"x": {"inputs": ["age"]}}, None, "`output` must name"),
+        ({"x": {"inputs": []}}, "x", "at least 1"),
+    ],
+)
+def test_invalid_feature_graphs(features, output, match):
+    with pytest.raises(ValidationError, match=match):
+        ExperimentConfig.model_validate(_feature_config(features, output))
 
 
-def test_normalization_string_method():
-    nc = NormalizationConfig(method=Normalization.WINSORIZE)
-    assert nc.method == "winsorize"
-
-
-def test_normalization_parameterized_step():
-    nc = NormalizationConfig(method=WinsorizeStep(name="winsorize", clip_q=(0.05, 0.95)))
-    assert isinstance(nc.method, WinsorizeStep)
-    assert nc.method.clip_q == (0.05, 0.95)
-
-
-def test_normalization_parameterized_step_from_dict():
-    """Pydantic coerces dicts into the correct step model."""
-    nc = NormalizationConfig.model_validate(
-        {"method": {"name": "winsorize", "clip_q": [0.05, 0.95]}}
+def test_default_graph_without_features():
+    data = _minimal_config(
+        covariates={"a": {"type": "numeric"}, "c": {"type": "categorical", "values": ["x", "y"]}}
     )
-    assert isinstance(nc.method, WinsorizeStep)
-    assert nc.method.clip_q == (0.05, 0.95)
-
-
-def test_normalization_standard_step_params():
-    nc = NormalizationConfig(method=StandardStep(name="standard", ddof=0, with_mean=False))
-    assert isinstance(nc.method, StandardStep)
-    assert nc.method.ddof == 0
-    assert nc.method.with_mean is False
-    assert nc.method.with_std is True  # default
-
-
-def test_normalization_quantile_step_params():
-    from onorm.quantile import TargetDistribution
-
-    nc = NormalizationConfig(
-        method=QuantileStep(name="quantile", target_distribution=TargetDistribution.NORMAL)
-    )
-    assert isinstance(nc.method, QuantileStep)
-    assert nc.method.target_distribution == "normal"
-
-
-def test_normalization_minmax_step():
-    nc = NormalizationConfig(method=MinMaxStep(name="minmax"))
-    assert isinstance(nc.method, MinMaxStep)
-
-
-def test_normalization_pipeline_chain():
-    nc = NormalizationConfig(
-        method=[WinsorizeStep(name="winsorize", clip_q=(0.05, 0.95)), Normalization.STANDARD]
-    )
-    assert isinstance(nc.method, list)
-    assert len(nc.method) == 2
-
-
-def test_normalization_pipeline_chain_from_dict():
-    """Pydantic coerces list-of-dicts into a list of step models."""
-    nc = NormalizationConfig.model_validate(
-        {"method": [{"name": "winsorize", "clip_q": [0.05, 0.95]}, "standard"]}
-    )
-    assert isinstance(nc.method, list)
-    assert len(nc.method) == 2
-    assert isinstance(nc.method[0], WinsorizeStep)
-    assert nc.method[1] == "standard"
-
-
-def test_normalization_pipeline_empty_list_raises():
-    with pytest.raises(ValidationError, match="Pipeline must have at least 2 steps"):
-        NormalizationConfig(method=[])
-
-
-def test_normalization_pipeline_single_element_raises():
-    with pytest.raises(ValidationError, match="Pipeline must have at least 2 steps"):
-        NormalizationConfig(method=[Normalization.STANDARD])
-
-
-def test_normalization_invalid_method_raises():
-    with pytest.raises(ValidationError):
-        NormalizationConfig(method="bogus")  # type: ignore[arg-type]
-
-
-def test_normalization_invalid_step_param_raises():
-    with pytest.raises(ValidationError):
-        NormalizationConfig.model_validate({"method": {"name": "standard", "clip_q": [0.05, 0.95]}})
-
-
-def test_normalization_round_trip():
-    nc = NormalizationConfig(
-        method=[
-            WinsorizeStep(name="winsorize", clip_q=(0.01, 0.99)),
-            StandardStep(name="standard", ddof=0),
-        ]
-    )
-    dumped = nc.model_dump()
-    restored = NormalizationConfig.model_validate(dumped)
-    assert isinstance(restored.method, list)
-    assert len(restored.method) == 2
-
-
-# ── Cross-field validation ──
-
-
-def test_encoding_on_non_categorical_raises():
-    with pytest.raises(ValidationError, match="Encoding only applies"):
-        CovariateConfig(type=CovariateType.NUMERIC, encoding=Encoding.ONEHOT)
-
-
-def test_normalization_on_categorical_raises():
-    with pytest.raises(ValidationError, match="Normalization only applies"):
-        CovariateConfig(
-            type=CovariateType.CATEGORICAL,
-            normalization=NormalizationConfig(method=Normalization.STANDARD),
-        )
-
-
-def test_numeric_validation_on_categorical_raises():
-    with pytest.raises(ValidationError, match="Numeric validation not allowed"):
-        CovariateConfig(
-            type=CovariateType.CATEGORICAL, validation=NumericValidation(min=0, max=100)
-        )
-
-
-def test_categorical_validation_on_numeric_raises():
-    with pytest.raises(ValidationError, match="Categorical validation not allowed"):
-        CovariateConfig(
-            type=CovariateType.NUMERIC, validation=CategoricalValidation(allowed_values=["a"])
-        )
-
-
-# ── Numeric range validation ──
-
-
-def test_numeric_min_gt_max_raises():
-    with pytest.raises(ValidationError, match="min.*must be <= max"):
-        NumericValidation(min=100, max=0)
-
-
-def test_numeric_min_equals_max():
-    v = NumericValidation(min=5, max=5)
-    assert v.min == v.max
+    config = ExperimentConfig.model_validate(data)
+    assert config.features == {}
+    assert config.output is None
 
 
 # ── Outcome config ──

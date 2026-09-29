@@ -1,22 +1,25 @@
 """Simplified interactive API for adaptive experiments.
 
-This module provides a high-level :class:`Experiment` class that wraps the
-full designate service layer into a handful of calls mirroring the runner
-FastAPI endpoints.  Type constructors (:class:`Numeric`, :class:`Categorical`,
-etc.) replace raw config dicts with structured, IDE-friendly objects.
+:class:`Experiment` wraps the designate service layer in a handful of calls
+that mirror the runner's endpoints.  The constructors used to describe an
+experiment are the configuration classes themselves: :class:`Numeric`,
+:class:`Categorical`, ... are covariate schemas, :class:`ThompsonSampling`,
+:class:`BWD`, ... are each model's hyperparameters, and :class:`Feature`
+nodes describe the feature graph.
 
 Typical usage::
 
-    from designate import Experiment, Numeric, ThompsonSampling
-    from designate.experiment import DiscreteTreatments
+    from designate import DiscreteTreatments, Experiment, Feature, Numeric
 
     exp = Experiment(
-        treatments=DiscreteTreatments(labels=("control", "treatment")),
+        treatments=DiscreteTreatments(labels=["control", "treatment"]),
         covariates={"age": Numeric(min=18, max=80), "income": Numeric()},
+        features={"x": Feature(inputs=["age", "income"], steps=["standard"])},
+        output="x",
     )
 
     result = exp.assign("user-001", {"age": 32, "income": 50_000})
-    print(result.label)  # "control" or "treatment"
+    print(result.to_label())  # "control" or "treatment"
     exp.submit_outcome("user-001", 1)
     version = exp.train()
 """
@@ -30,21 +33,22 @@ from datetime import UTC, datetime
 from typing import Any
 
 from designate.config.schema import (
-    CategoricalValidation,
+    BooleanCovariate,
+    CategoricalCovariate,
+    ContinuousTreatment,
     CovariateConfig,
-    CovariateType,
-    Encoding,
+    DiscreteTreatments,
     ExperimentConfig,
     ExperimentMetadata,
-    HashingConfig,
+    FactorialTreatments,
+    FeatureConfig,
+    IntegerCovariate,
     ModelConfig,
-    Normalization,
-    NormalizationConfig,
-    NumericValidation,
+    NumericCovariate,
     OutcomeConfig,
     OutcomeType,
     TreatmentConfig,
-    TreatmentStructure,
+    VectorCovariate,
 )
 from designate.db import SQLiteBackend
 from designate.db.base import DatabaseBackend
@@ -58,95 +62,20 @@ from designate.models.tsallis_inf import TsallisInfParams
 from designate.services import AssignmentService, ModelUpdateService
 from designate.storage import MemoryStorage
 from designate.storage.base import StorageBackend
-from designate.types import (
-    AssignmentResult,
-)
+from designate.types import AssignmentResult
 
 logger = logging.getLogger(__name__)
 
-# ── Covariate type constructors ───────────────────────────────────────
-
-
-@dataclass(frozen=True)
-class Numeric:
-    """Numeric (float) covariate specification.
-
-    Args:
-        min: Optional lower bound for validation.
-        max: Optional upper bound for validation.
-        normalize: Normalization method, or ``None`` to skip.
-        required: Whether this covariate is required.
-    """
-
-    min: float | None = None
-    max: float | None = None
-    normalize: Normalization | None = Normalization.STANDARD
-    required: bool = False
-
-
-@dataclass(frozen=True)
-class Integer:
-    """Integer covariate specification.
-
-    Args:
-        min: Optional lower bound for validation.
-        max: Optional upper bound for validation.
-        normalize: Normalization method, or ``None`` to skip.
-        required: Whether this covariate is required.
-    """
-
-    min: float | None = None
-    max: float | None = None
-    normalize: Normalization | None = Normalization.STANDARD
-    required: bool = False
-
-
-@dataclass(frozen=True)
-class Categorical:
-    """Categorical covariate specification.
-
-    Args:
-        values: Allowed category values.  ``None`` means any string accepted
-            (requires ``encoding=Encoding.HASHING``).
-        encoding: How to encode categories for the model.
-            - ``ONEHOT`` (default): One-hot encode into binary columns.
-              Requires ``values`` to be specified.
-            - ``ORDINAL``: Integer encode in order of ``values``.
-              Requires ``values`` to be specified.
-            - ``HASHING``: Feature hashing into fixed-size vector.
-              Works without ``values`` for open-ended categories.
-        n_features_out: Output dimensionality for hashing encoding.
-            Only used when ``encoding=Encoding.HASHING``.
-        required: Whether this covariate is required.
-    """
-
-    values: tuple[str, ...] | None = None
-    encoding: Encoding = Encoding.ONEHOT
-    n_features_out: int = 32
-    required: bool = False
-
-    def __post_init__(self) -> None:
-        if self.n_features_out < 1:
-            raise ValueError(f"n_features_out must be >= 1, got {self.n_features_out}")
-
-
-@dataclass(frozen=True)
-class Boolean:
-    """Boolean covariate specification.
-
-    Args:
-        required: Whether this covariate is required.
-    """
-
-    required: bool = False
-
-
-CovariateSpec = Numeric | Integer | Categorical | Boolean
-
-# ── Model type constructors ───────────────────────────────────────────
+# ── Constructors ──────────────────────────────────────────────────────
 #
-# Each is the model's own hyperparameter class, so defaults and validation
-# live in exactly one place.
+# Aliases of the config classes, so defaults and validation live in one place.
+
+Numeric = NumericCovariate
+Integer = IntegerCovariate
+Boolean = BooleanCovariate
+Categorical = CategoricalCovariate
+Vector = VectorCovariate
+Feature = FeatureConfig
 
 ThompsonSampling = ThompsonSamplingParams
 BWD = BWDParams
@@ -155,9 +84,30 @@ DoubleThompsonSampling = DoubleThompsonSamplingParams
 LinearThompsonSampling = LinearThompsonSamplingParams
 TsallisInf = TsallisInfParams
 
+CovariateSpec = CovariateConfig
+TreatmentSpec = TreatmentConfig
 ModelSpec = ModelParams
 
-# ── Outcome type constructors ─────────────────────────────────────────
+__all__ = [
+    "BWD",
+    "BinaryOutcome",
+    "Boolean",
+    "Categorical",
+    "ContinuousOutcome",
+    "ContinuousTreatment",
+    "DiscreteTreatments",
+    "DoubleThompsonSampling",
+    "Experiment",
+    "FactorialTreatments",
+    "Feature",
+    "FixedProbability",
+    "Integer",
+    "LinearThompsonSampling",
+    "Numeric",
+    "ThompsonSampling",
+    "TsallisInf",
+    "Vector",
+]
 
 
 @dataclass(frozen=True)
@@ -180,131 +130,11 @@ class ContinuousOutcome:
 
 OutcomeSpec = BinaryOutcome | ContinuousOutcome
 
-# ── Treatment type constructors ──────────────────────────────────────
-
-
-@dataclass(frozen=True)
-class DiscreteTreatments:
-    """A fixed set of K treatment arms."""
-
-    labels: tuple[str, ...]
-
-
-@dataclass(frozen=True)
-class FactorialTreatments:
-    """M treatment factors, each with discrete levels.
-
-    The treatment space is the Cartesian product of all factor levels.
-    """
-
-    factors: dict[str, tuple[str, ...]]
-
-
-@dataclass(frozen=True)
-class ContinuousTreatment:
-    """A single real-valued treatment variable in a bounded range."""
-
-    min: float
-    max: float
-    name: str = "treatment"
-
-
-TreatmentSpec = DiscreteTreatments | FactorialTreatments | ContinuousTreatment
-
-# ── Config builders (internal) ────────────────────────────────────────
-
-
-def _covariate_to_config(spec: CovariateSpec) -> CovariateConfig:
-    """Convert a covariate type constructor to a CovariateConfig."""
-    if isinstance(spec, (Numeric, Integer)):
-        validation = None
-        if spec.min is not None or spec.max is not None:
-            validation = NumericValidation(min=spec.min, max=spec.max)
-        normalization = None
-        if spec.normalize is not None:
-            normalization = NormalizationConfig(method=spec.normalize)
-        cov_type = CovariateType.NUMERIC if isinstance(spec, Numeric) else CovariateType.INTEGER
-        return CovariateConfig(
-            type=cov_type,
-            validation=validation,
-            normalization=normalization,
-            required=spec.required,
-        )
-    if isinstance(spec, Categorical):
-        validation = None
-        if spec.values is not None:
-            validation = CategoricalValidation(allowed_values=list(spec.values))
-        hashing = None
-        if spec.encoding == Encoding.HASHING:
-            hashing = HashingConfig(n_features_out=spec.n_features_out)
-        return CovariateConfig(
-            type=CovariateType.CATEGORICAL,
-            validation=validation,
-            encoding=spec.encoding,
-            hashing=hashing,
-            required=spec.required,
-        )
-    # Boolean
-    return CovariateConfig(type=CovariateType.BOOLEAN, required=spec.required)
-
-
-def _treatment_to_config(spec: TreatmentSpec) -> TreatmentConfig:
-    """Convert a treatment type constructor to a TreatmentConfig."""
-    if isinstance(spec, DiscreteTreatments):
-        return TreatmentConfig(
-            structure=TreatmentStructure.DISCRETE,
-            labels=list(spec.labels),
-        )
-    if isinstance(spec, FactorialTreatments):
-        return TreatmentConfig(
-            structure=TreatmentStructure.FACTORIAL,
-            factors={k: list(v) for k, v in spec.factors.items()},
-        )
-    # ContinuousTreatment
-    return TreatmentConfig(
-        structure=TreatmentStructure.CONTINUOUS,
-        range=(spec.min, spec.max),
-        name=spec.name,
-    )
-
-
-def _model_to_config(spec: ModelParams, seed: int | None) -> ModelConfig:
-    """Convert a model's ``Params`` instance to a ModelConfig."""
-    return ModelConfig(
-        type=model_type_for_params(spec),
-        hyperparameters=spec.model_dump(exclude_unset=True),
-        seed=seed,
-    )
-
 
 def _outcome_to_config(spec: OutcomeSpec) -> OutcomeConfig:
-    """Convert an outcome type constructor to an OutcomeConfig."""
     if isinstance(spec, BinaryOutcome):
         return OutcomeConfig(type=OutcomeType.BINARY)
     return OutcomeConfig(type=OutcomeType.CONTINUOUS, min=spec.min, max=spec.max)
-
-
-def _build_config(
-    name: str,
-    treatments: TreatmentSpec,
-    covariates: dict[str, CovariateSpec],
-    model: ModelSpec,
-    outcome: OutcomeSpec,
-    seed: int | None,
-) -> ExperimentConfig:
-    """Build an ExperimentConfig from type constructors."""
-    covariate_configs = {k: _covariate_to_config(v) for k, v in covariates.items()}
-    model_config = _model_to_config(model, seed)
-    outcome_config = _outcome_to_config(outcome)
-    treatment_config = _treatment_to_config(treatments)
-
-    return ExperimentConfig(
-        experiment=ExperimentMetadata(name=name),
-        covariates=covariate_configs,
-        treatments=treatment_config,
-        outcome=outcome_config,
-        model=model_config,
-    )
 
 
 # ── Experiment class ──────────────────────────────────────────────────
@@ -318,8 +148,11 @@ class Experiment:
     started with minimal configuration.
 
     Args:
-        treatments: Treatment specification (discrete, factorial, or continuous).
-        covariates: Mapping of covariate names to type constructors.
+        treatments: Treatment specification (only discrete is supported by models).
+        covariates: Covariate name → schema (:class:`Numeric`, :class:`Categorical`, ...).
+        features: Feature graph nodes (see :class:`Feature`).  Omit for the
+            default graph (numeric pass-through, one-hot categoricals).
+        output: Node(s) forming the model input; required with ``features``.
         name: Experiment name (for metadata).
         model: Model configuration.  Defaults to Thompson Sampling with
             uniform priors.
@@ -331,11 +164,11 @@ class Experiment:
     Example::
 
         exp = Experiment(
-            treatments=DiscreteTreatments(labels=("control", "treatment")),
+            treatments=DiscreteTreatments(labels=["control", "treatment"]),
             covariates={"age": Numeric(), "income": Numeric()},
         )
         result = exp.assign("user-001", {"age": 32, "income": 50_000})
-        print(result.label)
+        print(result.to_label())
         exp.submit_outcome("user-001", 1)
         exp.train()
     """
@@ -345,6 +178,8 @@ class Experiment:
         treatments: TreatmentSpec,
         covariates: dict[str, CovariateSpec],
         *,
+        features: dict[str, FeatureConfig] | None = None,
+        output: str | list[str] | None = None,
         name: str = "experiment",
         model: ModelSpec | None = None,
         outcome: OutcomeSpec | None = None,
@@ -352,13 +187,20 @@ class Experiment:
         storage: StorageBackend | None = None,
         seed: int | None = None,
     ) -> None:
-        if model is None:
-            model = ThompsonSampling()
-        if outcome is None:
-            outcome = BinaryOutcome()
-
-        self._treatments = treatments
-        self._config = _build_config(name, treatments, covariates, model, outcome, seed)
+        model = ThompsonSampling() if model is None else model
+        self._config = ExperimentConfig(
+            experiment=ExperimentMetadata(name=name),
+            covariates=covariates,
+            features=features or {},
+            output=output,
+            treatments=treatments,
+            outcome=_outcome_to_config(BinaryOutcome() if outcome is None else outcome),
+            model=ModelConfig(
+                type=model_type_for_params(model),
+                hyperparameters=model.model_dump(exclude_unset=True, mode="json"),
+                seed=seed,
+            ),
+        )
         self._db = db if db is not None else SQLiteBackend(":memory:")
         self._storage = storage if storage is not None else MemoryStorage()
 
@@ -366,10 +208,6 @@ class Experiment:
         self._update_svc = ModelUpdateService(self._config, self._db, self._storage)
         self._update_svc.ensure_initial_model()
         self._assignment_svc.load_model()
-
-        from designate.preprocessing import build_encoders
-
-        self._encoders = build_encoders(self._config)
 
     # ── Runner-parity methods ─────────────────────────────────────
 
@@ -427,7 +265,7 @@ class Experiment:
         """
         version = self._update_svc.train()
         self._assignment_svc.load_model()
-        self._assignment_svc.save_normalizer()
+        self._assignment_svc.save_preprocessor()
         return version
 
     def get_treatment(self, participant_id: str) -> AssignmentResult:
@@ -466,10 +304,7 @@ class Experiment:
         Returns:
             Dictionary mapping treatment labels to probabilities.
         """
-        from designate.preprocessing import preprocess_covariates
-
-        processed = preprocess_covariates(covariates, self._config, encoders=self._encoders)
-        return self._assignment_svc.predict(processed)
+        return self._assignment_svc.predict(covariates)
 
     # ── Properties ────────────────────────────────────────────────
 
@@ -491,8 +326,7 @@ class Experiment:
     # ── Display ───────────────────────────────────────────────────
 
     def __repr__(self) -> str:
-        treatments = self._config.treatments
-        labels = treatments.labels or []
+        labels = self._config.treatment_labels
         covs = list(self._config.covariates.keys())
         return (
             f"Experiment("

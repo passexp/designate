@@ -18,7 +18,7 @@ from designate.models import (
     deserialize_model,
     serialize_model,
 )
-from designate.preprocessing import covariates_to_array, get_feature_order
+from designate.preprocessing import build_graph, features_to_array
 from designate.storage.base import StorageBackend
 from designate.types import Observation
 
@@ -62,7 +62,7 @@ class ModelUpdateService:
         self._config = config
         self._db = db
         self._storage = storage
-        self._feature_order: list[str] = get_feature_order(config)
+        self._feature_names: list[str] = build_graph(config).output_names
 
     def ensure_initial_model(self) -> str:
         """Save the model at its prior if storage is empty; return the latest version."""
@@ -179,7 +179,7 @@ class ModelUpdateService:
         if isinstance(response, str):
             response = json.loads(response)
         return Observation(
-            covariates=covariates_to_array(row["processed_data"], self._feature_order),
+            covariates=features_to_array(row["processed_data"], self._feature_names),
             treatment=treatment,
             response=response,
             propensity=_factual_propensity(row.get("assignment_probs"), treatment),

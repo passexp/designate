@@ -1,23 +1,36 @@
-"""Pydantic models for experiment configuration."""
+"""Pydantic models for experiment configuration.
+
+An experiment config has three layers:
+
+* ``covariates`` — the *input schema*: each covariate's kind, validation and
+  default.  Nothing here transforms values.
+* ``features`` / ``output`` — the *feature graph*: a DAG of named nodes, each
+  concatenating its inputs (covariates or other nodes) and applying a list of
+  steps.  ``output`` names the node(s) whose values form the model input.
+* ``treatments``, ``model``, ``outcome``, ``monitoring`` — what is assigned
+  and how the model learns.
+"""
 
 from __future__ import annotations
 
+import hashlib
 from enum import StrEnum
 from typing import Annotated, Any, Literal
 
-from onorm.quantile import TargetDistribution
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+import numpy as np
+from pydantic import BaseModel, ConfigDict, Discriminator, Field, Tag, model_validator
 
 # ── Enums ─────────────────────────────────────────────────────────────
 
 
 class CovariateType(StrEnum):
-    """Type of a covariate variable."""
+    """Kind of a covariate."""
 
     NUMERIC = "numeric"
-    CATEGORICAL = "categorical"
-    BOOLEAN = "boolean"
     INTEGER = "integer"
+    BOOLEAN = "boolean"
+    CATEGORICAL = "categorical"
+    VECTOR = "vector"
 
 
 class OutcomeType(StrEnum):
@@ -28,23 +41,6 @@ class OutcomeType(StrEnum):
     ORDINAL = "ordinal"
 
 
-class Normalization(StrEnum):
-    """Normalization methods for numeric covariates."""
-
-    STANDARD = "standard"
-    MINMAX = "minmax"
-    WINSORIZE = "winsorize"
-    QUANTILE = "quantile"
-
-
-class Encoding(StrEnum):
-    """Encoding methods for categorical covariates."""
-
-    ONEHOT = "onehot"
-    ORDINAL = "ordinal"
-    HASHING = "hashing"
-
-
 class TreatmentStructure(StrEnum):
     """Structure of the treatment space."""
 
@@ -53,143 +49,308 @@ class TreatmentStructure(StrEnum):
     CONTINUOUS = "continuous"
 
 
-class NumericValidation(BaseModel):
-    """Validation rules for numeric covariates."""
+class Step(StrEnum):
+    """Names of the transformation steps available in feature nodes."""
 
+    STANDARD = "standard"
+    MINMAX = "minmax"
+    WINSORIZE = "winsorize"
+    QUANTILE = "quantile"
+    WHITEN = "whiten"
+    ONEHOT = "onehot"
+    ORDINAL = "ordinal"
+    HASH = "hash"
+
+
+# ── Covariates (input schema) ─────────────────────────────────────────
+
+
+class _Covariate(BaseModel):
+    """Fields shared by every covariate kind.
+
+    A covariate with a ``default`` is optional: the default is used when a
+    participant omits it.  Without a default it is required.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    description: str = ""
+
+    @property
+    def width(self) -> int:
+        """Number of floats this covariate contributes to the feature graph."""
+        return 1
+
+    def resolve(self, name: str, value: Any) -> Any:
+        """Return *value*, or the default when it is missing."""
+        if value is None:
+            default = getattr(self, "default", None)
+            if default is None:
+                msg = f"Missing required covariate: {name}"
+                raise ValueError(msg)
+            return default
+        return value
+
+    def encode(self, name: str, value: Any) -> np.ndarray:
+        """Validate a raw value and encode it as a float vector of length ``width``."""
+        raise NotImplementedError
+
+
+class _Bounded(_Covariate):
     min: float | None = None
     max: float | None = None
 
     @model_validator(mode="after")
-    def check_min_le_max(self) -> NumericValidation:
+    def _check_bounds(self) -> _Bounded:
         if self.min is not None and self.max is not None and self.min > self.max:
             msg = f"min ({self.min}) must be <= max ({self.max})"
             raise ValueError(msg)
         return self
 
-
-class CategoricalValidation(BaseModel):
-    """Validation rules for categorical covariates."""
-
-    allowed_values: list[str] = Field(min_length=1)
-
-
-# ── Normalizer step models (discriminated union on ``name``) ──
-
-
-class StandardStep(BaseModel):
-    """StandardScaler configuration."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    name: Literal["standard"]
-    with_mean: bool = True
-    with_std: bool = True
-    ddof: int = 1
+    def _check(self, name: str, value: float) -> float:
+        if not np.isfinite(value):
+            msg = f"Covariate {name!r} value {value} is not finite"
+            raise ValueError(msg)
+        if self.min is not None and value < self.min:
+            msg = f"Covariate {name!r} value {value} is below minimum {self.min}"
+            raise ValueError(msg)
+        if self.max is not None and value > self.max:
+            msg = f"Covariate {name!r} value {value} is above maximum {self.max}"
+            raise ValueError(msg)
+        return value
 
 
-class MinMaxStep(BaseModel):
-    """MinMaxScaler configuration."""
+class NumericCovariate(_Bounded):
+    """A real-valued covariate with optional bounds."""
 
-    model_config = ConfigDict(extra="forbid")
+    type: Literal[CovariateType.NUMERIC] = CovariateType.NUMERIC
+    default: float | None = None
 
-    name: Literal["minmax"]
-
-
-class WinsorizeStep(BaseModel):
-    """Winsorizer configuration."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    name: Literal["winsorize"]
-    clip_q: tuple[float, float] = (0.0, 1.0)
-    max_centroids: int = 1000
+    def encode(self, name: str, value: Any) -> np.ndarray:
+        value = self.resolve(name, value)
+        try:
+            v = float(value)
+        except (TypeError, ValueError) as exc:
+            msg = f"Cannot convert covariate {name!r} value {value!r} to float"
+            raise ValueError(msg) from exc
+        return np.array([self._check(name, v)])
 
 
-class QuantileStep(BaseModel):
-    """QuantileTransformer configuration."""
+class IntegerCovariate(_Bounded):
+    """An integer-valued covariate with optional bounds."""
 
-    model_config = ConfigDict(extra="forbid")
+    type: Literal[CovariateType.INTEGER] = CovariateType.INTEGER
+    default: int | None = None
 
-    name: Literal["quantile"]
-    max_centroids: int = 1000
-    target_distribution: TargetDistribution = TargetDistribution.UNIFORM
+    def encode(self, name: str, value: Any) -> np.ndarray:
+        value = self.resolve(name, value)
+        try:
+            v = float(value)
+        except (TypeError, ValueError) as exc:
+            msg = f"Cannot convert covariate {name!r} value {value!r} to a number"
+            raise ValueError(msg) from exc
+        if not v.is_integer():
+            msg = f"Covariate {name!r} value {value!r} is not an integer"
+            raise ValueError(msg)
+        return np.array([self._check(name, v)])
 
 
-NormalizerStep = Annotated[
-    StandardStep | MinMaxStep | WinsorizeStep | QuantileStep,
-    Field(discriminator="name"),
+class BooleanCovariate(_Covariate):
+    """A true/false covariate, encoded as 0/1."""
+
+    type: Literal[CovariateType.BOOLEAN] = CovariateType.BOOLEAN
+    default: bool | None = None
+
+    def encode(self, name: str, value: Any) -> np.ndarray:
+        value = self.resolve(name, value)
+        if not isinstance(value, bool | int | float) or value not in (0, 1):
+            msg = f"Covariate {name!r} value {value!r} is not a boolean"
+            raise ValueError(msg)
+        return np.array([float(value)])
+
+
+class CategoricalCovariate(_Covariate):
+    """A categorical covariate.
+
+    With ``values`` the category set is closed and each value is encoded as
+    its index (feed it to an ``onehot`` or ``ordinal`` step).  Without
+    ``values`` the vocabulary is open and each value is encoded as a stable
+    hash id (feed it to a ``hash`` step).
+    """
+
+    type: Literal[CovariateType.CATEGORICAL] = CovariateType.CATEGORICAL
+    values: list[str] | None = Field(default=None, min_length=1)
+    default: str | None = None
+
+    @model_validator(mode="after")
+    def _check_values(self) -> CategoricalCovariate:
+        if self.values is not None and len(set(self.values)) != len(self.values):
+            msg = f"Categorical values must be unique, got {self.values}"
+            raise ValueError(msg)
+        if self.default is not None and self.values is not None and self.default not in self.values:
+            msg = f"default {self.default!r} is not one of {self.values}"
+            raise ValueError(msg)
+        return self
+
+    def encode(self, name: str, value: Any) -> np.ndarray:
+        value = str(self.resolve(name, value))
+        if self.values is None:
+            return np.array([float(stable_id(value))])
+        try:
+            return np.array([float(self.values.index(value))])
+        except ValueError:
+            msg = (
+                f"Invalid value {value!r} for categorical covariate {name!r}; allowed {self.values}"
+            )
+            raise ValueError(msg) from None
+
+
+class VectorCovariate(_Covariate):
+    """A fixed-length real vector supplied by the client (e.g. an embedding)."""
+
+    type: Literal[CovariateType.VECTOR] = CovariateType.VECTOR
+    dim: int = Field(ge=1)
+    default: list[float] | None = None
+
+    @model_validator(mode="after")
+    def _check_default(self) -> VectorCovariate:
+        if self.default is not None and len(self.default) != self.dim:
+            msg = f"default has length {len(self.default)}, expected dim={self.dim}"
+            raise ValueError(msg)
+        return self
+
+    @property
+    def width(self) -> int:
+        return self.dim
+
+    def encode(self, name: str, value: Any) -> np.ndarray:
+        value = self.resolve(name, value)
+        try:
+            v = np.asarray(value, dtype=np.float64)
+        except (TypeError, ValueError) as exc:
+            msg = f"Covariate {name!r} must be a list of {self.dim} numbers"
+            raise ValueError(msg) from exc
+        if v.shape != (self.dim,):
+            msg = f"Covariate {name!r} must have length {self.dim}, got shape {v.shape}"
+            raise ValueError(msg)
+        if not np.all(np.isfinite(v)):
+            msg = f"Covariate {name!r} contains non-finite values"
+            raise ValueError(msg)
+        return v
+
+
+CovariateConfig = Annotated[
+    NumericCovariate | IntegerCovariate | BooleanCovariate | CategoricalCovariate | VectorCovariate,
+    Field(discriminator="type"),
 ]
 
 
-class NormalizationConfig(BaseModel):
-    """Normalization method configuration for a covariate.
+def stable_id(value: str) -> int:
+    """A process-independent 48-bit id for an open-vocabulary category (exact as a float)."""
+    return int.from_bytes(hashlib.sha256(value.encode("utf-8")).digest()[:6], "big")
 
-    The ``method`` field accepts three forms:
 
-    - A string shorthand (no params): ``"standard"``
-    - A single step with params: ``{"name": "winsorize", "clip_q": [0.05, 0.95]}``
-    - A pipeline chain (list of the above, order preserved):
-      ``[{"name": "winsorize", "clip_q": [0.05, 0.95]}, "standard"]``
+# ── Feature graph ─────────────────────────────────────────────────────
+
+
+class FeatureConfig(BaseModel):
+    """One node of the feature graph.
+
+    The node concatenates ``inputs`` (covariate or node names, in order) and
+    applies ``steps`` in sequence.  A step is a name (``"standard"``) or a
+    one-key mapping from name to parameters
+    (``{"winsorize": {"clip_q": [0.01, 0.99]}}``).
     """
 
-    method: Normalization | NormalizerStep | list[Normalization | NormalizerStep]
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    inputs: list[str] = Field(min_length=1)
+    steps: list[Step | dict[Step, dict[str, Any]]] = Field(default_factory=list)
 
     @model_validator(mode="after")
-    def check_pipeline_length(self) -> NormalizationConfig:
-        if isinstance(self.method, list) and len(self.method) < 2:
-            msg = "Pipeline must have at least 2 steps; use a single method instead"
+    def _check_steps(self) -> FeatureConfig:
+        for step in self.steps:
+            if isinstance(step, dict) and len(step) != 1:
+                msg = f"A step mapping must have exactly one key, got {sorted(step)}"
+                raise ValueError(msg)
+        return self
+
+    def parsed_steps(self) -> list[tuple[Step, dict[str, Any]]]:
+        """Steps as ``(name, params)`` pairs."""
+        return [
+            (Step(step), {}) if isinstance(step, str) else next(iter(step.items()))
+            for step in self.steps
+        ]
+
+
+# ── Treatments ────────────────────────────────────────────────────────
+
+
+class DiscreteTreatments(BaseModel):
+    """A fixed set of named arms."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    structure: Literal[TreatmentStructure.DISCRETE] = TreatmentStructure.DISCRETE
+    labels: list[str] = Field(min_length=2)
+
+    @model_validator(mode="after")
+    def _check_unique(self) -> DiscreteTreatments:
+        if len(set(self.labels)) != len(self.labels):
+            msg = f"Treatment labels must be unique, got {self.labels}"
             raise ValueError(msg)
         return self
 
 
-class HashingConfig(BaseModel):
-    """Configuration for feature hashing encoding.
+class FactorialTreatments(BaseModel):
+    """Combinations of factor levels (reserved: no model supports it yet)."""
 
-    Controls the output dimensionality of the hashing encoder.
-    """
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
-    model_config = ConfigDict(extra="forbid")
-
-    n_features_out: int = Field(default=32, ge=1)
-
-
-class CovariateConfig(BaseModel):
-    """Configuration for a single covariate."""
-
-    type: CovariateType
-    required: bool = False
-    description: str = ""
-    validation: NumericValidation | CategoricalValidation | None = None
-    normalization: NormalizationConfig | None = None
-    encoding: Encoding | None = None
-    hashing: HashingConfig | None = None
+    structure: Literal[TreatmentStructure.FACTORIAL] = TreatmentStructure.FACTORIAL
+    factors: dict[str, list[str]] = Field(min_length=1)
 
     @model_validator(mode="after")
-    def check_validation_type(self) -> CovariateConfig:
-        if self.validation is not None:
-            if self.type in (CovariateType.NUMERIC, CovariateType.INTEGER) and isinstance(
-                self.validation, CategoricalValidation
-            ):
-                msg = f"Categorical validation not allowed for {self.type} covariate"
+    def _check_levels(self) -> FactorialTreatments:
+        for name, levels in self.factors.items():
+            if len(levels) < 2:
+                msg = f"Factor {name!r} needs at least 2 levels"
                 raise ValueError(msg)
-            if self.type == CovariateType.CATEGORICAL and isinstance(
-                self.validation, NumericValidation
-            ):
-                msg = "Numeric validation not allowed for categorical covariate"
-                raise ValueError(msg)
-        if self.encoding is not None and self.type != CovariateType.CATEGORICAL:
-            msg = f"Encoding only applies to categorical covariates, got type={self.type}"
-            raise ValueError(msg)
-        if self.normalization is not None and self.type not in (
-            CovariateType.NUMERIC,
-            CovariateType.INTEGER,
-        ):
-            msg = f"Normalization only applies to numeric/integer covariates, got type={self.type}"
-            raise ValueError(msg)
-        if self.hashing is not None and self.encoding != Encoding.HASHING:
-            msg = "hashing config is only valid with encoding='hashing'"
+        return self
+
+
+class ContinuousTreatment(BaseModel):
+    """A real-valued treatment on ``[min, max]`` (reserved: no model supports it yet)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    structure: Literal[TreatmentStructure.CONTINUOUS] = TreatmentStructure.CONTINUOUS
+    min: float
+    max: float
+    name: str = "treatment"
+
+    @model_validator(mode="after")
+    def _check_range(self) -> ContinuousTreatment:
+        if self.min >= self.max:
+            msg = f"min ({self.min}) must be < max ({self.max})"
             raise ValueError(msg)
         return self
+
+
+def _treatment_structure(value: Any) -> str:
+    raw = value.get("structure", "discrete") if isinstance(value, dict) else value.structure
+    return str(raw)
+
+
+TreatmentConfig = Annotated[
+    Annotated[DiscreteTreatments, Tag("discrete")]
+    | Annotated[FactorialTreatments, Tag("factorial")]
+    | Annotated[ContinuousTreatment, Tag("continuous")],
+    Discriminator(_treatment_structure),
+]
+
+
+# ── Outcome, model, monitoring ────────────────────────────────────────
 
 
 class OutcomeConfig(BaseModel):
@@ -249,40 +410,6 @@ class BalancerConfig(BaseModel):
     params: dict[str, Any] = Field(default_factory=dict)
 
 
-class TreatmentConfig(BaseModel):
-    """Treatment configuration supporting discrete, factorial, and continuous structures."""
-
-    structure: TreatmentStructure = TreatmentStructure.DISCRETE
-    labels: list[str] | None = None
-    factors: dict[str, list[str]] | None = None
-    range: tuple[float, float] | None = None
-    name: str = "treatment"
-
-    @model_validator(mode="after")
-    def check_treatment_fields(self) -> TreatmentConfig:
-        match self.structure:
-            case TreatmentStructure.DISCRETE:
-                if not self.labels or len(self.labels) < 2:
-                    msg = "Discrete treatments require labels (at least 2)"
-                    raise ValueError(msg)
-            case TreatmentStructure.FACTORIAL:
-                if not self.factors or len(self.factors) < 1:
-                    msg = "Factorial treatments require at least one factor"
-                    raise ValueError(msg)
-                for fname, levels in self.factors.items():
-                    if len(levels) < 2:
-                        msg = f"Factor {fname!r} needs at least 2 levels"
-                        raise ValueError(msg)
-            case TreatmentStructure.CONTINUOUS:
-                if self.range is None:
-                    msg = "Continuous treatments require a (min, max) range"
-                    raise ValueError(msg)
-                if self.range[0] >= self.range[1]:
-                    msg = f"range min ({self.range[0]}) must be < max ({self.range[1]})"
-                    raise ValueError(msg)
-        return self
-
-
 class ExperimentMetadata(BaseModel):
     """Experiment metadata."""
 
@@ -313,20 +440,41 @@ class MonitoringConfig(BaseModel):
 
 
 class ExperimentConfig(BaseModel):
-    """Root experiment configuration."""
+    """Root experiment configuration.
+
+    The feature graph is built once during validation, so an unknown input,
+    a cycle, a width mismatch or a misplaced categorical is reported when the
+    config is loaded rather than at the first assignment.
+    """
 
     experiment: ExperimentMetadata
     covariates: dict[str, CovariateConfig]
+    features: dict[str, FeatureConfig] = Field(default_factory=dict)
+    output: str | list[str] | None = None
     treatments: TreatmentConfig
     outcome: OutcomeConfig | None = None
     model: ModelConfig
     balancer: BalancerConfig | None = None
     monitoring: MonitoringConfig | None = None
 
+    @model_validator(mode="after")
+    def _check(self) -> ExperimentConfig:
+        if not isinstance(self.treatments, DiscreteTreatments):
+            msg = (
+                f"{self.treatments.structure!s} treatments are reserved and not yet supported "
+                "by any model; use structure: discrete"
+            )
+            raise ValueError(msg)
+        if self.output is None and self.features:
+            msg = "`output` must name the feature node(s) that form the model input"
+            raise ValueError(msg)
+        from designate.preprocessing import build_graph
+
+        build_graph(self)
+        return self
+
     @property
     def treatment_labels(self) -> list[str]:
-        """Arm labels for models; only discrete treatment structures are supported."""
-        if self.treatments.structure != TreatmentStructure.DISCRETE or not self.treatments.labels:
-            msg = f"Models require discrete treatments, got {self.treatments.structure!s}"
-            raise ValueError(msg)
+        """Arm labels, in order."""
+        assert isinstance(self.treatments, DiscreteTreatments)
         return list(self.treatments.labels)

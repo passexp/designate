@@ -210,7 +210,7 @@ def test_winsorizer_serialization_to_dict(rng):
     assert "state" in data
 
     # Check values
-    assert data["version"] == "1.0"
+    assert data["version"] == "2"
     assert data["class"] == "Winsorizer"
     assert data["config"]["n_dim"] == winsorizer.n_dim
     assert data["config"]["clip_q"] == list(winsorizer.clip_q)

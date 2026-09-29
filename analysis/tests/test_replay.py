@@ -6,12 +6,11 @@ import numpy as np
 from analysis.data import ParticipantData
 from analysis.replay import ReplicationResult, run_replication
 from designate.config.schema import (
-    CovariateConfig,
-    CovariateType,
+    DiscreteTreatments,
     ExperimentConfig,
     ExperimentMetadata,
     ModelConfig,
-    TreatmentConfig,
+    NumericCovariate,
 )
 from designate.models import ModelType
 
@@ -20,8 +19,8 @@ def _ts_config() -> ExperimentConfig:
     """Thompson Sampling config for testing outcome-adaptive replay."""
     return ExperimentConfig(
         experiment=ExperimentMetadata(name="ts-test"),
-        covariates={"x": CovariateConfig(type=CovariateType.NUMERIC)},
-        treatments=TreatmentConfig(labels=["A", "B"]),
+        covariates={"x": NumericCovariate()},
+        treatments=DiscreteTreatments(labels=["A", "B"]),
         model=ModelConfig(
             type=ModelType.THOMPSON_SAMPLING,
             hyperparameters={
@@ -39,8 +38,8 @@ def _bwd_config() -> ExperimentConfig:
     """BWD config for testing assignment-time replay."""
     return ExperimentConfig(
         experiment=ExperimentMetadata(name="bwd-test"),
-        covariates={"x": CovariateConfig(type=CovariateType.NUMERIC)},
-        treatments=TreatmentConfig(labels=["A", "B"]),
+        covariates={"x": NumericCovariate()},
+        treatments=DiscreteTreatments(labels=["A", "B"]),
         model=ModelConfig(
             type=ModelType.BWD,
             seed=42,
@@ -52,8 +51,8 @@ def _fixed_config() -> ExperimentConfig:
     """Fixed probability config for testing static replay."""
     return ExperimentConfig(
         experiment=ExperimentMetadata(name="fixed-test"),
-        covariates={"x": CovariateConfig(type=CovariateType.NUMERIC)},
-        treatments=TreatmentConfig(labels=["A", "B"]),
+        covariates={"x": NumericCovariate()},
+        treatments=DiscreteTreatments(labels=["A", "B"]),
         model=ModelConfig(
             type=ModelType.FIXED_PROBABILITY,
         ),

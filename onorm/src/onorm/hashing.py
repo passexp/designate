@@ -1,14 +1,12 @@
 import hashlib
-import json
 import struct
-from typing import Any
 
 import numpy as np
 
-from .normalization_base import Normalizer
+from .normalization_base import StatelessTransform
 
 
-class FeatureHasher(Normalizer):
+class FeatureHasher(StatelessTransform):
     """
     Stateless feature hasher that maps categorical or mixed-type features to a
     fixed-dimensional numeric vector using the hashing trick.
@@ -60,7 +58,7 @@ class FeatureHasher(Normalizer):
 
     Notes
     -----
-    - ``partial_fit`` is a no-op since this normalizer is stateless.
+    - ``partial_fit`` only validates input; the hasher is stateless.
     - For categorical features, the hash key is ``(feature_index, int(value))``
       and the contribution is ±1. For numeric features, the hash key is
       ``feature_index`` and the contribution is ``±value``.
@@ -71,6 +69,8 @@ class FeatureHasher(Normalizer):
     Weinberger et al. (2009), "Feature Hashing for Large Scale Multitask Learning"
     """
 
+    _config_fields = ("n_dim", "n_features_out", "categorical", "seed")
+
     def __init__(
         self,
         n_dim: int,
@@ -80,8 +80,21 @@ class FeatureHasher(Normalizer):
     ) -> None:
         self.n_dim = n_dim
         self.n_features_out = n_features_out
-        self.categorical = set(categorical) if categorical is not None else set()
+        self.categorical = sorted(set(categorical)) if categorical is not None else []
         self.seed = seed
+        # Numeric features hash only their index, so their buckets are fixed.
+        self._numeric_buckets = {
+            i: self._hash_pair((i,)) for i in range(n_dim) if i not in self.categorical
+        }
+
+    @property
+    def n_out(self) -> int:
+        return self.n_features_out
+
+    def output_names(self, input_names: list[str], prefix: str = "") -> list[str]:
+        """``{input}#i`` for a single input, else ``hash#i``."""
+        stem = input_names[0] if len(input_names) == 1 else "hash"
+        return [f"{stem}#{i}" for i in range(self.n_features_out)]
 
     def _hash_pair(self, key: tuple[int, ...]) -> tuple[int, int]:
         """Hash a key to a (bucket, sign) pair.
@@ -104,16 +117,6 @@ class FeatureHasher(Normalizer):
         bucket = h % self.n_features_out
         sign = 1 if (h // self.n_features_out) % 2 == 0 else -1
         return bucket, sign
-
-    def partial_fit(self, x: np.ndarray) -> None:
-        """No-op: FeatureHasher is stateless and requires no training.
-
-        Parameters
-        ----------
-        x : np.ndarray
-            Ignored. Accepted for API compatibility.
-        """
-        self._validate_input(x)
 
     def transform(self, x: np.ndarray) -> np.ndarray:
         """Hash input features to a fixed-dimensional output vector.
@@ -139,65 +142,7 @@ class FeatureHasher(Normalizer):
                 out[bucket] += sign
             else:
                 # Numeric: hash feature_index, contribute ±value
-                bucket, sign = self._hash_pair((i,))
+                bucket, sign = self._numeric_buckets[i]
                 out[bucket] += sign * x[i]
 
         return out
-
-    def reset(self) -> None:
-        """No-op: FeatureHasher is stateless."""
-
-    def to_dict(self) -> dict[str, Any]:
-        """Serialize the hasher configuration to a dictionary.
-
-        Returns
-        -------
-        dict
-            Dictionary with JSON-serializable configuration. Since FeatureHasher
-            is stateless, only config is stored (no learned state).
-        """
-        return {
-            "version": "1.0",
-            "class": "FeatureHasher",
-            "config": {
-                "n_dim": self.n_dim,
-                "n_features_out": self.n_features_out,
-                "categorical": sorted(self.categorical),
-                "seed": self.seed,
-            },
-            "state": {},
-        }
-
-    @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "FeatureHasher":
-        """Deserialize a hasher from a dictionary.
-
-        Parameters
-        ----------
-        data : dict
-            Dictionary created by to_dict().
-
-        Returns
-        -------
-        FeatureHasher
-            Deserialized hasher instance.
-        """
-        if data.get("class") != "FeatureHasher":
-            raise ValueError(f"Cannot deserialize {data.get('class')} as FeatureHasher")
-
-        config = data["config"]
-        return cls(
-            n_dim=config["n_dim"],
-            n_features_out=config["n_features_out"],
-            categorical=config.get("categorical"),
-            seed=config.get("seed", 0),
-        )
-
-    def to_json(self) -> str:
-        """Serialize the hasher to a JSON string."""
-        return json.dumps(self.to_dict(), indent=2)
-
-    @classmethod
-    def from_json(cls, json_str: str) -> "FeatureHasher":
-        """Deserialize a hasher from a JSON string."""
-        return cls.from_dict(json.loads(json_str))

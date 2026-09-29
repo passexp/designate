@@ -6,25 +6,13 @@ import logging
 import threading
 from typing import Any
 
-from onorm.normalization_base import Normalizer
-
 from designate.config.schema import ExperimentConfig
 from designate.db.base import DatabaseBackend
 from designate.models.base import BaseModel
 from designate.models.serialization import deserialize_model
-from designate.preprocessing import (
-    build_encoders,
-    build_normalizers,
-    build_pipeline,
-    covariates_to_array,
-    get_feature_order,
-    get_normalizable_names,
-    normalize_covariates,
-    preprocess_covariates,
-)
+from designate.preprocessing import Preprocessor
 from designate.storage.base import StorageBackend
 from designate.types import AssignmentResult
-from onorm import Pipeline, normalizer_from_dict
 
 logger = logging.getLogger(__name__)
 
@@ -35,26 +23,19 @@ class AssignmentService:
     This service is **synchronous** — no threads, queues, or polling.
     The runner is responsible for any async orchestration around it.
 
-    If the experiment config includes normalization settings for any
-    covariates, the service maintains an onorm ``Pipeline`` that is
-    incrementally updated (``partial_fit_transform``) on each assignment.
-    The pipeline state is persisted alongside the model version in
-    storage.
+    The service owns the experiment's :class:`Preprocessor`, whose feature
+    graph learns incrementally from every assigned participant.  Its state
+    is restored once, from the first model version loaded, and then lives
+    here: later :meth:`load_model` calls swap only the model, so model
+    refreshes never discard accumulated statistics.  :meth:`save_preprocessor`
+    checkpoints it to storage.
 
     Thread-safety
     -------------
-    **Thread-safe.**  All mutable state (model, pipeline, normalizers, and
-    model version) is protected by an internal ``threading.Lock``.
-
-    * ``assign()`` acquires the lock for the full read → assign → persist
-      sequence, so concurrent calls from a ``ThreadPoolExecutor`` are safe
-      and duplicate assignments are prevented.
-    * ``load_model()`` swaps model and normalizer state atomically under
-      the same lock, so in-flight assignments always see a consistent set.
-    * ``save_normalizer()`` acquires the lock to snapshot a consistent
-      normalizer state, preventing torn reads during concurrent assigns.
-    * ``predict()`` acquires the lock to read a consistent model snapshot,
-      preventing torn reads during concurrent model swaps or assigns.
+    **Thread-safe.**  Model, preprocessor state and model version are
+    guarded by one ``threading.Lock``; ``assign()`` holds it for the whole
+    read → assign → persist sequence, so duplicate submissions cannot
+    double-assign.
 
     Args:
         config: Experiment configuration.
@@ -73,46 +54,18 @@ class AssignmentService:
         self._storage = storage
         self._model: BaseModel | None = None
         self._model_version: str | None = None
-        self._normalizable_names: list[str] = get_normalizable_names(config)
-        self._feature_order: list[str] = get_feature_order(config)
+        self._preprocessor = Preprocessor(config)
         self._lock = threading.Lock()
 
-        # Build cached encoders for categorical covariates (stateless, no persistence needed)
-        self._encoders = build_encoders(config)
-
-        # Try a single multi-dimensional pipeline first (all covariates share
-        # one method).  If that fails, fall back to per-covariate normalizers.
-        self._pipeline: Pipeline | None = None
-        self._normalizers: dict[str, Normalizer] | None = None
-        try:
-            self._pipeline = build_pipeline(config)
-        except ValueError:
-            normalizers = build_normalizers(config)
-            self._normalizers = normalizers if normalizers else None
-
     def load_model(self, version: str | None = None) -> None:
-        """Load a model from storage.
+        """Load a model version from storage (the latest if *version* is ``None``).
 
-        Also loads the normalizer pipeline state for that version if one
-        exists in storage.
-
-        Args:
-            version: Specific version to load.  If ``None``, loads the
-                latest version from storage.
+        On the first load, the preprocessor state saved with that version
+        (if any) is restored as well.
 
         Raises:
             KeyError: If the requested version does not exist.
             RuntimeError: If no model versions are available.
-
-        Note:
-            Storage reads and deserialization happen outside the internal
-            lock; only the final state swap is atomic.  If two concurrent
-            calls supply different versions, the last caller to acquire
-            the lock wins — which may not be the chronologically latest
-            version.  The ``AsyncOrchestrator`` serializes all load calls
-            behind its own ``asyncio.Lock`` to prevent this.  Direct
-            users of ``AssignmentService`` should ensure at most one
-            ``load_model()`` call is in flight at a time.
         """
         if version is None:
             version = self._storage.get_latest_version()
@@ -120,186 +73,85 @@ class AssignmentService:
                 msg = "No model versions available in storage"
                 raise RuntimeError(msg)
 
-        data = self._storage.load_model(version)
-        model = deserialize_model(data)
-
-        if not isinstance(model, BaseModel):
-            msg = f"Loaded object is not a BaseModel: {type(model)}"
-            raise TypeError(msg)
-
-        # Try to load persisted normalizer state
-        pipeline: Pipeline | None = self._pipeline
-        normalizers: dict[str, Normalizer] | None = self._normalizers
-        if self._normalizable_names:
+        model = deserialize_model(self._storage.load_model(version))
+        saved_state = None
+        if self._model is None:
             try:
-                norm_data = self._storage.load_normalizer(version)
-                blob = norm_data.decode()
-                # Persisted state is either a Pipeline JSON or a dict of
-                # per-covariate normalizers, distinguished by the top-level key.
-                import json
-
-                parsed = json.loads(blob)
-                if "normalizers" in parsed:
-                    normalizers = {
-                        name: normalizer_from_dict(state)
-                        for name, state in parsed["normalizers"].items()
-                    }
-                    pipeline = None
-                    logger.debug("Loaded per-covariate normalizers for version %s", version)
-                else:
-                    pipeline = Pipeline.from_json(blob)
-                    normalizers = None
-                    logger.debug("Loaded normalizer pipeline for version %s", version)
+                saved_state = self._storage.load_normalizer(version).decode()
             except KeyError:
-                # No persisted normalizer — start fresh
-                try:
-                    pipeline = build_pipeline(self._config)
-                    normalizers = None
-                except ValueError:
-                    norms = build_normalizers(self._config)
-                    normalizers = norms if norms else None
-                    pipeline = None
-                logger.debug("No persisted normalizer for version %s, using fresh", version)
+                logger.debug("No saved preprocessor state for version %s", version)
 
-        # Swap model and normalizer state atomically under the lock so
-        # in-flight assignments see a consistent set.
         with self._lock:
             self._model = model
             self._model_version = version
-            self._pipeline = pipeline
-            self._normalizers = normalizers
+            if saved_state is not None:
+                self._preprocessor.load_json(saved_state)
 
         logger.info("Loaded model version %s (%s)", version, type(model).__name__)
 
     def assign(self, participant_id: str, covariates: dict[str, Any]) -> AssignmentResult:
-        """Preprocess covariates, normalize, compute probabilities, sample treatment.
-
-        The result is persisted to the database via ``upsert_participant``.
-
-        Args:
-            participant_id: Unique participant identifier.
-            covariates: Raw covariate values.
-
-        Returns:
-            A typed assignment result (e.g. ``DiscreteAssignment``).
+        """Preprocess covariates, assign a treatment, and persist the result.
 
         Raises:
             RuntimeError: If no model is loaded.
+            ValueError: If the covariates fail validation.
         """
         if self._model is None:
             msg = "No model loaded — call load_model() first"
             raise RuntimeError(msg)
+        encoded = self._preprocessor.encode(covariates)
 
-        # Preprocess (validate + encode) — pure function, no shared state
-        processed = preprocess_covariates(covariates, self._config, encoders=self._encoders)
-
-        # Lock protects the mutable Pipeline and Model state from
-        # concurrent access when the runner dispatches assignments to
-        # a ThreadPoolExecutor.  The duplicate check must be inside the
-        # lock so the read→assign→persist sequence is atomic — otherwise
-        # two threads can both see existing=None and double-assign.
         with self._lock:
-            # Reject duplicate submissions — return existing assignment
-            existing = self._db.get_participant(participant_id, ["treatment", "model_version"])
+            existing = self._db.get_participant(participant_id, ["treatment"])
             if existing is not None and existing.get("treatment") is not None:
                 logger.info("Returning existing assignment for participant %s", participant_id)
                 return self._model.result_type.from_label(existing["treatment"])
 
-            # Normalize if pipeline or per-covariate normalizers are configured
-            normalize_covariates(
-                processed, self._pipeline, self._normalizers, self._normalizable_names
-            )
-
-            # Assignment-time models (BWD) advance their state here; the rest
-            # sample from compute_treatment_probs.
-            covariates_array = covariates_to_array(processed, self._feature_order)
-            result = self._model.assign_treatment(covariates_array)
-            assignment_probs = self._model.last_assignment_probs
-
-            # Persist inside the lock so the full read→assign→persist
-            # sequence is atomic, preventing duplicate assignments.
+            features = self._preprocessor.graph.partial_fit_transform(encoded)
+            result = self._model.assign_treatment(features)
             fields: dict[str, Any] = {
                 "raw_data": covariates,
-                "processed_data": processed,
+                "processed_data": self._preprocessor.as_dict(features),
                 "treatment": result.to_label(),
                 "model_version": self._model_version,
             }
-            if assignment_probs is not None:
-                fields["assignment_probs"] = assignment_probs
+            if self._model.last_assignment_probs is not None:
+                fields["assignment_probs"] = self._model.last_assignment_probs
             self._db.upsert_participant(participant_id, fields)
 
         logger.info("Assigned %s to participant %s", result, participant_id)
         return result
 
-    def save_normalizer(self, version: str | None = None) -> None:
-        """Persist the current normalizer state to storage.
-
-        Supports both single-pipeline and per-covariate normalizer modes.
-        Should be called after a batch of assignments to checkpoint the
-        normalizer alongside the current model version.
-
-        The lock is held while snapshotting normalizer state to prevent
-        torn reads from concurrent ``assign()`` or ``load_model()`` calls.
-        The actual storage write happens outside the lock since it only
-        touches the (unshared) storage backend.
-
-        Args:
-            version: Version to save under.  Defaults to the currently
-                loaded model version.
+    def save_preprocessor(self, version: str | None = None) -> None:
+        """Checkpoint the preprocessor state under *version* (default: the loaded one).
 
         Raises:
-            RuntimeError: If no model version is loaded and *version* is
-                not provided.
+            RuntimeError: If no version is loaded and none is given.
         """
         with self._lock:
             version = version or self._model_version
             if version is None:
-                msg = "No model loaded — cannot save normalizer"
+                msg = "No model loaded — cannot save preprocessor state"
                 raise RuntimeError(msg)
-            if self._pipeline is not None:
-                data = self._pipeline.to_json().encode()
-            elif self._normalizers is not None:
-                import json
-
-                data = json.dumps(
-                    {"normalizers": {name: n.to_dict() for name, n in self._normalizers.items()}}
-                ).encode()
-            else:
-                return
-
+            data = self._preprocessor.to_json().encode()
         self._storage.save_normalizer(version, data)
-        logger.info("Saved normalizer state for version %s", version)
+        logger.info("Saved preprocessor state for version %s", version)
 
-    def predict(self, processed_covariates: dict[str, float]) -> dict[str, float]:
-        """Compute treatment probabilities without assigning or persisting.
-
-        Unlike ``assign``, this does **not** update normalizer state, mutate
-        the model, or write to the database.  It is intended for read-only
-        inspection of the model's current behaviour.
-
-        The lock is acquired to ensure a consistent model snapshot is read,
-        preventing torn reads during concurrent ``load_model()`` or
-        ``assign()`` calls (some models mutate internal state on assign).
-
-        Args:
-            processed_covariates: Already-preprocessed covariate values
-                (output of ``preprocess_covariates``).
-
-        Returns:
-            Dictionary mapping treatment labels to probabilities.
-
-        Raises:
-            RuntimeError: If no model is loaded.
-        """
-        # Safe outside lock: _model transitions None→model, never back to None.
+    def predict(self, covariates: dict[str, Any]) -> dict[str, float]:
+        """Treatment probabilities for raw *covariates*, without assigning or learning."""
         if self._model is None:
             msg = "No model loaded — call load_model() first"
             raise RuntimeError(msg)
-        covariates_array = covariates_to_array(processed_covariates, self._feature_order)
+        encoded = self._preprocessor.encode(covariates)
         with self._lock:
-            return self._model.compute_treatment_probs(covariates_array)
+            return self._model.compute_treatment_probs(self._preprocessor.graph.transform(encoded))
 
     @property
     def model_version(self) -> str | None:
         """Currently loaded model version, or ``None``."""
         return self._model_version
+
+    @property
+    def feature_names(self) -> list[str]:
+        """Names of the model-input features."""
+        return self._preprocessor.feature_names
