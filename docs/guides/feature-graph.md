@@ -110,9 +110,13 @@ order listed. A node with no steps is a plain concatenation.
 A step is either a name or a one-key mapping from the name to its parameters:
 
 ```yaml
-steps: [standard]                                   # name only
-steps: [{winsorize: {clip_q: [0.05, 0.95]}}, standard]   # parameters, then a second step
+features:
+  age_z:    {inputs: [age],    steps: [standard]}      # name only
+  income_z: {inputs: [income], steps: [{winsorize: {clip_q: [0.05, 0.95]}}, standard]}
+output: [age_z, income_z]
 ```
+
+`income_z` winsorizes with parameters, then z-scores the clipped values.
 
 Steps within a node run in order, each on the previous step's output.
 

@@ -20,20 +20,32 @@ Or install standalone:
 pip install designate-runner
 ```
 
+## Run
+
+```bash
+DESIGNATE_CONFIG=experiment.yaml uvicorn runner.main:app --host 0.0.0.0 --port 8000
+```
+
+`runner/docker-compose.yml` runs the image with a DoltgreSQL database; copy
+`.env.example` to `.env` first.
+
 ## Endpoints
 
 | Method | Path | Description |
 |--------|------|-------------|
-| POST | `/submit-covariates` | Submit participant covariates, receive treatment assignment |
-| GET | `/get-treatment/{id}` | Look up assigned treatment |
-| POST | `/submit-response` | Record participant outcome |
-| POST | `/train` | Manually trigger model retrain |
-| GET | `/health` | Health check |
+| POST | `/assign` | Submit covariates and receive the treatment |
+| POST | `/submit-covariates` | Start an assignment in the background (202) |
+| GET | `/assign-treatment/{id}` | Wait for a background assignment and return the treatment |
+| GET | `/get-treatment/{id}` | Look up a stored treatment |
+| POST | `/submit-response` | Record a participant's response (204) |
+| POST | `/train` | Rebuild the model from all data and switch to it |
+| GET | `/health` | Readiness: 200 when the database answers and a model is loaded, else 503 |
 | GET | `/schema` | Experiment config as JSON |
-| GET | `/metrics` | Runner performance metrics |
+| GET | `/metrics` | In-process counters and timings |
 
 ## Documentation
 
-- [Deployment guide](https://design-ate.dev/guides/deployment/) — Infrastructure provisioning, pricing, Docker setup
-- [Config schema reference](https://design-ate.dev/reference/config-schema/) — Covariates, models, balancers
+- [REST API reference](https://design-ate.dev/reference/rest-api/) — Request and response bodies, status codes
+- [Deployment guide](https://design-ate.dev/guides/deployment/) — Docker setup and infrastructure
+- [Config schema reference](https://design-ate.dev/reference/config-schema/) — Covariates, feature graph, models, updates
 - [Environment variables](https://design-ate.dev/reference/environment-variables/) — Runtime configuration and defaults

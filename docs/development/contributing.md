@@ -87,12 +87,11 @@ API against the running container.
 **Requires Docker.**
 
 ```bash
-cd deployment_tests
-docker compose -f docker-compose.test.yml build
-docker compose -f docker-compose.test.yml up -d
-cd ..
 uv run pytest deployment_tests/ -v
 ```
+
+The fixtures in `deployment_tests/conftest.py` start and stop the containers
+with `docker compose`; the tests are skipped when Docker is not available.
 
 CI runs deployment tests on a schedule (every 3 days) and on manual dispatch. Run them locally before
 submitting changes to `runner/`, `deployment_tests/`, or any deployment
