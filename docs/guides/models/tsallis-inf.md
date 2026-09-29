@@ -4,7 +4,10 @@ Adversarial bandit algorithm using Follow-the-Regularized-Leader (FTRL) with Tsa
 
 **Registry key:** `tsallis_inf`
 
-**Update semantics:** `OUTCOME_TIME` — model state changes when outcomes arrive via `partial_fit()`. Training uses only responded units, replayed in assignment (`created_at`) order because importance weights are tied to the propensity in force at assignment time.
+**Base class:** `IncrementalModel` — state changes when outcomes arrive, via `partial_fit()`. A full
+retrain replays responded participants in assignment (`created_at`) order; an incremental update
+folds in the responses no version has used yet. Each update is weighted by the propensity logged at
+assignment time.
 
 ## When to Use
 
@@ -17,7 +20,7 @@ Adversarial bandit algorithm using Follow-the-Regularized-Leader (FTRL) with Tsa
 
 Tsallis-INF maintains cumulative importance-weighted losses for each treatment arm. On each assignment, it computes a probability distribution by solving a regularized optimization problem:
 
-1. **Accumulate losses:** For each arm $k$, track the cumulative importance-weighted loss $\hat{L}_{k,t} = \sum_{s=1}^{t} \frac{\ell_s}{p_{k,s}} \cdot \mathbb{1}[A_s = k]$, where $p_{k,s}$ is the *factual* logged propensity — the probability recorded in `assignment_probs` when the treatment was assigned. When a row has no recorded propensity (e.g. data predating that column) the probability is reconstructed from the model state reached at that point in the replay.
+1. **Accumulate losses:** For each arm $k$, track the cumulative importance-weighted loss $\hat{L}_{k,t} = \sum_{s=1}^{t} \frac{\ell_s}{p_{k,s}} \cdot \mathbb{1}[A_s = k]$, where $p_{k,s}$ is the *factual* logged propensity — the probability recorded in `assignment_probs` when the treatment was assigned. The assignment service always records it. An update whose propensity is missing or outside $(0, 1]$ raises `ValueError`.
 2. **Solve FTRL:** Minimize $\langle p, \hat{L}_t \rangle - \alpha_t \cdot H_{1/2}(p)$ where $H_{1/2}$ is the Tsallis-1/2 entropy
 3. **Assign:** Sample the next treatment from the resulting distribution
 
@@ -28,14 +31,16 @@ The learning rate follows Theorem 1 of Zimmert & Seldin (2021) for the importanc
 ## Configuration
 
 ```yaml
+treatments:
+  labels: [arm_a, arm_b, arm_c]
+
 model:
   type: tsallis_inf
   hyperparameters:
-    treatment_labels: ["arm_a", "arm_b", "arm_c"]  # Required via config
     outcome_mode: reward    # "reward" or "loss"
     outcome_min: 0          # For rescaling outcomes
     outcome_max: 100
-    seed: 42
+  seed: 42
 ```
 
 ### Outcome Mode
@@ -52,28 +57,26 @@ high-level `Experiment()` API via the `TsallisInf` spec, which carries `outcome_
 ```python
 import numpy as np
 from designate.models.tsallis_inf import TsallisInfModel
+from designate.types import Observation
 
 model = TsallisInfModel(
-    treatment_labels=["strategy_a", "strategy_b", "strategy_c"],
+    ["strategy_a", "strategy_b", "strategy_c"],
     outcome_mode="reward",
     outcome_min=0.0,
     outcome_max=100.0,
     seed=42,
 )
 
-# Train on initial data before querying probabilities
-model.train(covariates=np.empty((1, 0)), treatments=["strategy_a"], responses=[75.0])
-
-# Assignment (requires training first)
-probs = model.compute_treatment_probs(np.empty(0))
+# Assignment: uniform before any outcome
 result = model.assign_treatment(np.empty(0))
+label = result.to_label()
+propensity = model.last_assignment_probs[label]
 
-# Online update
+# Online update, weighted by the logged propensity
 model.partial_fit(
-    covariates=np.empty(0),
-    treatment="strategy_a",
-    response=75.0,
+    Observation(covariates=np.empty(0), treatment=label, response=75.0, propensity=propensity)
 )
+probs = model.compute_treatment_probs(np.empty(0))
 ```
 
 ## Hyperparameters
@@ -83,9 +86,11 @@ model.partial_fit(
 | `outcome_mode` | str | `"reward"` | Whether outcomes represent rewards (higher=better) or losses (lower=better) |
 | `outcome_min` | float | 0.0 | Minimum possible outcome (for rescaling to [0,1]) |
 | `outcome_max` | float | 1.0 | Maximum possible outcome (for rescaling to [0,1]) |
-| `seed` | int | None | Random seed for reproducible sampling |
 
-Passing `treatment_labels` fixes the arm set: an unrecognised treatment label raises `ValueError`, because mid-experiment arm additions invalidate the fixed-$K$ regret analysis. If labels are left unset they are discovered from the data, and a newly discovered arm enters with the current *minimum* cumulative loss so it does not immediately take near-maximal probability.
+The seed is set with `model.seed` in a config, or `seed=` in the Python API.
+
+The arm set is `treatments.labels`, fixed when the model is built: an update for any other label
+raises `ValueError`, because mid-experiment arm additions invalidate the fixed-$K$ regret analysis.
 
 !!! note "The learning rate advances per observed outcome, not per assignment"
 

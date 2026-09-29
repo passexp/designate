@@ -1,711 +1,451 @@
 # Internals
 
-How designate persists and coordinates state. This page covers the three
-internal layers: the **database** (participant records and checkpoints),
-**storage backends** (model artifacts and normalizer state), and the
-**service layer** that coordinates them.
+How designate persists and coordinates state: the **database** (participant
+records and model versions), **storage** (model blobs), **serialization**,
+**preprocessing** (the feature graph), and the **service layer** that ties them
+together. For the package-level picture, see [Architecture](architecture.md).
 
-## Database Schemas
+## Database
 
-Designate uses a relational database to persist participant records and model version checkpoints. Three backends are provided: **SQLite** (default, zero-config), **PostgreSQL** (production), and **DoltgreSQL** (production with Git-style versioning).
-
-All backends share a common `DatabaseBackend` base class and auto-create tables on first connection using `CREATE TABLE IF NOT EXISTS`. There is no migration system — schema changes are handled by adding columns with defaults or creating new tables.
+The database is the single authority for participants and for which model
+versions exist. One implementation, `DatabaseBackend`
+(`designate/src/designate/db/base.py`), holds all SQL; the backends differ only
+in how they connect, their parameter placeholder, their DDL column types and
+(for DoltgreSQL) how an upsert names its new values.
 
 Source files:
 
-- `designate/src/designate/db/__init__.py` — `connect_db` factory, lazy imports
-- `designate/src/designate/db/base.py` — abstract base, `Dialect`, predicates
-- `designate/src/designate/db/sqlite.py` — SQLite implementation
-- `designate/src/designate/db/postgres.py` — PostgreSQL implementation
-- `designate/src/designate/db/dolt.py` — DoltgreSQL implementation (extends PostgresBackend)
+- `designate/src/designate/db/__init__.py` — `connect_db`, lazy imports of the PostgreSQL and Dolt backends
+- `designate/src/designate/db/base.py` — `DatabaseBackend`, `ModelVersion`, `VersionKind`, `Predicate`, `ResponseAlreadyRecordedError`
+- `designate/src/designate/db/sqlite.py` — `SQLiteBackend`
+- `designate/src/designate/db/postgres.py` — `PostgresBackend` (psycopg 3)
+- `designate/src/designate/db/dolt.py` — `DoltBackend` (extends `PostgresBackend`)
 
-### Connecting to a Database
-
-Use `connect_db` to create a backend from a connection URL. It dispatches to the correct backend based on the URL scheme:
+### Connecting
 
 ```python
 from designate.db import connect_db
 
-# SQLite (local dev / testing)
-db = connect_db("sqlite:///path/to/experiment.db")
-db = connect_db("sqlite://")  # in-memory
-
-# PostgreSQL (production)
-db = connect_db("postgresql://user:pass@host:5432/designate")
-
-# DoltgreSQL (production with versioning)
-db = connect_db("dolt://user:pass@host:5432/designate")
+db = connect_db("sqlite:///experiment.db")      # relative to the working directory
+db = connect_db("sqlite:////var/lib/exp.db")    # absolute path
+db = connect_db("sqlite://")                    # in memory
+# connect_db("postgresql://user:pass@host:5432/designate")  -> PostgresBackend
+# connect_db("dolt://user:pass@host:5432/designate")        -> DoltBackend
 ```
 
-| URL scheme | Backend | Notes |
-|------------|---------|-------|
-| `sqlite://` | `SQLiteBackend` | Empty path gives `:memory:` |
-| `postgresql://` or `postgres://` | `PostgresBackend` | Standard Postgres |
-| `dolt://` | `DoltBackend` | Prefix replaced with `postgresql://` for psycopg |
+| URL | Backend | Notes |
+|-----|---------|-------|
+| `sqlite:///<path>`, `sqlite:////<abs path>`, `sqlite://` | `SQLiteBackend` | Three slashes relative, four absolute; empty or `:memory:` is in memory |
+| `postgresql://…`, `postgres://…` | `PostgresBackend` | Needs `designate-core[postgres]` |
+| `dolt://…` | `DoltBackend` | Prefix rewritten to `postgresql://`; needs `designate-core[dolt]` |
 
-### Tables
+Constructing a backend creates the tables and indexes (`CREATE … IF NOT
+EXISTS`) and then checks that `participants.trained_version` and
+`model_versions.n_responses` exist. A database created by an older version of
+designate fails that check with `RuntimeError`; there is no migration, so start
+from a new database.
 
-#### `participants`
+### Storage conventions
 
-Stores one row per participant. Written by `AssignmentService` on treatment assignment and updated when a response is recorded.
+These hold in every backend:
 
-| Column | SQLite Type | PostgreSQL Type | Description |
-|--------|------------|-----------------|-------------|
-| `participant_id` | `TEXT PRIMARY KEY` | `TEXT PRIMARY KEY` | Unique participant identifier |
-| `raw_data` | `TEXT` | `JSONB` | Original covariate values as submitted |
-| `processed_data` | `TEXT` | `JSONB` | Covariates after validation, encoding, and normalization |
-| `treatment` | `TEXT` | `TEXT` | Assigned treatment label |
-| `assignment_probs` | `TEXT` | `JSONB` | Treatment probability distribution at assignment time |
-| `model_version` | `TEXT` | `TEXT` | Model version used for this assignment |
-| `response` | `TEXT` | `TEXT` | Participant outcome (nullable until response is recorded) |
-| `created_at` | `TEXT` (ISO 8601) | `TIMESTAMPTZ` | Assignment timestamp (auto-populated) |
-| `response_time` | `TEXT` (ISO 8601) | `TIMESTAMPTZ` | When the response was recorded (nullable) |
+- **Timestamps** are integer UTC microseconds since the epoch, taken from the
+  server process's clock (`designate.db.base.now()`). Callers read and write
+  timezone-aware `datetime` objects; a naive `datetime` is rejected.
+- **JSON columns** (`raw_data`, `processed_data`, `assignment_probs`,
+  `response`, `model_versions.preprocessor`) are `TEXT` holding JSON.
+- **`trained_version`** names the first model version whose training included
+  the participant's response; `NULL` means no version has used it yet.
 
-**Indexes:**
+### `participants`
 
-- `idx_participants_created_at` on `created_at`
-- `idx_participants_response_time` on `response_time`
+One row per participant, written by `AssignmentService.assign` and updated by
+`record_response`.
 
-Both timestamp indexes support the predicate-based queries used by `MonitorService` and `ModelUpdateService` to efficiently partition training data by time.
+| Column | SQLite | PostgreSQL / Dolt | Content |
+|--------|--------|-------------------|---------|
+| `participant_id` | `TEXT PRIMARY KEY` | `TEXT PRIMARY KEY` | Participant identifier |
+| `raw_data` | `TEXT` | `TEXT` | Covariates as submitted (JSON) |
+| `processed_data` | `TEXT` | `TEXT` | Model input as a feature-name → value object (JSON) |
+| `treatment` | `TEXT` | `TEXT` | Assignment label |
+| `assignment_probs` | `TEXT` | `TEXT` | The model's probabilities at assignment, keyed by label (JSON) |
+| `model_version` | `TEXT` | `TEXT` | Version that made the assignment |
+| `response` | `TEXT` | `TEXT` | Response (JSON), `NULL` until recorded |
+| `created_at` | `INTEGER NOT NULL` | `BIGINT NOT NULL` | Insert time, µs |
+| `response_time` | `INTEGER` | `BIGINT` | Time the response was recorded, µs |
+| `trained_version` | `TEXT` | `TEXT` | First version that learned from the response |
 
-#### `model_checkpoints`
+Indexes: `idx_participants_created_at` (`created_at`),
+`idx_participants_trained` (`trained_version`).
 
-Tracks when model versions were trained. Used by `MonitorService` to determine how many new responses have arrived since the last training run, and by `ModelUpdateService` to scope incremental updates.
+### `model_versions`
 
-| Column | SQLite Type | PostgreSQL Type | Description |
-|--------|------------|-----------------|-------------|
-| `id` | `INTEGER PRIMARY KEY AUTOINCREMENT` | `SERIAL PRIMARY KEY` | Auto-incrementing row ID |
-| `version_time` | `TEXT NOT NULL` | `TIMESTAMPTZ NOT NULL UNIQUE` | Timestamp when the model version was trained |
+One row per model version. A version exists exactly when it has a row here.
 
-**Indexes:**
+| Column | SQLite | PostgreSQL / Dolt | Content |
+|--------|--------|-------------------|---------|
+| `version` | `TEXT PRIMARY KEY` | `TEXT PRIMARY KEY` | Version string, also the storage key |
+| `version_time` | `INTEGER NOT NULL` | `BIGINT NOT NULL` | Creation time, µs |
+| `kind` | `TEXT NOT NULL` | `TEXT NOT NULL` | `initial`, `full` or `incremental` |
+| `n_responses` | `INTEGER NOT NULL` | `BIGINT NOT NULL` | Responses the model had learned from |
+| `preprocessor` | `TEXT` | `TEXT` | JSON of the feature graph's state, or `NULL` |
 
-- `idx_model_checkpoints_version_time` on `version_time`
+Index: `idx_model_versions_time` (`version_time`). Rows are read back as
+`ModelVersion(version, version_time, kind, n_responses, preprocessor)`.
 
-### Dialect Abstraction
+### API
 
-The `Dialect` dataclass encapsulates the SQL differences between SQLite and PostgreSQL so that all query logic in `DatabaseBackend` is backend-agnostic.
+| Method | Behaviour |
+|--------|-----------|
+| `upsert_participant(pid, fields)` | Insert or update, writing only the given columns; `created_at` is set to now on insert unless given |
+| `get_participant(pid, fields)` | Selected columns as a dict, or `None` |
+| `query_participants(fields, where=(), order_by=None)` | Rows matching every `Predicate`, decoded; `order_by` adds `participant_id` as a tie-breaker |
+| `count_participants(where=())` | Row count matching every `Predicate` |
+| `record_response(pid, response)` | Sets `response` and `response_time = now()` only if the participant has a treatment and no response; returns the time. `KeyError` if absent or unassigned, `ResponseAlreadyRecordedError` if a response exists, `ValueError` for `None` |
+| `insert_version(version, trained_participants=())` | Inserts the `model_versions` row and sets `trained_version` on the listed participants whose `trained_version` is `NULL`, in one transaction |
+| `set_preprocessor(version, json)` | Replaces a version's preprocessor snapshot |
+| `latest_version(kinds=None)` | Newest row by `version_time` (then `version`), optionally restricted to kinds |
+| `get_version(version)` | The row; `KeyError` if absent |
+| `list_versions()` | All rows, oldest first |
+| `health_check()` | `True` if `SELECT 1` succeeds |
+| `close()` | Closes the connection |
+
+`Predicate` names the only filters:
+
+| Predicate | SQL |
+|-----------|-----|
+| `ASSIGNED` | `treatment IS NOT NULL` |
+| `RESPONDED` | `response IS NOT NULL` |
+| `UNTRAINED` | `trained_version IS NULL` |
+
+Column names passed as `fields` or `order_by` are checked against the
+participants columns before they are interpolated into SQL.
+
+### Concurrency
+
+Each backend holds one connection behind a re-entrant lock, so a backend
+instance can be shared by threads (the runner's thread pool, FastAPI's thread
+pool). Writes run in a transaction that commits on success and rolls back on
+error. `PostgresBackend` uses an autocommit connection and wraps writes in
+`connection.transaction()`. Several processes can share a PostgreSQL or
+DoltgreSQL database; `record_response`'s conditional `UPDATE` makes a second
+response for the same participant fail regardless of which process sends it.
+
+### Implementing a backend
+
+Subclass `DatabaseBackend` and set:
+
+- `_connect()` — return a DB-API connection;
+- `placeholder` — the parameter marker (`"?"` or `"%s"`); SQL is written with
+  `?` and translated;
+- `_ddl` — `CREATE TABLE/INDEX IF NOT EXISTS` statements matching the columns above;
+- `use_excluded` — `False` if the database lacks the `EXCLUDED` pseudo-table
+  in `ON CONFLICT … DO UPDATE`;
+- optionally `_transaction()` (a context manager) and `_after_version(version)`
+  (runs after a version is committed).
+
+Everything else is inherited.
+
+### DoltgreSQL backend
+
+[DoltgreSQL](https://github.com/dolthub/doltgresql) is Dolt's
+PostgreSQL-compatible server. `DoltBackend` is a `PostgresBackend` with the
+same DDL, plus:
+
+- `use_excluded = False`: upserts repeat the new values as parameters instead
+  of using `EXCLUDED`;
+- `DoltBackend(conninfo, *, commit_on_version=True)`: after every
+  `insert_version` it runs `dolt_commit('-Am', 'Model version <version> (<kind>)')`,
+  so each model version is a commit of both tables;
+- time travel: `query_participants_as_of(ref, fields, *, order_by=None)`
+  returns decoded dicts like `query_participants`;
+  `count_participants_as_of(ref, group_by)` returns `(value, count)` tuples
+  (JSON columns cannot be grouped);
+- history: `dolt_commit(message)` (returns the hash), `dolt_log(limit=10)`
+  (`hash`, `committer`, `message`, `date`), `dolt_diff(from_ref, to_ref, table)`
+  for `participants` or `model_versions`;
+- `server_version()` → `{"dolt": …, "postgres": …}`.
+
+Because timestamps are integer columns, DoltgreSQL's second-precision
+`TIMESTAMPTZ` plays no role. The runner image sets `PSYCOPG_IMPL=python` and
+installs `libpq5`, using psycopg's pure-Python implementation.
+
+The analysis package builds on these methods; see
+[Time-Travel Snapshots](../guides/analysis/time-travel.md).
+
+## Storage
+
+Storage holds serialized model blobs keyed by version string, and nothing
+else. Which versions exist, which is current, and the preprocessor state are
+in the database.
+
+Source files:
+
+- `designate/src/designate/storage/base.py` — `StorageBackend`
+- `designate/src/designate/storage/filesystem.py` — `FilesystemStorage`
+- `designate/src/designate/storage/memory.py` — `MemoryStorage`
 
 ```python
-@dataclass(frozen=True, slots=True)
-class Dialect:
-    placeholder: str             # "?" (SQLite) or "%s" (Postgres)
-    json_placeholder: str        # "?" (SQLite) or "%s::jsonb" (Postgres)
-    serialize_datetime: bool     # True (SQLite: ISO strings) or False (Postgres: native)
-    deserialize_json: bool       # True (SQLite: json.loads) or False (Postgres: auto)
-    deserialize_datetime: bool   # True (SQLite: fromisoformat) or False (Postgres: native)
-    row_key_access: bool         # True (SQLite Row) or False (Postgres tuple)
-    use_excluded: bool = True    # False for DoltgreSQL (no EXCLUDED pseudotable)
+class StorageBackend(ABC):
+    def save_model(self, version: str, data: bytes) -> None: ...  # atomic
+    def load_model(self, version: str) -> bytes: ...              # KeyError if absent
 ```
 
-| Concern | SQLite | PostgreSQL |
-|---------|--------|------------|
-| Parameter placeholders | `?` | `%s` |
-| JSON columns | Stored as `TEXT`, serialized/deserialized with `json.dumps`/`json.loads` | Stored as `JSONB`, cast via `%s::jsonb`, auto-deserialized by psycopg |
-| Timestamps | Stored as ISO 8601 `TEXT`, parsed with `datetime.fromisoformat` | Native `TIMESTAMPTZ`, returned as `datetime` objects |
-| Row access | Key-based via `sqlite3.Row` factory | Positional (tuple index) |
-| Autocommit | Explicit `conn.commit()` after each write | Enabled by default via `psycopg.connect(autocommit=True)` |
+`FilesystemStorage(root_dir)` creates `root_dir` and stores each blob as
+`<root_dir>/<version>/model.bin`. `save_model` writes a temporary file in the
+version directory and renames it into place with `os.replace`, so a reader
+never sees a partial blob. `MemoryStorage()` keeps blobs in a dict (tests,
+notebooks, the `Experiment` API).
 
-### Predicate System
+A new version's blob is written before its database row. If the process stops
+between the two, the blob is an orphan: no row names it, so it is never
+loaded.
 
-Queries use a named `Predicate` enum rather than raw SQL fragments. This prevents SQL injection while keeping the query API expressive.
+A new backend (S3, GCS, …) implements the two methods with the same contract:
+`save_model` must be atomic for readers, and `load_model` must raise
+`KeyError` for an unknown version.
 
-```python
-class Predicate(StrEnum):
-    RESPONSE_IS_NOT_NULL = "response_is_not_null"
-    RESPONSE_TIME_BEFORE = "response_time_before"
-    RESPONSE_TIME_AFTER  = "response_time_after"
-    CREATED_BEFORE       = "created_before"
-    CREATED_AFTER        = "created_after"
+## Serialization
+
+### Models
+
+A stored model is the UTF-8 JSON of `BaseModel.to_dict()`
+(`serialize_model` / `deserialize_model` in
+`designate/src/designate/models/serialization.py`):
+
+| Key | Content |
+|-----|---------|
+| `format_version` | `2`; any other value is rejected |
+| `class` | Class name, resolved through the model registry |
+| `init` | Constructor arguments: `treatment_labels`, `seed`, every hyperparameter, and `D` for covariate models |
+| `state` | The model's `_get_state()` |
+| `rng_state` | The numpy `Generator` state |
+| `trained_at`, `n_training_samples` | `ModelMetadata` |
+
+Models with non-JSON state (`JoblibMixin`) store a base64 joblib payload
+inside `state`, so there is one format. See
+[Custom Models](custom-models.md#serialization).
+
+### Preprocessor
+
+The feature graph's state is the JSON of `onorm.Graph.to_dict()`, stored in
+`model_versions.preprocessor`. It contains the graph's inputs, their feature
+names, every node's inputs and transform, and the output:
+
+```json
+{
+  "version": "2",
+  "class": "Graph",
+  "inputs": {"age": 1, "country": 1},
+  "input_names": {"age": ["age"], "country": ["country"]},
+  "nodes": {
+    "age_s": {"inputs": ["age"], "transform": {"version": "2", "class": "StandardScaler",
+              "config": {"n_dim": 1, "with_mean": true, "with_std": true, "ddof": 1},
+              "state": {"n": 12, "mean": {"ndarray": "<base64>", "shape": [1]}, "M": {"ndarray": "<base64>", "shape": [1]}}}},
+    "country_oh": {"inputs": ["country"], "transform": {"version": "2", "class": "OneHotEncoder",
+                   "config": {"n_categories": 2, "categories": ["DE", "FR"]}, "state": {}}}
+  },
+  "output": ["age_s", "country_oh"]
+}
 ```
 
-Predicates are passed as a dict to `query_participants` and `count_participants`:
+Each transform is `{"version": "2", "class", "config", "state"}`; numpy arrays
+in `state` are `{"ndarray": <base64 float64 bytes>, "shape": [...]}`.
+`onorm.normalizer_from_dict` restores any transform by class name.
+`Preprocessor.load_json` rejects a snapshot whose output feature names differ
+from the current config's graph.
 
-```python
-# Count participants with responses since the last checkpoint
-count = db.count_participants(where={
-    Predicate.RESPONSE_IS_NOT_NULL: True,
-    Predicate.RESPONSE_TIME_AFTER: last_checkpoint,
-})
-```
+## Preprocessing
 
-Internally, `_build_where` maps each predicate to its SQL clause:
+`designate/src/designate/preprocessing.py` turns raw covariates into the model
+input:
 
-| Predicate | SQL Fragment |
-|-----------|-------------|
-| `RESPONSE_IS_NOT_NULL` | `response IS NOT NULL` |
-| `RESPONSE_TIME_BEFORE` | `response_time < ?` |
-| `RESPONSE_TIME_AFTER` | `response_time > ?` |
-| `CREATED_BEFORE` | `created_at < ?` |
-| `CREATED_AFTER` | `created_at > ?` |
+- `build_graph(config)` compiles the config's `features` / `output` (or the
+  [default graph](../reference/config-schema.md#default-graph)) to an
+  `onorm.Graph`. `ExperimentConfig` calls it during validation, so graph
+  errors surface when the config is loaded.
+- `Preprocessor(config)` owns the graph. `encode(raw)` validates each
+  covariate against its schema and encodes it as a float vector (defaults
+  applied); `partial_fit_transform(raw)` updates every node and returns the
+  model input; `transform(raw)` returns it without learning; `feature_names`
+  lists the output names; `as_dict(x)` labels a vector for `processed_data`;
+  `to_json()` / `load_json()` serialize the graph.
+- `features_to_array(processed, feature_names)` turns a stored
+  `processed_data` object back into a vector in feature order.
 
-### Column Validation
+The graph evaluates nodes in dependency order and fits each transform on its
+parents' transformed values. Its memory is constant in the number of
+participants.
 
-All user-provided column names are validated against a whitelist (`VALID_COLUMNS`) before being interpolated into SQL. This is a defense-in-depth measure since column names cannot use parameterized placeholders.
+### State lifecycle
 
-```python
-VALID_COLUMNS = frozenset({
-    "participant_id", "raw_data", "processed_data", "treatment",
-    "assignment_probs", "model_version", "response", "created_at",
-    "response_time",
-})
-```
+The `AssignmentService` owns the live preprocessor:
 
-JSON-typed columns (`raw_data`, `processed_data`, `assignment_probs`) are tracked separately in `JSON_COLUMNS` so the upsert logic knows to use `json_placeholder` and `json.dumps` for those values.
+1. On the first `load_model`, the preprocessor state stored with that version
+   (if any) is restored.
+2. Every assignment updates it (`partial_fit_transform`) under the service's
+   lock.
+3. Later `load_model` calls swap only the model; the live state is never
+   replaced by an older snapshot.
+4. Every new version records a snapshot taken when the update starts
+   (`preprocessor_state()`), and `save_preprocessor()` overwrites the loaded
+   version's snapshot with the current state; the runner calls it on shutdown.
 
-### Thread Safety
+`processed_data` stores each participant's model input as it was computed at
+assignment time, so rebuilding a model from the database reuses exactly the
+vectors that were assigned on, whatever the preprocessor has learned since.
 
-- **SQLite**: Uses thread-local storage (`threading.local()`) to give each thread its own `sqlite3.Connection`. Tables are initialized per-connection via `executescript`. This is necessary because the runner dispatches assignments to a `ThreadPoolExecutor`.
+## Service Layer
 
-- **PostgreSQL**: Uses a single `psycopg.connect()` connection with autocommit mode. psycopg v3 connections are thread-safe in autocommit mode since each `execute` call is an independent transaction.
+The three services in `designate.services` are synchronous. The runner's
+`AsyncOrchestrator` wraps them for deployment; the `Experiment` API calls them
+directly.
 
-### Data Flow Through the Database
+| Service | Thread-safe | Mechanism |
+|---------|-------------|-----------|
+| `AssignmentService` | Yes | One `threading.Lock` guards the model, the preprocessor and the loaded version; `assign` holds it for read → assign → persist |
+| `MonitorService` | Yes | Reads the database only |
+| `ModelUpdateService` | No | The caller serializes updates (the orchestrator holds an `asyncio.Lock`) |
+
+Source files:
+
+- `designate/src/designate/services/assignment.py` — `AssignmentService`
+- `designate/src/designate/services/model_update.py` — `ModelUpdateService`
+- `designate/src/designate/services/monitor.py` — `MonitorService`, `MonitorAction`
+- `runner/src/runner/orchestration.py` — `AsyncOrchestrator`
+
+### AssignmentService
+
+`AssignmentService(config, db, storage)`
+
+- `load_model(version=None)` — reads the version's row (the latest if
+  `None`; `RuntimeError` if there are none, `KeyError` for an unknown
+  version), deserializes its blob and swaps it in. For an
+  `AssignmentTimeModel`, it first passes the assigned participants beyond the
+  model's `metadata.n_training_samples` (in `created_at` order) to
+  `model.absorb`, so a version built before a retrain finished or before a
+  restart includes the assignments made since.
+- `assign(participant_id, covariates)` — encodes the covariates (raising
+  `ValueError` before taking the lock), then under the lock: returns the
+  stored treatment if the participant already has one; otherwise updates the
+  preprocessor, calls `model.assign_treatment`, and upserts `raw_data`,
+  `processed_data`, `treatment`, `model_version` and (when the model set
+  `last_assignment_probs`) `assignment_probs`.
+- `predict(covariates)` — `compute_treatment_probs` on
+  `preprocessor.transform(...)`; no state changes, nothing written.
+- `preprocessor_state()`, `save_preprocessor()`, `model_version`,
+  `feature_names`.
+
+### ModelUpdateService
+
+`ModelUpdateService(config, db, storage)` creates versions. Every version is
+committed the same way: the blob is written to storage, then
+`insert_version` records the row and stamps `trained_version` on the
+participants whose responses it used for the first time, in one transaction.
+The row is the commit point.
+
+Version strings are `v` + the UTC creation time as `%Y%m%dT%H%M%S%f`
+(`v20260929T120000123456`).
+
+- `ensure_initial_model(preprocessor=None)` — if no version exists, records
+  `build_model(config)` at its prior as kind `initial` with `n_responses = 0`;
+  returns the latest version.
+- `train(preprocessor=None)` — builds a fresh model and rebuilds it by base
+  type: `StaticModel` uses no data; `AssignmentTimeModel.replay` receives
+  every assigned participant; `OutcomeModel.train` receives every responded
+  participant (`RuntimeError` if there are none). Rows are ordered by
+  `created_at`. Records kind `full`; `n_responses` is the number of responded
+  rows used.
+- `incremental_update(preprocessor=None)` — loads the latest version. A
+  `StaticModel` keeps it (the current version is returned); a model that is
+  not an `IncrementalModel` is rebuilt with `train`. Otherwise every responded
+  participant with `trained_version IS NULL` is passed to `partial_fit` in
+  `created_at` order (`RuntimeError` if there are none), and the result is
+  recorded as kind `incremental` with `n_responses` = previous + new.
+
+Errors propagate to the caller; nothing falls back silently.
+
+Observations are built from stored rows: `covariates` from `processed_data`
+via the current feature names, `treatment`, `response`, and `propensity` =
+`assignment_probs[treatment]` when that is a number in `(0, 1]`, else `None`.
+
+### MonitorService
+
+`MonitorService(config, db).check_thresholds()` returns a `MonitorAction`:
+
+1. `NONE` for a `StaticModel`.
+2. `FULL_RETRAIN` if the number of responded participants minus the
+   `n_responses` of the latest `full` or `initial` version is at least
+   `updates.retrain_every`.
+3. `INCREMENTAL_UPDATE` if at least `updates.incremental_every` responded
+   participants have `trained_version IS NULL`.
+4. `NONE` otherwise.
+
+The counters are independent: an incremental update stamps
+`trained_version` (resetting the second count) but does not change the first,
+which only a full rebuild resets.
+
+### Update flow
 
 ```mermaid
 sequenceDiagram
     participant API as Runner API
     participant AS as AssignmentService
     participant DB as Database
+    participant ST as Storage
     participant MS as MonitorService
     participant MU as ModelUpdateService
 
-    API->>AS: assign(participant_id, covariates)
-    AS->>DB: upsert_participant(id, raw_data, processed_data, treatment, model_version)
-
-    API->>DB: upsert_participant(id, response, response_time)
-    Note over DB: Response recorded
-
-    MS->>DB: count_participants(RESPONSE_IS_NOT_NULL, RESPONSE_TIME_AFTER)
-    MS-->>API: MonitorAction.BATCH_UPDATE
-
-    MU->>DB: query_participants(RESPONSE_TIME_AFTER checkpoint)
-    MU->>DB: insert_checkpoint(version_time)
+    API->>AS: assign(pid, covariates)
+    AS->>DB: upsert_participant(raw_data, processed_data, treatment, assignment_probs, model_version)
+    API->>DB: record_response(pid, response)  [response_time = now]
+    MS->>DB: count_participants(RESPONDED), latest_version(full|initial)
+    MS->>DB: count_participants(RESPONDED, UNTRAINED)
+    MS-->>API: INCREMENTAL_UPDATE
+    MU->>DB: latest_version()
+    MU->>ST: load_model(latest)
+    MU->>DB: query_participants(RESPONDED, UNTRAINED)
+    MU->>ST: save_model(new version, blob)
+    MU->>DB: insert_version(row) + stamp trained_version  [one transaction]
+    AS->>DB: get_version(new)
+    AS->>ST: load_model(new)
 ```
 
-### Implementing a New Backend
-
-To add a new database backend (e.g., DynamoDB, CockroachDB):
-
-1. Subclass `DatabaseBackend` in a new module under `designate/src/designate/db/`.
-2. Define a `Dialect` instance describing how your backend handles placeholders, JSON, datetimes, and row access.
-3. Set `_dialect` and `_conn` in `__init__`.
-4. Write `_INIT_SQL` for your backend's DDL (matching the column names and semantics above).
-5. Implement `health_check()`.
-6. Override `_commit()` if your backend uses autocommit.
-
-The base class provides all CRUD and query logic — you only need to handle connection management and dialect configuration.
-
-### DoltgreSQL Backend
-
-[DoltgreSQL](https://github.com/dolthub/doltgresql) is Dolt's Postgres-compatible server. It speaks the Postgres wire protocol, so `DoltBackend` inherits all CRUD, dialect, and health-check behavior from `PostgresBackend` — same DDL, same `psycopg` driver, same SQL syntax.
-
-```
-DatabaseBackend (ABC)
-├── SQLiteBackend          — local dev, in-memory testing
-├── PostgresBackend        — vanilla Postgres production
-│   └── DoltBackend        — DoltgreSQL: Postgres + Git-style versioning
-```
-
-#### URL Convention
-
-Use the `dolt://` URL prefix to signal DoltgreSQL:
-
-```
-DATABASE_URL=dolt://postgres:password@doltgresql:5432/designate
-```
-
-The runner (and analysis package) strip the `dolt://` prefix and replace it with `postgresql://` for `psycopg`, while instantiating `DoltBackend` instead of `PostgresBackend`.
-
-#### Versioning Methods
-
-`DoltBackend` adds five methods beyond the standard `DatabaseBackend` interface:
-
-**Versioning:**
-
-- **`dolt_commit(message)`** — Creates a Dolt commit snapshotting all current changes. Returns the commit hash.
-- **`dolt_log(limit=10)`** — Returns recent commit history as a list of dicts with `hash`, `committer`, `message`, and `date`.
-- **`dolt_diff(from_ref, to_ref, table="participants")`** — Returns row-level diffs between two refs (commit hashes, branches, or tags).
-
-**Time-travel queries:**
-
-- **`query_participants_as_of(ref, fields, *, order_by=None)`** — Query the participants table as it existed at a specific Dolt ref (commit hash, branch, tag, or relative ref like `"main~3"`). Returns a list of tuples.
-- **`count_participants_as_of(ref, group_by)`** — Count participants grouped by a field at a specific Dolt ref. Returns a list of `(value, count)` tuples.
-
-**Server info:**
-
-- **`server_version()`** — Returns a dict with `"dolt"` and `"postgres"` version strings.
-
-#### Auto-Commit on Checkpoint
-
-When `auto_commit_on_checkpoint=True` (the default), `DoltBackend.insert_checkpoint()` automatically creates a Dolt commit after recording each model checkpoint. This means every model version boundary is an atomic database snapshot.
-
-```python
-# These happen atomically:
-db.insert_checkpoint(version_time)
-# → INSERT INTO model_checkpoints ...
-# → SELECT dolt_commit('-Am', 'Model checkpoint 2025-08-24T04:47:52+00:00')
-```
-
-#### When to Use DoltgreSQL
-
-| Use case | Backend |
-|----------|---------|
-| Local development and testing | SQLite |
-| Production without audit needs | PostgreSQL |
-| Production with audit trail and reproducibility | DoltgreSQL |
-
-DoltgreSQL is the recommended production backend for experiments where you need:
-
-- Full audit trail of every participant assignment and response
-- Point-in-time state reconstruction (using `AS OF` queries)
-- Row-level diffs between model versions for debugging
-- Branch-based what-if analysis (future)
-
-#### Implementation Notes
-
-**EXCLUDED pseudotable:** DoltgreSQL does not support the `EXCLUDED` pseudotable in `ON CONFLICT ... DO UPDATE SET col = EXCLUDED.col`. `DoltBackend.upsert_participant()` works around this by repeating values in the SET clause with fresh parameter placeholders.
-
-**TIMESTAMPTZ precision:** DoltgreSQL truncates `TIMESTAMPTZ` to second precision. The monitor and model-update services rely on microsecond-precision boundaries to partition responses by model version. `DoltBackend` adds companion TEXT columns (`response_time_us`, `version_time_us`) that store full-precision ISO 8601 strings. Query predicates use a hybrid strategy: the indexed TIMESTAMPTZ column handles the fast path (strictly before/after by second), and falls back to TEXT comparison for same-second disambiguation.
-
-**psycopg compatibility:** psycopg-binary's bundled `libpq` segfaults when parsing DoltgreSQL's TIMESTAMPTZ wire format. The runner and analysis Dockerfiles set `PSYCOPG_IMPL=python` to use the pure-Python psycopg implementation with the system `libpq5` package, which handles the format correctly.
-
-## Storage Backends
-
-Storage backends persist **model artifacts** (serialized model blobs) and **normalizer state** (JSON pipelines). They are separate from the [database](#database-schemas), which handles participant records and checkpoints.
-
-Source files:
-
-- `designate/src/designate/storage/base.py` — `StorageBackend` abstract base class
-- `designate/src/designate/storage/filesystem.py` — `FilesystemStorage`
-- `designate/src/designate/storage/memory.py` — `MemoryStorage`
-- `designate/src/designate/models/serialization.py` — envelope format
-
-### StorageBackend Interface
-
-All storage backends implement six methods:
-
-```python
-class StorageBackend(ABC):
-    def save_model(self, version: str, data: bytes) -> None: ...
-    def load_model(self, version: str) -> bytes: ...
-    def save_normalizer(self, version: str, data: bytes) -> None: ...
-    def load_normalizer(self, version: str) -> bytes: ...
-    def get_latest_version(self) -> str | None: ...
-    def list_versions(self) -> list[str]: ...
-```
-
-| Method | Purpose |
-|--------|---------|
-| `save_model` | Store serialized model bytes under a version key |
-| `load_model` | Retrieve model bytes by version (raises `KeyError` if missing) |
-| `save_normalizer` | Store normalizer JSON bytes alongside a model version |
-| `load_normalizer` | Retrieve normalizer bytes by version (raises `KeyError` if missing) |
-| `get_latest_version` | Return the most recent version string, or `None` if empty |
-| `list_versions` | Return all versions sorted oldest to newest |
-
-Models and normalizers are paired by version — when `AssignmentService` loads a model, it also loads the normalizer for the same version.
-
-### Version Format
-
-Versions follow the pattern `vYYYYMMDDTHHMMSSμμμμμμ` (e.g., `v20250824T044752123456`). This format is chosen so that **lexicographic sort equals chronological order**, which simplifies `list_versions` and `get_latest_version` implementations.
-
-`ModelUpdateService` generates versions from the current UTC time:
-
-```python
-version_time = datetime.now(UTC)
-version = f"v{version_time.strftime('%Y%m%dT%H%M%S%f')}"
-```
-
-### Built-in Backends
-
-#### FilesystemStorage
-
-```python
-FilesystemStorage(root_dir: str | Path)
-```
-
-Stores artifacts as files in versioned subdirectories:
-
-```
-root_dir/
-├── v20250824T044752123456/
-│   ├── model.bin          # Serialized model envelope (JSON bytes)
-│   └── normalizer.json    # Normalizer pipeline state
-└── v20250825T120000654321/
-    ├── model.bin
-    └── normalizer.json
-```
-
-- Creates the root directory on init (`mkdir -p` semantics).
-- `list_versions` scans subdirectories, filters for those containing `model.bin`, and sorts lexicographically.
-- No locking — assumes a single writer (the orchestrator holds an `asyncio.Lock`).
-
-#### MemoryStorage
-
-In-memory dict-based storage for testing, notebooks, and scripts. Data does not survive process restart.
-
-- `_store: dict[str, bytes]` for models
-- `_normalizers: dict[str, bytes]` for normalizers
-- `_order: list[str]` maintains insertion order for `list_versions`
-
-### Serialization Envelope
-
-Model artifacts are wrapped in a JSON envelope before being passed to `save_model`. The envelope allows inspecting model metadata without full deserialization.
-
-```json
-{
-  "format_version": "1.0",
-  "format": "json",
-  "class": "ThompsonSamplingModel",
-  "payload": { ... }
-}
-```
-
-| Field | Description |
-|-------|-------------|
-| `format_version` | Envelope schema version (currently `"1.0"`) |
-| `format` | Payload encoding: `"json"` (inline dict) or `"joblib"` (base64 binary) |
-| `class` | Model class name, used to dispatch to the correct `from_dict` |
-| `payload` | The model's serialized state (from `to_dict()`) |
-
-Key functions in `designate.models.serialization`:
-
-- `serialize_model(model) → bytes` — wraps `model.to_dict()` in an envelope
-- `deserialize_model(data) → BaseModel` — unwraps and dispatches to `model_from_dict`
-- `peek_envelope(data) → dict` — reads `format_version`, `format`, and `class` without deserializing the payload
-
-### Normalizer Persistence
-
-Normalizer state is stored as JSON bytes alongside each model version. The format depends on the normalization mode:
-
-**Pipeline mode** (all covariates share one normalization method):
-
-```json
-{
-  "class": "Pipeline",
-  "normalizers": [
-    {"class": "Winsorizer", "n": 150, ...},
-    {"class": "StandardScaler", "n": 150, ...}
-  ]
-}
-```
-
-**Per-covariate mode** (different methods per covariate):
-
-```json
-{
-  "normalizers": {
-    "age": {"class": "StandardScaler", "n": 150, ...},
-    "income": {"class": "MinMaxScaler", "n": 150, ...}
-  }
-}
-```
-
-`AssignmentService` distinguishes the two formats by checking for a top-level `"normalizers"` key that maps to a dict (per-covariate) vs. a list (pipeline).
-
-### Implementing a New Backend
-
-To add a storage backend (e.g., S3, GCS, Redis):
-
-1. Create a new module in `designate/src/designate/storage/`.
-2. Subclass `StorageBackend` and implement all six abstract methods.
-3. Ensure `list_versions` returns versions in chronological order.
-4. Raise `KeyError` from `load_model` and `load_normalizer` when a version doesn't exist.
-5. Export the class from `designate/src/designate/storage/__init__.py`.
-
-Example skeleton:
-
-```python
-from designate.storage.base import StorageBackend
-
-class S3Storage(StorageBackend):
-    def __init__(self, bucket: str, prefix: str = "models/") -> None:
-        self._bucket = bucket
-        self._prefix = prefix
-
-    def save_model(self, version: str, data: bytes) -> None:
-        key = f"{self._prefix}{version}/model.bin"
-        ...  # upload to S3
-
-    def load_model(self, version: str) -> bytes:
-        key = f"{self._prefix}{version}/model.bin"
-        ...  # download from S3, raise KeyError if not found
-
-    def get_latest_version(self) -> str | None:
-        versions = self.list_versions()
-        return versions[-1] if versions else None
-
-    def list_versions(self) -> list[str]:
-        ...  # list S3 prefixes, filter, sort lexicographically
-
-    def save_normalizer(self, version: str, data: bytes) -> None:
-        key = f"{self._prefix}{version}/normalizer.json"
-        ...  # upload to S3
-
-    def load_normalizer(self, version: str) -> bytes:
-        key = f"{self._prefix}{version}/normalizer.json"
-        ...  # download from S3, raise KeyError if not found
-```
-
-## Service Layer
-
-The three core services in designate-core are **synchronous orchestrators** that coordinate models, storage, and the database. The runner wraps them in an async layer (`AsyncOrchestrator`) for deployment.
-
-#### Thread-safety contracts
-
-| Service | Thread-safe? | Mechanism |
-|---------|-------------|-----------|
-| `AssignmentService` | **Yes** | Internal `threading.Lock` protects all mutable state (model, pipeline, normalizers). The read → assign → persist sequence is atomic. |
-| `MonitorService` | **Yes** | Stateless after construction — all attributes are effectively immutable. |
-| `ModelUpdateService` | **No** | Caller must synchronize. The `AsyncOrchestrator` serializes calls behind an `asyncio.Lock`. |
-
-If you use these services **outside** the `AsyncOrchestrator`, `AssignmentService` and `MonitorService` are safe to call from multiple threads with no additional synchronization. `ModelUpdateService` requires external locking to prevent concurrent training.
-
-Source files:
-
-- `designate/src/designate/services/assignment.py` — `AssignmentService`
-- `designate/src/designate/services/model_update.py` — `ModelUpdateService`
-- `designate/src/designate/services/monitor.py` — `MonitorService`
-- `runner/src/runner/orchestration.py` — `AsyncOrchestrator`
-
-For the high-level architecture, see [Architecture](architecture.md).
-
-### AssignmentService
-
-The hot path — every participant assignment flows through this service.
-
-#### Construction
-
-```
-AssignmentService(config: ExperimentConfig, db: DatabaseBackend, storage: StorageBackend)
-```
-
-On init, the service builds an onorm normalizer pipeline (or per-covariate normalizers) from the experiment config. It first attempts a single multi-dimensional `Pipeline`; if that fails (e.g., mixed normalization methods), it falls back to individual normalizers per covariate.
-
-#### Assignment Flow
-
-`assign(participant_id, covariates) → AssignmentResult`:
-
-```mermaid
-flowchart TD
-    A[Raw covariates] --> D[Preprocess: validate + encode]
-    D --> B{Duplicate check}
-    B -->|Existing| C[Return prior assignment]
-    B -->|New| E{Normalizers configured?}
-    E -->|Pipeline| F[partial_fit_transform via Pipeline]
-    E -->|Per-covariate| G[partial_fit_transform per normalizer]
-    E -->|None| H[Skip normalization]
-    F --> I
-    G --> I
-    H --> I[model.assign_treatment]
-    I --> J[upsert_participant to DB]
-    J --> K[Return AssignmentResult]
-```
-
-Note: Preprocessing runs **before** the lock is acquired (it is a pure function with no shared state). The duplicate check, normalization, assignment, and persistence all run **inside** the lock to ensure the read→assign→persist sequence is atomic.
-
-Key details:
-
-- **Duplicate rejection**: If a `participant_id` already has a treatment in the database, the existing assignment is returned without re-running the model.
-- **Preprocessing** (`preprocess_covariates`): Validates covariate types against the config schema, applies categorical encoding (one-hot or ordinal), and coerces values to their declared types. This is a pure function with no shared state.
-- **Normalization**: Updates the normalizer's running statistics and transforms in one call (`partial_fit_transform`). This means the normalizer learns incrementally from each participant.
-- **Assignment**: Calls `model.assign_treatment(processed_covariates)`. Most models use the default implementation (compute probabilities, then sample), but models like BWD override this entirely.
-- **Persistence**: Writes `raw_data`, `processed_data`, `treatment`, `model_version`, and (when available) `assignment_probs` to the database.
-
-#### Read-Only Prediction
-
-`predict(processed_covariates) → dict[str, float]`:
-
-Computes treatment probabilities without assigning, mutating model state, or writing to the database. The `processed_covariates` argument should be the output of `preprocess_covariates` (already validated and encoded). Raises `RuntimeError` if no model is loaded.
-
-#### Properties
-
-- `model_version → str | None`: The version string of the currently loaded model, or `None` if no model is loaded.
-
-#### Model Loading
-
-`load_model(version=None)`:
-
-1. Fetches the model artifact from storage (latest version if not specified).
-2. Deserializes via the envelope format.
-3. Attempts to load the normalizer state for that version from storage.
-4. If no persisted normalizer exists, builds fresh normalizers from config.
-5. Swaps the model and normalizer atomically under the lock.
-
-#### Normalizer Persistence
-
-`save_normalizer(version=None)`:
-
-Serializes the current normalizer state (pipeline or per-covariate dict) to storage. Called by the orchestrator before training (to checkpoint the state) and when carrying normalizer state forward to a new model version.
-
-### ModelUpdateService
-
-Handles model training — both full retrains and incremental updates.
-
-#### Construction
-
-```
-ModelUpdateService(config: ExperimentConfig, db: DatabaseBackend, storage: StorageBackend)
-```
-
-#### Full Retrain
-
-`train() → str` (returns the new version string):
-
-The query and ordering depend on the model's `update_semantics`:
-
-- **STATIC**: No training data needed. Instantiates a fresh model and saves immediately.
-- **ASSIGNMENT_TIME**: Queries all assigned participants ordered by `created_at`. Includes units without responses. The model reconstructs its state from the full assignment history.
-- **OUTCOME_TIME**: Queries participants with responses ordered by `response_time` where `response_time < version_time`.
-
-Common steps:
-
-1. Generates a new version from the current UTC time.
-2. Queries training data (see above for semantics-dependent behavior).
-3. Prepares training data: returns a `TrainingData` namedtuple with `covariates` as a 2-D numpy array of shape `(N, D)`, `treatments: list[str]`, and `responses: list[float] | None`.
-4. Instantiates a fresh model from the config (`get_model_class` + hyperparameters).
-5. Calls `model.train(covariates, treatments, responses)`.
-6. Serializes and saves to storage.
-7. Inserts a checkpoint into the database.
-
-#### Incremental Update
-
-`batch_update() → str` (returns the new version string):
-
-Behavior depends on the model's `update_semantics`:
-
-- **STATIC**: Returns the existing latest version (or trains if none exists).
-- **ASSIGNMENT_TIME**: Falls through to full retrain — state can only be reconstructed by replaying all assignments.
-- **OUTCOME_TIME**: Queries new responses since the last checkpoint and calls `partial_fit()`.
-
-For OUTCOME_TIME models:
-
-1. Checks for a prior checkpoint. If none exists, falls back to `train()`.
-2. Loads the latest model from storage.
-3. Queries only participants with responses **after** the last checkpoint.
-4. Calls `model.partial_fit()` for each new observation individually.
-5. If `partial_fit` raises `NotImplementedError` (model doesn't support online updates), falls back to `train()`.
-6. If `partial_fit` raises any other exception, logs a warning and falls back to `train()`.
-7. Serializes and saves the updated model as a new version.
-
-The automatic fallback from `partial_fit` to full retrain means models don't need to support online learning to work with `batch_update` — they just won't get the efficiency benefit.
-
-#### Training Data Partitioning
-
-For outcome-time models, the `response_time < version_time` predicate ensures a consistent snapshot: only responses recorded before the training timestamp are included. For assignment-time models, `created_at < version_time` serves the same purpose. This prevents a race condition where new data arrives during training.
-
-### MonitorService
-
-A stateless threshold checker. It never triggers side effects — it simply reports what action the caller should take.
-
-#### Construction
-
-```
-MonitorService(
-    config: ExperimentConfig,
-    db: DatabaseBackend,
-    *,
-    batch_size: int | None = None,
-    retrain_threshold: int | None = None,
-)
-```
-
-Threshold resolution (highest priority first):
-
-1. Explicit keyword arguments (used by the runner to forward env-var overrides).
-2. Values from `config.monitoring`, if the experiment config includes a `monitoring` section.
-3. Built-in defaults (batch_size=50, retrain_threshold=500).
-
-#### Threshold Logic
-
-`check_thresholds() → MonitorAction` (import: `from designate.services import MonitorAction`):
-
-1. Gets the latest checkpoint timestamp from the database.
-2. Counts participants with responses since that checkpoint (or all responses if no checkpoint exists).
-3. Returns a `MonitorAction`:
-
-| Condition | Action |
-|-----------|--------|
-| `count >= retrain_threshold` | `FULL_RETRAIN` |
-| `count >= batch_size` | `BATCH_UPDATE` |
-| Otherwise | `NONE` |
-
-The retrain threshold takes priority — if both are met, only `FULL_RETRAIN` is returned.
+A response recorded while an update runs is either in that update's query
+(and stamped by it) or not (and left `NULL` for the next one), so each
+response is applied to the incremental chain exactly once.
 
 ### AsyncOrchestrator
 
-The runner's `AsyncOrchestrator` wraps the three synchronous services for deployment. It is **not part of designate-core** — it lives in the runner package.
+`AsyncOrchestrator(runtime_config, experiment_config, db, storage)` lives in the
+runner package.
 
-#### Thread Pool
+- **Start** — `ensure_initial_model` with the fresh preprocessor's state,
+  `load_model()`, then two background tasks.
+- **Thread pool** — assignments, threshold checks, updates and model loads run
+  in a `ThreadPoolExecutor(max_workers)`.
+- **Monitor loop** — every `monitor_poll_interval` seconds, runs
+  `check_thresholds` and then `train` or `incremental_update`.
+- **Refresh loop** — every `model_refresh_interval` seconds, reads
+  `db.latest_version()` and loads it if it differs from the loaded version
+  (versions recorded by other processes).
+- **Updates** — the monitor loop, `manual_train` (`POST /train`) and refresh
+  reloads share one `asyncio.Lock`. An update takes a preprocessor snapshot,
+  runs the update, and loads the new version. Assignments are not gated by
+  this lock.
+- **Background assignments** — `submit_in_background` keeps one task per
+  participant until it finishes; a second submission returns `False`, and
+  `submit_and_assign` for a pending participant awaits the same task. Waiters
+  use `asyncio.shield`, so a timeout does not cancel the assignment.
+- **Stop** — cancels the loops, waits for pending assignments, shuts the pool
+  down and calls `save_preprocessor()`.
 
-All synchronous service calls are dispatched to a `ThreadPoolExecutor` via `loop.run_in_executor()` to avoid blocking the FastAPI event loop. The pool size is configured via `RuntimeConfig.max_workers`.
-
-#### Background Loops
-
-Two `asyncio.Task`s run continuously:
-
-**Monitor loop** (interval: `monitor_poll_interval`):
-
-1. Calls `MonitorService.check_thresholds()`.
-2. If the action is not `NONE`, acquires the orchestrator's `asyncio.Lock`.
-3. Checkpoints the normalizer state before training.
-4. Dispatches `train()` or `batch_update()` to the thread pool.
-5. Carries the normalizer forward to the new version.
-6. Reloads the assignment service with the new model.
-
-**Model refresh loop** (interval: `model_refresh_interval`):
-
-1. Checks storage for a newer model version.
-2. If a new version exists (different from the currently loaded one), acquires the lock and reloads. This supports external training — a separate process can train a model and save it to storage, and the runner will pick it up automatically.
-
-#### Locking
-
-The orchestrator uses a single `asyncio.Lock` to prevent concurrent training and model refresh operations. Assignment is **not** gated by this lock — it runs freely in the thread pool. The `AssignmentService` has its own `threading.Lock` for protecting mutable normalizer and model state during concurrent assignments.
-
-```
-asyncio.Lock (orchestrator)     threading.Lock (AssignmentService)
-├── train / batch_update         ├── normalize + assign_treatment
-├── model reload                 └── model + normalizer swap
-└── normalizer checkpoint
+```text
+asyncio.Lock (orchestrator)       threading.Lock (AssignmentService)
+├── train / incremental_update    ├── preprocess + assign_treatment + persist
+├── load new version              ├── model swap (+ assignment-time catch-up)
+└── refresh reload                └── preprocessor snapshot
 ```
 
-#### Manual Training
-
-`manual_train() → str`:
-
-Triggered by the runner's `POST /train` endpoint. Acquires the orchestrator lock, checkpoints the normalizer, runs a full retrain, carries the normalizer forward, and reloads the model — identical to the monitor loop's retrain path.
-
-### Service Interaction Summary
-
-```mermaid
-graph TB
-    subgraph Runner
-        O[AsyncOrchestrator]
-        ML[Monitor Loop]
-        RL[Refresh Loop]
-    end
-
-    subgraph "designate-core"
-        AS[AssignmentService]
-        MS[MonitorService]
-        MU[ModelUpdateService]
-    end
-
-    subgraph Backends
-        DB[(Database)]
-        ST[(Storage)]
-    end
-
-    O --> AS
-    O --> MS
-    O --> MU
-    ML --> MS
-    ML --> MU
-    RL --> ST
-
-    AS -->|read/write participants| DB
-    AS -->|load model + normalizer| ST
-    MS -->|count responses| DB
-    MU -->|query training data| DB
-    MU -->|save model| ST
-    MU -->|insert checkpoint| DB
-```
+`Metrics` (`runner/src/runner/metrics.py`) records assignment and update
+durations and counts; see [`GET /metrics`](../reference/rest-api.md#get-metrics).

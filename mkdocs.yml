@@ -23,6 +23,7 @@ nav:
           - Balancing Walk Design: guides/models/bwd.md
           - Linear Thompson Sampling: guides/models/linear-thompson-sampling.md
           - Tsallis-INF: guides/models/tsallis-inf.md
+      - Feature Graphs: guides/feature-graph.md
       - Normalization: guides/normalization.md
       - Configuring Experiments: guides/configuration.md
       - Deployment: guides/deployment.md
