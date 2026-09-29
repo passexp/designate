@@ -28,6 +28,7 @@ from designate import (
     ContinuousOutcome,
     DiscreteTreatments,
     Experiment,
+    Feature,
     Numeric,
     ThompsonSampling,
 )
@@ -47,6 +48,14 @@ def _make_experiment(seed: int = 0) -> Experiment:
             "region": Categorical(values=("us", "eu", "apac")),
             "is_member": Boolean(),
         },
+        # Standardize the numerics, as the Numeric() default did before feature graphs.
+        features={
+            "numeric": Feature(
+                inputs=["account_age_days", "lifetime_purchases"], steps=["standard"]
+            ),
+            "region_oh": Feature(inputs=["region"], steps=["onehot"]),
+        },
+        output=["numeric", "region_oh", "is_member"],
         outcome=ContinuousOutcome(min=0.0, max=100.0),
         model=ThompsonSampling(),
         seed=seed,

@@ -1,5 +1,9 @@
 # Performance Profile of the Notebook-Style API
 
+> Measured before the feature-graph refactor. Function names below (for example
+> `normalize_covariates`, `preprocess_covariates`) refer to that version; their work is now done
+> by `designate.preprocessing.Preprocessor` and `onorm.Graph`. The driver's workload is unchanged.
+
 ## How this was measured
 
 Profiled with [tachyon](https://docs.python.org/3.15/library/profiling.sampling.html)
