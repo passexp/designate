@@ -337,9 +337,11 @@ class ContinuousTreatment(BaseModel):
         return self
 
 
-def _treatment_structure(value: Any) -> str:
-    raw = value.get("structure", "discrete") if isinstance(value, dict) else value.structure
-    return str(raw)
+def _treatment_structure(value: Any) -> str | None:
+    if isinstance(value, dict):
+        return str(value.get("structure", "discrete"))
+    structure = getattr(value, "structure", None)
+    return None if structure is None else str(structure)
 
 
 TreatmentConfig = Annotated[
@@ -473,6 +475,9 @@ class ExperimentConfig(BaseModel):
             raise ValueError(msg)
         if self.output is None and self.features:
             msg = "`output` must name the feature node(s) that form the model input"
+            raise ValueError(msg)
+        if self.output is not None and not self.features:
+            msg = "`output` requires a `features` block; remove it to use the default graph"
             raise ValueError(msg)
         from designate.preprocessing import build_graph
 

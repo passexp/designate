@@ -31,17 +31,15 @@ design diagnostics.
 
 ## Implement or delete the unused schema surface
 
-`treatments.structure: factorial` and `continuous` validate but are rejected by
-`ExperimentConfig.treatment_labels`, and the `balancer` block is validated and never read by any
-service. Both are currently marked reserved in `docs/reference/config-schema.md`.
+`treatments.structure: factorial` and `continuous` parse but are rejected when the config is
+loaded (`config/schema.py`, `ExperimentConfig._check`), and the `balancer` and `outcome` blocks are
+validated and never read by any service. Both are currently marked reserved in `docs/reference/config-schema.md`.
 
 ## Add a security boundary to the runner
 
 `runner/src/runner/main.py` adds only `RequestLoggingMiddleware` — no authentication, authorization,
-or rate limiting on any endpoint, including `POST /train` and `GET /schema`. `/health` (line 340)
-checks the database but returns `healthy` with `model_version: null` when no model has loaded.
-`docs/guides/deployment.md` now warns about all of this; the runner should offer at least optional
-API-key auth and a model-readiness check.
+or rate limiting on any endpoint, including `POST /train` and `GET /schema`.
+`docs/guides/deployment.md` warns about this; the runner should offer at least optional API-key auth.
 
 ## Fix `DATABASE_URL` precedence in the Compose files
 
@@ -144,3 +142,30 @@ loaded, to absorb assignments made after it; this is O(assigned units) per refre
 rows beyond the version's `n_training_samples` (e.g. an `OFFSET`, or an assignment sequence
 number stored on each row) once experiments are large enough for this to show up.
 
+## Validate responses against the `outcome` block at submission
+
+`DatabaseBackend.record_response` (`db/base.py`) stores any non-null JSON value, so a string response
+for Thompson sampling or a label outside the pair for DTS is accepted and only fails at the next model
+update, blocking every later update. Check the response against `outcome` (and the model's expected
+response type, e.g. a DTS winner must be one of the assigned pair or `"tie"`) in
+`AssignmentService`/the runner and return 422.
+
+## Make `analysis/replay.py` work with DTS
+
+`run_replication` feeds each factual response to the counterfactual assignment; for DTS the factual
+winner label is usually not in the replayed pair and `DoubleThompsonSamplingModel._update` raises
+`ValueError`. Either skip DTS in replay with a clear error or map the factual outcome onto the replayed
+pair, and cover it in `analysis/tests/test_replay.py`.
+
+## Surface background assignment failures to `/assign-treatment`
+
+`AsyncOrchestrator.submit_in_background` (`runner/src/runner/orchestration.py`) only logs a failed
+background assignment, so `POST /submit-covariates` with invalid covariates returns 202 and the later
+`GET /assign-treatment/{id}` returns 404. Validate covariates before returning 202 (422 on failure) and
+keep the exception of a failed task for one lookup so it can be returned as 422.
+
+## Check label-dependent hyperparameters when the config is loaded
+
+`fixed_probability.treatment_probs` keys and the length of `bwd.q` are only checked when the model is
+constructed (`build_model`), i.e. at runner startup. Run the model's label-dependent validation in
+`ModelConfig`/`ExperimentConfig._check` (`config/schema.py`) so these fail in `load_config`.

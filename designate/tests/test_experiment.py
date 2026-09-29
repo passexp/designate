@@ -511,3 +511,13 @@ class TestExperimentTsallisInf:
         assert exp.config.model.hyperparameters["outcome_mode"] == "loss"
         assert exp.config.model.hyperparameters["outcome_min"] == 0.0
         assert exp.config.model.hyperparameters["outcome_max"] == 10.0
+
+
+def test_experiment_without_covariates():
+    """Regression: an empty covariate schema crashed at the first assignment."""
+    exp = Experiment(
+        treatments=DiscreteTreatments(labels=["a", "b"]), covariates={}, model=ThompsonSampling()
+    )
+    assert exp.assign("u1", {}).to_label() in {"a", "b"}
+    exp.submit_outcome("u1", 1)
+    exp.train()

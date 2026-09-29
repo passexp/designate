@@ -176,8 +176,8 @@ def get_treatment(participant_id: str, request: Request) -> TreatmentResponse:
 def submit_response(request: SubmitResponseRequest, raw: Request) -> None:
     """Record a participant's response; the server stamps ``response_time``.
 
-    Returns 404 for a participant without a treatment and 409 if a response
-    was already recorded.
+    Returns 422 for a null response, 404 for a participant without a
+    treatment and 409 if a response was already recorded.
     """
     orch = _orchestrator(raw)
     try:
@@ -186,6 +186,8 @@ def submit_response(request: SubmitResponseRequest, raw: Request) -> None:
         raise HTTPException(status_code=404, detail=exc.args[0]) from exc
     except ResponseAlreadyRecordedError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     orch.metrics.record_response()
 
 

@@ -67,6 +67,20 @@ def test_missing_treatments_raises():
         ExperimentConfig.model_validate(data)
 
 
+def test_null_treatments_raises_validation_error():
+    data = _minimal_config()
+    data["treatments"] = None
+    with pytest.raises(ValidationError):
+        ExperimentConfig.model_validate(data)
+
+
+def test_output_without_features_raises():
+    data = _minimal_config()
+    data["output"] = "x"
+    with pytest.raises(ValidationError, match="requires a `features` block"):
+        ExperimentConfig.model_validate(data)
+
+
 def test_missing_model_raises():
     data = _minimal_config()
     del data["model"]

@@ -143,6 +143,17 @@ class TestRunnerRegressions:
         assert self.client.post("/submit-response", json=body).status_code == 204
         assert self.client.post("/submit-response", json=body).status_code == 409
 
+    def test_null_response_is_422(self):
+        """Regression: a null response surfaced as 500."""
+        self._assign()
+        body = {"participant_id": "p1", "response": None}
+        assert self.client.post("/submit-response", json=body).status_code == 422
+
+    def test_failed_assignments_are_not_counted(self):
+        before = self.client.get("/metrics").json()["assignments_total"]
+        assert self._assign(covariates={"age": "old"}).status_code == 422
+        assert self.client.get("/metrics").json()["assignments_total"] == before
+
     def test_client_response_time_is_rejected_as_unknown_field_or_ignored(self):
         self._assign()
         resp = self.client.post(
