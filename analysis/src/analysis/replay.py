@@ -56,8 +56,8 @@ class ReplicationResult:
             *original* participant order (not processing order).
         assignments: Treatment label assigned to each participant,
             in original order.
-        treatment_labels: Ordered treatment label names corresponding
-            to the columns of ``probs``.
+        treatment_labels: Assignment labels for the columns of ``probs``
+            (arm labels, or ``"A,B"`` pair labels for pairwise models).
     """
 
     order: list[int]
@@ -71,8 +71,9 @@ class ReplayResult:
     """Aggregated result from many replications.
 
     Attributes:
-        treatment_labels: Ordered treatment label names corresponding
-            to the columns of ``marginal_probs``.
+        treatment_labels: Assignment labels for the columns of
+            ``marginal_probs`` (arm labels, or ``"A,B"`` pair labels for
+            pairwise models).
         marginal_probs: Mean treatment probabilities averaged over
             replications, shape ``(n_participants, n_treatments)``.
         assignment_counts: Number of times each treatment was assigned
@@ -119,7 +120,7 @@ def run_replication(
         msg = f"Replay needs an IncrementalModel; {type(model).__name__} only trains in batch"
         raise TypeError(msg)
     preprocessor = Preprocessor(config)
-    treatment_labels = config.treatment_labels
+    treatment_labels = model.assignment_labels()
 
     n_treatments = len(treatment_labels)
     probs = np.zeros((n, n_treatments))
@@ -213,7 +214,7 @@ def replay(
         A ``ReplayResult`` with averaged probabilities and assignment counts.
     """
     n = len(participants)
-    treatment_labels = config.treatment_labels
+    treatment_labels = build_model(config).assignment_labels()
     n_treatments = len(treatment_labels)
 
     prob_sum = np.zeros((n, n_treatments))

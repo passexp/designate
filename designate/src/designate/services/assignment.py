@@ -7,12 +7,12 @@ import threading
 from typing import Any
 
 from designate.config.schema import ExperimentConfig
-from designate.db.base import DatabaseBackend
-from designate.models.base import BaseModel
+from designate.db.base import DatabaseBackend, Predicate
+from designate.models.base import AssignmentTimeModel, BaseModel
 from designate.models.serialization import deserialize_model
-from designate.preprocessing import Preprocessor
+from designate.preprocessing import Preprocessor, features_to_array
 from designate.storage.base import StorageBackend
-from designate.types import AssignmentResult
+from designate.types import AssignmentResult, Observation
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +75,8 @@ class AssignmentService:
         model = deserialize_model(self._storage.load_model(record.version))
 
         with self._lock:
+            if isinstance(model, AssignmentTimeModel):
+                self._catch_up(model)
             restore = self._model is None and record.preprocessor is not None
             self._model = model
             self._model_version = record.version
@@ -83,6 +85,27 @@ class AssignmentService:
                 self._preprocessor.load_json(record.preprocessor)
 
         logger.info("Loaded model version %s (%s)", record.version, type(model).__name__)
+
+    def _catch_up(self, model: AssignmentTimeModel) -> None:
+        """Absorb assignments recorded after *model*'s version (call with the lock held).
+
+        Assignment-time state advances with every assignment, so a version
+        built earlier — before a retrain finished, or before a restart —
+        misses the assignments made since.
+        """
+        rows = self._db.query_participants(
+            ["processed_data", "treatment"], [Predicate.ASSIGNED], order_by="created_at"
+        )
+        missing = rows[model.metadata.n_training_samples :]
+        if missing:
+            names = self._preprocessor.feature_names
+            model.absorb(
+                [
+                    Observation(features_to_array(r["processed_data"], names), r["treatment"])
+                    for r in missing
+                ]
+            )
+            logger.info("Absorbed %d assignments made after the loaded version", len(missing))
 
     def assign(self, participant_id: str, covariates: dict[str, Any]) -> AssignmentResult:
         """Preprocess covariates, assign a treatment, and persist the result.

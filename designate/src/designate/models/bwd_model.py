@@ -167,7 +167,7 @@ class BWDModel(CovariateModel, AssignmentTimeModel):
     """Covariate-adaptive assignment via the Balancing Walk Design.
 
     ``compute_treatment_probs`` is read-only; ``assign_treatment`` samples
-    and advances the walk; ``replay`` rebuilds the walk from history.
+    and advances the walk; ``absorb`` advances it by recorded assignments.
     """
 
     Params = BWDParams
@@ -275,12 +275,11 @@ class BWDModel(CovariateModel, AssignmentTimeModel):
         self.metadata.n_training_samples += 1
         return DiscreteAssignment(label=self.treatment_labels[node])
 
-    def replay(self, observations: Sequence[Observation]) -> None:
-        """Rebuild walk state by forcing the recorded treatments, in order."""
-        self._reset()
+    def absorb(self, observations: Sequence[Observation]) -> None:
+        """Advance the walk by forcing the recorded treatments, in order."""
         for obs in observations:
             self._walk_path(0, obs.covariates, self._label_index(obs.treatment))
-        self.metadata.n_training_samples = len(observations)
+        self.metadata.n_training_samples += len(observations)
 
     # ── Serialization ────────────────────────────────────────────
 

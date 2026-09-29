@@ -262,6 +262,38 @@ class TestModelUpdateService:
         assert (record.kind, record.n_responses) == (VersionKind.FULL, 1)
         assert db.count_participants([Predicate.RESPONDED, Predicate.UNTRAINED]) == 0
 
+    def test_bwd_restart_absorbs_assignments_after_the_loaded_version(self, db, storage):
+        """Regression: a restarted service served a walk missing recent assignments."""
+        config = _config(ModelType.BWD, seed=3)
+        _seed_model(config, db, storage)
+        live = AssignmentService(config, db, storage)
+        live.load_model()
+        for i in range(8):
+            live.assign(f"p{i}", {"age": float(i)})
+
+        restarted = AssignmentService(config, db, storage)
+        restarted.load_model()
+        assert restarted._model.to_dict()["state"] == live._model.to_dict()["state"]
+        assert restarted._model.to_dict()["rng_state"] == live._model.to_dict()["rng_state"]
+        assert restarted.assign("next", {"age": 1.0}) == live._model.result_type.from_label(
+            db.get_participant("next", ["treatment"])["treatment"]
+        )
+
+    def test_bwd_retrain_keeps_assignments_made_while_training(self, db, storage):
+        config = _config(ModelType.BWD, seed=4)
+        _seed_model(config, db, storage)
+        assign = AssignmentService(config, db, storage)
+        assign.load_model()
+        for i in range(5):
+            assign.assign(f"p{i}", {"age": float(i)})
+        version = ModelUpdateService(config, db, storage).train()
+        for i in range(5, 8):  # assigned after the training query, before the swap
+            assign.assign(f"p{i}", {"age": float(i)})
+        expected = assign._model.to_dict()["state"]
+        assign.load_model(version)
+        assert assign._model.metadata.n_training_samples == 8
+        assert assign._model.to_dict()["state"] == expected
+
     def test_static_model(self, config, db, storage):
         update = ModelUpdateService(config, db, storage)
         v = update.ensure_initial_model()

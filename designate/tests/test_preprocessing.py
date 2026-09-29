@@ -157,3 +157,17 @@ class TestPreprocessor:
         x = pre.transform({"age": 30, "country": "US", "city": "c", "emb": [0, 1]})
         stored = pre.as_dict(x)
         np.testing.assert_array_equal(features_to_array(stored, pre.feature_names), x)
+
+
+def test_hash_marks_the_right_columns_categorical():
+    """Regression: categorical positions were input indices, not column offsets."""
+    config = _config(
+        {"emb": {"type": "vector", "dim": 3}, "city": {"type": "categorical"}},
+        {"h": {"inputs": ["emb", "city"], "steps": [{"hash": {"n_features_out": 8}}]}},
+        "h",
+    )
+    hasher = build_graph(config).nodes["h"].transform
+    assert hasher.categorical == [3]
+    pre = Preprocessor(config)
+    x = pre.transform({"emb": [0.0, 0.0, 0.0], "city": "Berlin"})
+    assert np.abs(x).max() == 1.0  # one ±1 contribution, not the raw hash id
