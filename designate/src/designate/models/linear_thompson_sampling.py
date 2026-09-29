@@ -90,6 +90,12 @@ class LinearThompsonSamplingModel(CovariateModel, IncrementalModel):
         self._f[t] += r * x
         self._cholupdate(self._L[t], x)
 
+    def posterior_mean(self, treatment: str) -> np.ndarray:
+        """Posterior mean ``B⁻¹f`` for *treatment*, via two triangular solves."""
+        L = self._L[treatment]
+        y = solve_triangular(L, self._f[treatment], lower=True)
+        return solve_triangular(L, y, lower=True, trans="T")
+
     def compute_treatment_probs(self, processed_covariates: Covariates) -> dict[str, float]:
         labels = self.treatment_labels
         K = len(labels)
@@ -103,11 +109,9 @@ class LinearThompsonSamplingModel(CovariateModel, IncrementalModel):
 
         scores = np.empty((n_mc, K))
         for i, t in enumerate(labels):
-            L = self._L[t]
-            # Posterior mean B⁻¹f via two triangular solves; draws add √α·L⁻ᵀz.
-            mean = solve_triangular(L, solve_triangular(L, self._f[t], lower=True), trans="T")
-            w = solve_triangular(L, z[:, i, :].T, lower=True, trans="T").T
-            scores[:, i] = (mean + scale * w) @ x
+            # Posterior draws θ = μ + √α·L⁻ᵀz, with z standard normal.
+            w = solve_triangular(self._L[t], z[:, i, :].T, lower=True, trans="T").T
+            scores[:, i] = (self.posterior_mean(t) + scale * w) @ x
 
         wins = np.bincount(np.argmax(scores, axis=1), minlength=K)
         return {t: float(w) / n_mc for t, w in zip(labels, wins, strict=True)}

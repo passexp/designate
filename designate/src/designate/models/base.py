@@ -131,6 +131,10 @@ class BaseModel(ABC):
 
     # ── Assignment ───────────────────────────────────────────────────
 
+    def assignment_labels(self) -> list[str]:
+        """Every label an assignment can take (the keys of ``compute_treatment_probs``)."""
+        return list(self.treatment_labels)
+
     def assign_treatment(self, covariates: Covariates) -> AssignmentResult:
         """Sample a treatment from :meth:`compute_treatment_probs`."""
         probs = self.compute_treatment_probs(covariates)
@@ -214,8 +218,12 @@ class AssignmentTimeModel(BaseModel):
     """A model that updates inside :meth:`assign_treatment`.
 
     Subclasses override ``assign_treatment`` to sample *and* advance their
-    state, and implement :meth:`replay` to rebuild state from the recorded
-    assignment history.
+    state (incrementing ``metadata.n_training_samples``), and implement
+    :meth:`absorb` to advance it by recorded assignments instead.  Its state
+    is therefore a function of the assignment history in order, and
+    ``metadata.n_training_samples`` is how many of those assignments it has
+    seen — which lets the assignment service bring a loaded version up to
+    date with assignments recorded after it.
     """
 
     @abstractmethod
@@ -223,8 +231,14 @@ class AssignmentTimeModel(BaseModel):
         """Assign and advance state (**mutates**)."""
 
     @abstractmethod
+    def absorb(self, observations: Sequence[Observation]) -> None:
+        """Advance state by recorded assignments, in order, as if made live."""
+
     def replay(self, observations: Sequence[Observation]) -> None:
-        """Reset to the prior and replay recorded assignments in order."""
+        """Reset to the prior and absorb the full assignment history."""
+        self._reset()
+        self.metadata = ModelMetadata()
+        self.absorb(observations)
 
 
 class OutcomeModel(BaseModel):

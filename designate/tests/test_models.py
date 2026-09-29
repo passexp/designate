@@ -309,6 +309,16 @@ class TestLinearThompsonSamplingModel:
             m.partial_fit(_obs("A", rng.random(), x=rng.standard_normal(3)))
         np.testing.assert_allclose(m._L["A"] @ m._L["A"].T, m._B["A"], atol=1e-10)
 
+    def test_posterior_mean_is_B_inverse_f(self):
+        """Regression: the second triangular solve ignored the lower factor."""
+        rng = np.random.default_rng(3)
+        m = LinearThompsonSamplingModel(["A", "B"], D=4, lam=0.5)
+        for _ in range(40):
+            m.partial_fit(_obs("A", rng.random(), x=rng.standard_normal(4)))
+        np.testing.assert_allclose(
+            m.posterior_mean("A"), np.linalg.solve(m._B["A"], m._f["A"]), rtol=1e-10
+        )
+
     def test_contextual_probabilities_differ(self):
         rng = np.random.default_rng(0)
         m = LinearThompsonSamplingModel(["A", "B"], D=1, seed=0, alpha=0.1)

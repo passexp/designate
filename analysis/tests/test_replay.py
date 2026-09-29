@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 from analysis.data import ParticipantData
-from analysis.replay import ReplicationResult, run_replication
+from analysis.replay import ReplicationResult, replay, run_replication
 from designate.config.schema import (
     DiscreteTreatments,
     ExperimentConfig,
@@ -126,3 +126,18 @@ class TestRunReplicationStatic:
 
         result = run_replication(config, participants, seed=42)
         assert np.allclose(result.probs, 0.5)
+
+
+def test_replay_pairwise_model_uses_pair_labels():
+    """Regression: DTS pair labels matched no column, so replay returned all zeros."""
+    config = ExperimentConfig(
+        experiment=ExperimentMetadata(name="dts"),
+        covariates={"x": NumericCovariate()},
+        treatments=DiscreteTreatments(labels=["A", "B", "C"]),
+        model=ModelConfig(type=ModelType.DOUBLE_THOMPSON_SAMPLING, hyperparameters={"n_mc": 50}),
+    )
+    participants = ParticipantData.from_covariates([{"x": float(i)} for i in range(5)])
+    result = replay(config, participants, n_replications=3)
+    assert result.treatment_labels == ["A,B", "A,C", "B,C"]
+    np.testing.assert_allclose(result.marginal_probs.sum(axis=1), 1.0)
+    assert result.assignment_counts.sum() == 5 * 3

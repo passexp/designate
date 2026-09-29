@@ -55,6 +55,10 @@ class DoubleThompsonSamplingModel(IncrementalModel):
     def K(self) -> int:
         return len(self.treatment_labels)
 
+    def assignment_labels(self) -> list[str]:
+        """Every unordered pair, as ``"A,B"`` in ``treatment_labels`` order."""
+        return [self._pair_label(i, j) for i in range(self.K) for j in range(i + 1, self.K)]
+
     def _pair_label(self, i: int, j: int) -> str:
         i, j = min(i, j), max(i, j)
         return PairAssignment(self.treatment_labels[i], self.treatment_labels[j]).to_label()

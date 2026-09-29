@@ -19,6 +19,7 @@ from designate.config import load_config
 from designate.db import ResponseAlreadyRecordedError, connect_db
 from designate.storage import FilesystemStorage
 from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
 from runner.config import RuntimeConfig
@@ -162,7 +163,7 @@ async def assign_treatment(
         raise HTTPException(status_code=408, detail="Assignment still in progress") from exc
     except (ValueError, RuntimeError) as exc:
         raise _assignment_error(exc) from exc
-    return _treatment(orch, participant_id)
+    return await run_in_threadpool(_treatment, orch, participant_id)
 
 
 @app.get("/get-treatment/{participant_id}", response_model=TreatmentResponse)

@@ -139,11 +139,14 @@ def _build_transform(
     nodes: Mapping[str, Node],
 ) -> Normalizer | None:
     steps = feature.parsed_steps()
-    categorical = [
-        i
-        for i, name in enumerate(feature.inputs)
-        if isinstance(config.covariates.get(name), CategoricalCovariate)
-    ]
+    # Column positions (in the node's concatenated input) fed by categorical covariates.
+    categorical: list[int] = []
+    offset = 0
+    for name in feature.inputs:
+        width = _width(name, config, nodes)
+        if isinstance(config.covariates.get(name), CategoricalCovariate):
+            categorical.extend(range(offset, offset + width))
+        offset += width
     first = steps[0][0] if steps else None
     if categorical and first not in _ENCODING_STEPS:
         msg = (
