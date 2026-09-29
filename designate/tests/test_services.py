@@ -2,20 +2,19 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Generator
 from datetime import UTC, datetime
 
 import pytest
 from designate.config.schema import (
-    CovariateConfig,
-    CovariateType,
+    DiscreteTreatments,
     ExperimentConfig,
     ExperimentMetadata,
+    FeatureConfig,
     ModelConfig,
     MonitoringConfig,
-    Normalization,
-    NormalizationConfig,
-    TreatmentConfig,
+    NumericCovariate,
 )
 from designate.db.sqlite import SQLiteBackend
 from designate.models import ModelType
@@ -36,9 +35,9 @@ def config() -> ExperimentConfig:
     return ExperimentConfig(
         experiment=ExperimentMetadata(name="test-experiment"),
         covariates={
-            "age": CovariateConfig(type=CovariateType.NUMERIC),
+            "age": NumericCovariate(),
         },
-        treatments=TreatmentConfig(labels=["A", "B"]),
+        treatments=DiscreteTreatments(labels=["A", "B"]),
         model=ModelConfig(type=ModelType.FIXED_PROBABILITY),
     )
 
@@ -186,8 +185,8 @@ class TestMonitorService:
         """When config.monitoring is set and no kwargs, use config values."""
         cfg = ExperimentConfig(
             experiment=ExperimentMetadata(name="test"),
-            covariates={"age": CovariateConfig(type=CovariateType.NUMERIC)},
-            treatments=TreatmentConfig(labels=["A", "B"]),
+            covariates={"age": NumericCovariate()},
+            treatments=DiscreteTreatments(labels=["A", "B"]),
             model=ModelConfig(type=ModelType.FIXED_PROBABILITY),
             monitoring=MonitoringConfig(batch_size=3, retrain_threshold=10),
         )
@@ -203,8 +202,8 @@ class TestMonitorService:
         """Explicit kwargs take precedence over config.monitoring."""
         cfg = ExperimentConfig(
             experiment=ExperimentMetadata(name="test"),
-            covariates={"age": CovariateConfig(type=CovariateType.NUMERIC)},
-            treatments=TreatmentConfig(labels=["A", "B"]),
+            covariates={"age": NumericCovariate()},
+            treatments=DiscreteTreatments(labels=["A", "B"]),
             model=ModelConfig(type=ModelType.FIXED_PROBABILITY),
             monitoring=MonitoringConfig(batch_size=3, retrain_threshold=10),
         )
@@ -230,9 +229,9 @@ def ts_config() -> ExperimentConfig:
     return ExperimentConfig(
         experiment=ExperimentMetadata(name="ts-test"),
         covariates={
-            "age": CovariateConfig(type=CovariateType.NUMERIC),
+            "age": NumericCovariate(),
         },
-        treatments=TreatmentConfig(labels=["A", "B"]),
+        treatments=DiscreteTreatments(labels=["A", "B"]),
         model=ModelConfig(
             type=ModelType.THOMPSON_SAMPLING,
             hyperparameters={
@@ -332,9 +331,9 @@ def bwd_config() -> ExperimentConfig:
     return ExperimentConfig(
         experiment=ExperimentMetadata(name="bwd-test"),
         covariates={
-            "x": CovariateConfig(type=CovariateType.NUMERIC),
+            "x": NumericCovariate(),
         },
-        treatments=TreatmentConfig(labels=["A", "B"]),
+        treatments=DiscreteTreatments(labels=["A", "B"]),
         model=ModelConfig(
             type=ModelType.BWD,
             seed=42,
@@ -424,9 +423,9 @@ def tsallis_config() -> ExperimentConfig:
     return ExperimentConfig(
         experiment=ExperimentMetadata(name="tsallis-test"),
         covariates={
-            "age": CovariateConfig(type=CovariateType.NUMERIC),
+            "age": NumericCovariate(),
         },
-        treatments=TreatmentConfig(labels=["A", "B"]),
+        treatments=DiscreteTreatments(labels=["A", "B"]),
         model=ModelConfig(
             type=ModelType.TSALLIS_INF,
             hyperparameters={
@@ -593,165 +592,96 @@ class TestEndToEnd:
         assert t.label in ("A", "B")
 
 
-# ── AssignmentService with normalizers (designate-a4k) ──
+# ── AssignmentService with a feature graph ──
 
 
 @pytest.fixture()
 def norm_config() -> ExperimentConfig:
-    """Config with standard normalization on a numeric covariate."""
+    """Standardize age and income together; income is optional with a default."""
     return ExperimentConfig(
         experiment=ExperimentMetadata(name="norm-experiment"),
         covariates={
-            "age": CovariateConfig(
-                type=CovariateType.NUMERIC,
-                normalization=NormalizationConfig(method=Normalization.STANDARD),
-            ),
+            "age": NumericCovariate(),
+            "income": NumericCovariate(default=50_000.0),
         },
-        treatments=TreatmentConfig(labels=["A", "B"]),
+        features={"x": FeatureConfig(inputs=["age", "income"], steps=["standard"])},
+        output="x",
+        treatments=DiscreteTreatments(labels=["A", "B"]),
         model=ModelConfig(type=ModelType.FIXED_PROBABILITY),
     )
 
 
-@pytest.fixture()
-def mixed_norm_config() -> ExperimentConfig:
-    """Config with different normalization methods per covariate (per-covariate mode)."""
-    return ExperimentConfig(
-        experiment=ExperimentMetadata(name="mixed-norm-experiment"),
-        covariates={
-            "age": CovariateConfig(
-                type=CovariateType.NUMERIC,
-                normalization=NormalizationConfig(method=Normalization.STANDARD),
-            ),
-            "income": CovariateConfig(
-                type=CovariateType.NUMERIC,
-                normalization=NormalizationConfig(method=Normalization.MINMAX),
-            ),
-        },
-        treatments=TreatmentConfig(labels=["A", "B"]),
-        model=ModelConfig(type=ModelType.FIXED_PROBABILITY),
-    )
+def _stats(svc: AssignmentService) -> dict:
+    return json.loads(svc._preprocessor.to_json())
 
 
-class TestAssignmentServiceNormalization:
-    """Test normalizer pipeline and per-covariate normalizer code paths."""
-
-    def test_assign_with_pipeline_normalization(self, norm_config, db, storage):
-        """Pipeline normalization path is exercised during assign()."""
+class TestAssignmentServicePreprocessing:
+    def test_processed_data_is_the_feature_vector(self, norm_config, db, storage):
         _seed_model(storage)
         svc = AssignmentService(norm_config, db, storage)
         svc.load_model()
-
-        # Pipeline should be initialized
-        assert svc._pipeline is not None
-
-        treatment = svc.assign("p1", {"age": 30})
-        assert isinstance(treatment, DiscreteAssignment)
-        assert treatment.label in ("A", "B")
-
-        row = db.get_participant("p1", ["processed_data"])
-        assert row is not None
-        # After standard normalization with a single observation, the normalized
-        # value is 0.0 (mean=30, std=0 → transform returns 0 for first obs)
-        assert "age" in row["processed_data"]
-
-    def test_assign_with_per_covariate_normalization(self, mixed_norm_config, db, storage):
-        """Per-covariate normalizer path is exercised when methods differ."""
-        _seed_model(storage)
-        svc = AssignmentService(mixed_norm_config, db, storage)
-        svc.load_model()
-
-        # Per-covariate normalizers should be initialized (pipeline raises ValueError
-        # for mixed methods)
-        assert svc._normalizers is not None
-        assert svc._pipeline is None
-
-        treatment = svc.assign("p1", {"age": 30, "income": 50000})
-        assert isinstance(treatment, DiscreteAssignment)
-        assert treatment.label in ("A", "B")
-
-        row = db.get_participant("p1", ["processed_data"])
-        assert row is not None
-        assert "age" in row["processed_data"]
-        assert "income" in row["processed_data"]
-
-    def test_normalizer_updates_across_assignments(self, norm_config, db, storage):
-        """Pipeline state changes across multiple assignments."""
-        _seed_model(storage)
-        svc = AssignmentService(norm_config, db, storage)
-        svc.load_model()
-
-        # Assign multiple participants with different ages
         for i in range(5):
-            svc.assign(f"p{i}", {"age": 20 + i * 10})
-
-        # After 5 observations, normalized values should vary
+            svc.assign(f"p{i}", {"age": 20 + 10 * i, "income": 1000.0 * i})
         rows = [db.get_participant(f"p{i}", ["processed_data"]) for i in range(5)]
-        ages = [r["processed_data"]["age"] for r in rows]
-        # Not all normalized values should be the same (pipeline has learned a distribution)
-        assert len(set(ages)) > 1
+        assert all(set(r["processed_data"]) == {"age", "income"} for r in rows)
+        assert len({r["processed_data"]["age"] for r in rows}) > 1
 
-    def test_save_and_load_pipeline_normalizer(self, norm_config, db, storage):
-        """Pipeline normalizer state persists and restores across model loads."""
+    def test_missing_optional_covariate_uses_default(self, norm_config, db, storage):
+        """Regression: a missing optional normalized covariate used to raise KeyError."""
         _seed_model(storage)
         svc = AssignmentService(norm_config, db, storage)
         svc.load_model()
+        svc.assign("p1", {"age": 30})
+        assert db.get_participant("p1", ["raw_data"])["raw_data"] == {"age": 30}
 
-        # Make assignments to build normalizer state
-        for i in range(5):
-            svc.assign(f"p{i}", {"age": 20 + i * 10})
-
-        # Save normalizer
-        svc.save_normalizer()
-
-        # Create fresh service and load model (should restore normalizer)
-        svc2 = AssignmentService(norm_config, db, storage)
-        svc2.load_model()
-
-        # Restored pipeline should exist
-        assert svc2._pipeline is not None
-
-        # Assign another participant — should use restored normalizer state
-        treatment = svc2.assign("p_new", {"age": 35})
-        assert isinstance(treatment, DiscreteAssignment)
-        assert treatment.label in ("A", "B")
-
-    def test_save_and_load_per_covariate_normalizer(self, mixed_norm_config, db, storage):
-        """Per-covariate normalizers persist and restore across model loads."""
+    def test_missing_required_covariate_raises(self, norm_config, db, storage):
         _seed_model(storage)
-        svc = AssignmentService(mixed_norm_config, db, storage)
+        svc = AssignmentService(norm_config, db, storage)
         svc.load_model()
+        with pytest.raises(ValueError, match="Missing required covariate: age"):
+            svc.assign("p1", {"income": 1.0})
+        assert db.get_participant("p1", ["treatment"]) is None
 
+    def test_state_survives_model_reload(self, norm_config, db, storage):
+        """Regression: loading a new model version used to reset normalizer statistics."""
+        _seed_model(storage)
+        svc = AssignmentService(norm_config, db, storage)
+        svc.load_model()
         for i in range(5):
-            svc.assign(f"p{i}", {"age": 20 + i * 10, "income": 30000 + i * 10000})
+            svc.assign(f"p{i}", {"age": 20 + 10 * i})
+        before = _stats(svc)
+        storage.save_model("v20270101T000000", storage.load_model("v20260101T000000"))
+        svc.load_model("v20270101T000000")
+        assert _stats(svc) == before
 
-        svc.save_normalizer()
+    def test_state_restored_by_a_fresh_service(self, norm_config, db, storage):
+        _seed_model(storage)
+        svc = AssignmentService(norm_config, db, storage)
+        svc.load_model()
+        for i in range(5):
+            svc.assign(f"p{i}", {"age": 20 + 10 * i})
+        svc.save_preprocessor()
 
-        # Create fresh service and load model
-        svc2 = AssignmentService(mixed_norm_config, db, storage)
-        svc2.load_model()
+        fresh = AssignmentService(norm_config, db, storage)
+        fresh.load_model()
+        assert _stats(fresh) == _stats(svc)
 
-        assert svc2._normalizers is not None
-        assert "age" in svc2._normalizers
-        assert "income" in svc2._normalizers
+    def test_predict_normalizes_without_learning(self, norm_config, db, storage):
+        """Regression: Experiment.predict used to skip normalization entirely."""
+        _seed_model(storage)
+        svc = AssignmentService(norm_config, db, storage)
+        svc.load_model()
+        for i in range(5):
+            svc.assign(f"p{i}", {"age": 20 + 10 * i})
+        before = _stats(svc)
+        probs = svc.predict({"age": 1e6})
+        assert probs == pytest.approx({"A": 0.5, "B": 0.5})
+        assert _stats(svc) == before
 
-        treatment = svc2.assign("p_new", {"age": 35, "income": 55000})
-        assert isinstance(treatment, DiscreteAssignment)
-        assert treatment.label in ("A", "B")
-
-    def test_save_normalizer_without_model_raises(self, norm_config, db, storage):
-        """save_normalizer() raises when no model is loaded."""
+    def test_save_preprocessor_without_model_raises(self, norm_config, db, storage):
         svc = AssignmentService(norm_config, db, storage)
         with pytest.raises(RuntimeError, match="No model loaded"):
-            svc.save_normalizer()
+            svc.save_preprocessor()
 
-    def test_load_model_with_no_persisted_normalizer_uses_fresh(self, norm_config, db, storage):
-        """Loading a model version with no persisted normalizer uses fresh pipeline."""
-        _seed_model(storage)
-        svc = AssignmentService(norm_config, db, storage)
-        svc.load_model()
-
-        # Pipeline should be fresh (no saved normalizer for this version)
-        assert svc._pipeline is not None
-        treatment = svc.assign("p1", {"age": 30})
-        assert isinstance(treatment, DiscreteAssignment)
-        assert treatment.label in ("A", "B")
+    def test_feature_names(self, norm_config, db, storage):
+        assert AssignmentService(norm_config, db, storage).feature_names == ["age", "income"]

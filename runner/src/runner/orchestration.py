@@ -96,7 +96,7 @@ class AsyncOrchestrator:
 
         # Persist normalizer state before shutdown
         try:
-            self._assignment.save_normalizer()
+            self._assignment.save_preprocessor()
         except Exception:
             logger.warning("Failed to save normalizer on shutdown", exc_info=True)
 
@@ -143,10 +143,10 @@ class AsyncOrchestrator:
         loop = asyncio.get_running_loop()
         async with self._lock:
             # Save normalizer state before training so it's checkpointed
-            await loop.run_in_executor(self._pool, self._assignment.save_normalizer)
+            await loop.run_in_executor(self._pool, self._assignment.save_preprocessor)
             version = await loop.run_in_executor(self._pool, self._updater.train)
             # Carry normalizer forward to the new version so load_model finds it
-            await loop.run_in_executor(self._pool, self._assignment.save_normalizer, version)
+            await loop.run_in_executor(self._pool, self._assignment.save_preprocessor, version)
             await loop.run_in_executor(self._pool, self._assignment.load_model, version)
             logger.info("Manual train completed, model updated to %s", version)
         return version
@@ -170,7 +170,7 @@ class AsyncOrchestrator:
 
                 async with self._lock:
                     # Checkpoint normalizer before training
-                    await loop.run_in_executor(self._pool, self._assignment.save_normalizer)
+                    await loop.run_in_executor(self._pool, self._assignment.save_preprocessor)
                     if action == MonitorAction.FULL_RETRAIN:
                         logger.info("Monitor triggered full retrain")
                         version = await loop.run_in_executor(self._pool, self._updater.train)
@@ -180,7 +180,7 @@ class AsyncOrchestrator:
 
                     # Carry normalizer forward to the new version
                     await loop.run_in_executor(
-                        self._pool, self._assignment.save_normalizer, version
+                        self._pool, self._assignment.save_preprocessor, version
                     )
                     await loop.run_in_executor(self._pool, self._assignment.load_model, version)
                     logger.info("Model updated to %s via monitor", version)

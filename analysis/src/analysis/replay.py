@@ -30,20 +30,10 @@ from typing import Any
 import numpy as np
 from designate.config.schema import ExperimentConfig
 from designate.models import IncrementalModel, OutcomeModel, build_model
-from designate.preprocessing import (
-    build_normalizers,
-    build_pipeline,
-    covariates_to_array,
-    get_feature_order,
-    get_normalizable_names,
-    normalize_covariates,
-    preprocess_covariates,
-)
+from designate.preprocessing import Preprocessor
 from designate.types import Observation
-from onorm.normalization_base import Normalizer
 
 from analysis.data import ParticipantData
-from onorm import Pipeline
 
 # Re-export so ``from analysis.replay import ParticipantData`` keeps working.
 __all__ = [
@@ -96,25 +86,6 @@ class ReplayResult:
     n_replications: int
 
 
-def _build_normalizer_state(
-    config: ExperimentConfig,
-) -> tuple[Pipeline | None, dict[str, Normalizer] | None, list[str]]:
-    """Build fresh normalizer(s) from config.
-
-    Returns:
-        (pipeline, per_covariate_normalizers, normalizable_names)
-    """
-    normalizable_names = get_normalizable_names(config)
-    if not normalizable_names:
-        return None, None, normalizable_names
-    try:
-        pipeline = build_pipeline(config)
-        return pipeline, None, normalizable_names
-    except ValueError:
-        normalizers = build_normalizers(config)
-        return None, (normalizers if normalizers else None), normalizable_names
-
-
 def run_replication(
     config: ExperimentConfig,
     participants: ParticipantData,
@@ -147,18 +118,15 @@ def run_replication(
     if isinstance(model, OutcomeModel) and not isinstance(model, IncrementalModel):
         msg = f"Replay needs an IncrementalModel; {type(model).__name__} only trains in batch"
         raise TypeError(msg)
-    pipeline, normalizers, normalizable_names = _build_normalizer_state(config)
-    treatment_labels = list(config.treatments.labels or [])
-    feature_order = get_feature_order(config)
+    preprocessor = Preprocessor(config)
+    treatment_labels = config.treatment_labels
 
     n_treatments = len(treatment_labels)
     probs = np.zeros((n, n_treatments))
     assignments: list[str | None] = [None] * n
 
     for idx in order:
-        processed = preprocess_covariates(participants.covariates[idx], config)
-        normalize_covariates(processed, pipeline, normalizers, normalizable_names)
-        covariates_array = covariates_to_array(processed, feature_order)
+        covariates_array = preprocessor.partial_fit_transform(participants.covariates[idx])
 
         # Record probabilities BEFORE assignment mutates model state
         prob_dict = model.compute_treatment_probs(covariates_array)
@@ -245,7 +213,7 @@ def replay(
         A ``ReplayResult`` with averaged probabilities and assignment counts.
     """
     n = len(participants)
-    treatment_labels = list(config.treatments.labels or [])
+    treatment_labels = config.treatment_labels
     n_treatments = len(treatment_labels)
 
     prob_sum = np.zeros((n, n_treatments))

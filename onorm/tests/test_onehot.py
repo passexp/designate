@@ -153,7 +153,7 @@ def test_onehot_serialization_structure():
     encoder = OneHotEncoder(n_categories=6)
     data = encoder.to_dict()
 
-    assert data["version"] == "1.0"
+    assert data["version"] == "2"
     assert data["class"] == "OneHotEncoder"
     assert data["config"]["n_categories"] == 6
     assert data["state"] == {}

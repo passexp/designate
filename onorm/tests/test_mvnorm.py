@@ -35,7 +35,7 @@ def correlated_data():
 def fitted_normalizer(correlated_data):
     """Create and fit a normalizer on correlated data."""
     X, n_dim, _, _ = correlated_data
-    normalizer = MultivariateNormalizer(n_dim=n_dim)
+    normalizer = MultivariateNormalizer(n_dim=n_dim, shrinkage=0.0)
     for x in X:
         normalizer.partial_fit(x)
     return normalizer
@@ -59,34 +59,27 @@ def test_mvnorm_basic(simple_data):
 
 
 def test_mvnorm_reset():
-    """Test that reset() properly resets the normalizer state."""
+    """reset() clears the mean and covariance."""
     n_dim = 3
     normalizer = MultivariateNormalizer(n_dim=n_dim)
-
-    # Reset should work
+    for x in default_rng(0).normal(size=(10, n_dim)):
+        normalizer.partial_fit(x)
     normalizer.reset()
-
-    # State should be reset
-    assert normalizer.n == 0, "n should be reset to 0"
-    assert np.allclose(normalizer.muhat, np.zeros(n_dim)), "Mean should be reset"
-    assert np.allclose(normalizer.invsqrtSigmahat, np.eye(n_dim)), (
-        "Inverse sqrt should be reset to identity"
-    )
+    assert normalizer.n == 0
+    assert np.allclose(normalizer.muhat, np.zeros(n_dim))
+    assert np.allclose(normalizer.Sigmahat, 0)
 
 
 def test_mvnorm_initialization():
     """Test MultivariateNormalizer initialization."""
     n_dim = 5
     normalizer = MultivariateNormalizer(n_dim=n_dim)
-
-    assert normalizer.n_dim == n_dim, "Should store n_dim"
-    assert normalizer.n == 0, "Should initialize n to 0"
-    assert normalizer.muhat.shape == (n_dim,), "Mean should have correct shape"
-    assert normalizer.Sigmahat.shape == (n_dim, n_dim), "Covariance should have correct shape"
-    assert normalizer.invsqrtSigmahat.shape == (
-        n_dim,
-        n_dim,
-    ), "Inv sqrt cov should have correct shape"
+    assert normalizer.n_dim == n_dim
+    assert normalizer.n == 0
+    assert normalizer.muhat.shape == (n_dim,)
+    assert normalizer.Sigmahat.shape == (n_dim, n_dim)
+    with pytest.raises(ValueError, match="shrinkage"):
+        MultivariateNormalizer(n_dim=2, shrinkage=1.5)
 
 
 def test_mvnorm_mean_estimation(correlated_data, fitted_normalizer):
@@ -125,8 +118,7 @@ def test_mvnorm_transformation_vs_batch(correlated_data, fitted_normalizer):
     # Batch calculation
     batch_mean = np.mean(X, axis=0)
     batch_cov = np.cov(X.T, ddof=1)
-    batch_cov_inv = np.linalg.inv(batch_cov)
-    batch_cov_invsqrt = np.linalg.cholesky(batch_cov_inv).T
+    batch_L = np.linalg.cholesky(batch_cov)
 
     # Test on new data points
     rng = default_rng(42)
@@ -137,7 +129,7 @@ def test_mvnorm_transformation_vs_batch(correlated_data, fitted_normalizer):
         x_online = normalizer.transform(x.copy())
 
         # Batch transformation
-        x_batch = batch_cov_invsqrt @ (x - batch_mean)
+        x_batch = np.linalg.solve(batch_L, x - batch_mean)
 
         # Should be very close (within numerical precision)
         assert np.allclose(x_online, x_batch, rtol=1e-10, atol=1e-10), (
@@ -170,27 +162,47 @@ def test_mvnorm_decorrelation(correlated_data, fitted_normalizer):
 
 
 def test_mvnorm_singular_covariance():
-    """Test that MultivariateNormalizer handles singular covariance matrices."""
+    """Constant data has zero covariance; transform only centers, and stays finite."""
     n_dim = 3
     normalizer = MultivariateNormalizer(n_dim=n_dim)
-
-    # Create data where all points are identical (singular covariance)
     x_constant = np.array([1.0, 2.0, 3.0])
     for _ in range(10):
         normalizer.partial_fit(x_constant.copy())
+    assert np.allclose(normalizer.Sigmahat, 0)
+    x_transformed = normalizer.transform(np.array([4.0, 5.0, 6.0]))
+    assert np.allclose(x_transformed, [3.0, 3.0, 3.0])
 
-    # Covariance should be zero matrix (singular)
-    assert np.allclose(normalizer.Sigmahat, 0), "Covariance should be zero for constant data"
 
-    # invsqrtSigmahat should fall back to identity when Cholesky fails
-    assert np.allclose(normalizer.invsqrtSigmahat, np.eye(n_dim)), (
-        "Should return identity matrix for singular covariance"
-    )
+def test_mvnorm_collinear_inputs_stay_finite():
+    """A one-hot block is singular (columns sum to 1); shrinkage keeps outputs bounded."""
+    rng = default_rng(3)
+    normalizer = MultivariateNormalizer(n_dim=4)
+    for _ in range(200):
+        x = np.zeros(4)
+        x[rng.integers(3)] = 1.0
+        x[3] = rng.normal()
+        z = normalizer.partial_fit_transform(x)
+        assert np.all(np.isfinite(z))
+        assert np.max(np.abs(z)) < 50
 
-    # Transform should still work (using identity)
-    x_test = np.array([4.0, 5.0, 6.0])
-    x_transformed = normalizer.transform(x_test.copy())
-    assert np.all(np.isfinite(x_transformed)), "Should handle singular covariance gracefully"
+
+def test_mvnorm_exact_singular_raises():
+    normalizer = MultivariateNormalizer(n_dim=2, shrinkage=0.0)
+    for x in ([1.0, 1.0], [2.0, 2.0], [3.0, 3.0]):
+        normalizer.partial_fit(np.array(x))
+    with pytest.raises(ValueError, match="singular"):
+        normalizer.transform(np.array([1.0, 1.0]))
+
+
+def test_mvnorm_finite_when_fewer_samples_than_dims():
+    """Regression: n <= d used to produce huge outputs or silently switch to identity."""
+    rng = default_rng(7)
+    normalizer = MultivariateNormalizer(n_dim=10)
+    for _ in range(5):
+        normalizer.partial_fit(rng.normal(size=10))
+    z = normalizer.transform(rng.normal(size=10))
+    assert np.all(np.isfinite(z))
+    assert np.max(np.abs(z)) < 20
 
 
 def test_mvnorm_one_dimensional():
@@ -237,33 +249,15 @@ def test_mvnorm_partial_fit_transform(correlated_data):
 
 
 def test_mvnorm_small_sample_sizes():
-    """Test MultivariateNormalizer with very small sample sizes."""
+    """Before two observations there is no covariance, so transform returns zeros."""
     n_dim = 3
     normalizer = MultivariateNormalizer(n_dim=n_dim)
     rng = default_rng(456)
-
-    # Test with n=0 (before any fitting)
-    assert normalizer.n == 0
-    assert np.allclose(normalizer.Sigmahat, np.eye(n_dim))
-
-    # Test with n=1
-    x1 = rng.normal(size=n_dim)
-    normalizer.partial_fit(x1)
-    assert normalizer.n == 1
-    # Should return identity for n <= 1
-    assert np.allclose(normalizer.Sigmahat, np.eye(n_dim))
-
-    # Transform should still work
-    x_test = rng.normal(size=n_dim)
-    x_norm = normalizer.transform(x_test.copy())
-    assert np.all(np.isfinite(x_norm))
-
-    # Test with n=2
-    x2 = rng.normal(size=n_dim)
-    normalizer.partial_fit(x2)
-    assert normalizer.n == 2
-    # Now should have actual covariance
-    assert not np.allclose(normalizer.Sigmahat, np.eye(n_dim))
+    assert np.allclose(normalizer.transform(rng.normal(size=n_dim)), 0)
+    normalizer.partial_fit(rng.normal(size=n_dim))
+    assert np.allclose(normalizer.transform(rng.normal(size=n_dim)), 0)
+    normalizer.partial_fit(rng.normal(size=n_dim))
+    assert np.all(np.isfinite(normalizer.transform(rng.normal(size=n_dim))))
 
 
 def test_mvnorm_negative_correlation():
@@ -290,22 +284,12 @@ def test_mvnorm_negative_correlation():
 
 
 def test_mvnorm_properties_before_fitting():
-    """Test accessing properties before any data is fitted."""
+    """Accessing properties before any data is fitted."""
     n_dim = 4
     normalizer = MultivariateNormalizer(n_dim=n_dim)
-
-    # Should have default values
     assert normalizer.n == 0
     assert np.allclose(normalizer.muhat, np.zeros(n_dim))
-    assert np.allclose(normalizer.Sigmahat, np.eye(n_dim))
-    assert np.allclose(normalizer.invsqrtSigmahat, np.eye(n_dim))
-
-    # Transform with default state should just center (subtract zero mean)
-    rng = default_rng(999)
-    x = rng.normal(size=n_dim)
-    x_copy = x.copy()
-    x_transformed = normalizer.transform(x)
-    assert np.allclose(x_transformed, x_copy)
+    assert np.allclose(normalizer.Sigmahat, 0)
 
 
 def test_mvnorm_sequential_reset_and_refit():
@@ -336,7 +320,7 @@ def test_mvnorm_high_dimensional():
     rng = default_rng(222)
 
     X = rng.normal(size=(n_samples, n_dim))
-    normalizer = MultivariateNormalizer(n_dim=n_dim)
+    normalizer = MultivariateNormalizer(n_dim=n_dim, shrinkage=0.0)
 
     for x in X:
         normalizer.partial_fit(x)
@@ -370,7 +354,7 @@ def test_mvnorm_serialization_to_dict(simple_data):
     assert "state" in data
 
     # Check values
-    assert data["version"] == "1.0"
+    assert data["version"] == "2"
     assert data["class"] == "MultivariateNormalizer"
     assert data["config"]["n_dim"] == normalizer.n_dim
     assert "n" in data["state"]
@@ -378,8 +362,8 @@ def test_mvnorm_serialization_to_dict(simple_data):
     assert "_M" in data["state"]
 
     # Check that state arrays are base64 encoded strings
-    assert isinstance(data["state"]["muhat"], str)
-    assert isinstance(data["state"]["_M"], str)
+    assert isinstance(data["state"]["muhat"]["ndarray"], str)
+    assert isinstance(data["state"]["_M"]["ndarray"], str)
     assert isinstance(data["state"]["n"], int)
 
 

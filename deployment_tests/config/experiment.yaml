@@ -5,14 +5,15 @@ experiment:
 covariates:
   age:
     type: numeric
-    required: true
-    normalization:
-      method: standard
   score:
     type: numeric
-    required: true
-    normalization:
-      method: standard
+
+features:
+  x:
+    inputs: [age, score]
+    steps: [standard]
+
+output: x
 
 treatments:
   labels:

@@ -1,12 +1,9 @@
-import json
-from typing import Any
-
 import numpy as np
 
-from .normalization_base import Normalizer
+from .normalization_base import StatelessTransform
 
 
-class OrdinalEncoder(Normalizer):
+class OrdinalEncoder(StatelessTransform):
     """
     Stateless encoder that validates and optionally scales an integer category index.
 
@@ -46,8 +43,9 @@ class OrdinalEncoder(Normalizer):
     - Input must be a 1-D array of shape ``(1,)`` with a non-negative integer value.
     - Output shape is ``(1,)``, same as input.
     - ``partial_fit`` and ``reset`` are no-ops since this encoder is stateless.
-    - State is JSON-serializable via ``to_json()`` / ``from_json()``.
     """
+
+    _config_fields = ("n_categories", "scale")
 
     def __init__(self, n_categories: int, scale: bool = False) -> None:
         if n_categories < 1:
@@ -59,16 +57,6 @@ class OrdinalEncoder(Normalizer):
         self.n_dim = 1
         self.n_categories = n_categories
         self.scale = scale
-
-    def partial_fit(self, x: np.ndarray) -> None:
-        """No-op: OrdinalEncoder is stateless and requires no training.
-
-        Parameters
-        ----------
-        x : np.ndarray
-            Ignored. Accepted for API compatibility.
-        """
-        self._validate_input(x)
 
     def transform(self, x: np.ndarray) -> np.ndarray:
         """Encode an integer category index, optionally scaling to [0, 1].
@@ -97,72 +85,3 @@ class OrdinalEncoder(Normalizer):
         if self.scale:
             value /= self.n_categories - 1
         return np.array([value], dtype=np.float64)
-
-    def partial_fit_transform(self, x: np.ndarray) -> np.ndarray:
-        """Fit (no-op) and transform in one step.
-
-        Parameters
-        ----------
-        x : np.ndarray
-            A 1-D array of shape ``(1,)`` containing the category index.
-
-        Returns
-        -------
-        np.ndarray
-            A 1-D array of shape ``(1,)`` with the ordinal value.
-        """
-        self.partial_fit(x)
-        return self.transform(x)
-
-    def reset(self) -> None:
-        """No-op: OrdinalEncoder is stateless."""
-
-    def to_dict(self) -> dict[str, Any]:
-        """Serialize the encoder configuration to a dictionary.
-
-        Returns
-        -------
-        dict
-            Dictionary with JSON-serializable configuration. Since OrdinalEncoder
-            is stateless, only config is stored (no learned state).
-        """
-        return {
-            "version": "1.0",
-            "class": "OrdinalEncoder",
-            "config": {
-                "n_categories": self.n_categories,
-                "scale": self.scale,
-            },
-            "state": {},
-        }
-
-    @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "OrdinalEncoder":
-        """Deserialize an encoder from a dictionary.
-
-        Parameters
-        ----------
-        data : dict
-            Dictionary created by ``to_dict()``.
-
-        Returns
-        -------
-        OrdinalEncoder
-            Deserialized encoder instance.
-        """
-        if data.get("class") != "OrdinalEncoder":
-            raise ValueError(f"Cannot deserialize {data.get('class')} as OrdinalEncoder")
-        config = data["config"]
-        return cls(
-            n_categories=config["n_categories"],
-            scale=config.get("scale", False),
-        )
-
-    def to_json(self) -> str:
-        """Serialize the encoder to a JSON string."""
-        return json.dumps(self.to_dict(), indent=2)
-
-    @classmethod
-    def from_json(cls, json_str: str) -> "OrdinalEncoder":
-        """Deserialize an encoder from a JSON string."""
-        return cls.from_dict(json.loads(json_str))

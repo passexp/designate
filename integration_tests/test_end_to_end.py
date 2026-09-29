@@ -13,22 +13,19 @@ from datetime import UTC, datetime
 import numpy as np
 import pytest
 from designate.config.schema import (
-    CategoricalValidation,
-    CovariateConfig,
-    CovariateType,
-    Encoding,
+    BooleanCovariate,
+    CategoricalCovariate,
+    DiscreteTreatments,
     ExperimentConfig,
     ExperimentMetadata,
+    FeatureConfig,
     ModelConfig,
-    Normalization,
-    NormalizationConfig,
-    TreatmentConfig,
+    NumericCovariate,
 )
 from designate.db.sqlite import SQLiteBackend
 from designate.models import ModelType
 from designate.models.fixed import FixedProbabilityModel
 from designate.models.serialization import deserialize_model, serialize_model
-from designate.preprocessing import build_normalizers, build_pipeline, preprocess_covariates
 from designate.services.assignment import AssignmentService
 from designate.services.model_update import ModelUpdateService
 from designate.services.monitor import MonitorAction, MonitorService
@@ -42,8 +39,8 @@ from designate.types import DiscreteAssignment
 def simple_config() -> ExperimentConfig:
     return ExperimentConfig(
         experiment=ExperimentMetadata(name="integration-test"),
-        covariates={"age": CovariateConfig(type=CovariateType.NUMERIC)},
-        treatments=TreatmentConfig(labels=["A", "B"]),
+        covariates={"age": NumericCovariate()},
+        treatments=DiscreteTreatments(labels=["A", "B"]),
         model=ModelConfig(type=ModelType.FIXED_PROBABILITY),
     )
 
@@ -53,22 +50,17 @@ def rich_config() -> ExperimentConfig:
     return ExperimentConfig(
         experiment=ExperimentMetadata(name="rich-integration-test"),
         covariates={
-            "age": CovariateConfig(
-                type=CovariateType.NUMERIC,
-                normalization=NormalizationConfig(method=Normalization.STANDARD),
-            ),
-            "income": CovariateConfig(
-                type=CovariateType.NUMERIC,
-                normalization=NormalizationConfig(method=Normalization.STANDARD),
-            ),
-            "gender": CovariateConfig(
-                type=CovariateType.CATEGORICAL,
-                encoding=Encoding.ONEHOT,
-                validation=CategoricalValidation(allowed_values=["M", "F"]),
-            ),
-            "active": CovariateConfig(type=CovariateType.BOOLEAN),
+            "age": NumericCovariate(),
+            "income": NumericCovariate(),
+            "gender": CategoricalCovariate(values=["M", "F"]),
+            "active": BooleanCovariate(),
         },
-        treatments=TreatmentConfig(labels=["control", "treatment"]),
+        features={
+            "numeric": FeatureConfig(inputs=["age", "income"], steps=["standard"]),
+            "gender_oh": FeatureConfig(inputs=["gender"], steps=["onehot"]),
+        },
+        output=["numeric", "gender_oh", "active"],
+        treatments=DiscreteTreatments(labels=["control", "treatment"]),
         model=ModelConfig(
             type=ModelType.FIXED_PROBABILITY,
         ),
@@ -151,8 +143,8 @@ class TestFullCycle:
         # Use a Thompson Sampling config (outcome-time) to test incremental updates
         ts_config = ExperimentConfig(
             experiment=ExperimentMetadata(name="integration-ts-test"),
-            covariates={"age": CovariateConfig(type=CovariateType.NUMERIC)},
-            treatments=TreatmentConfig(labels=["A", "B"]),
+            covariates={"age": NumericCovariate()},
+            treatments=DiscreteTreatments(labels=["A", "B"]),
             model=ModelConfig(
                 type=ModelType.THOMPSON_SAMPLING,
                 hyperparameters={
@@ -208,58 +200,6 @@ class TestFullCycle:
         assert treatment.label in ("A", "B")
 
 
-class TestPreprocessingIntegration:
-    """Verify onorm normalizers integrate with designate preprocessing."""
-
-    def test_build_normalizers_from_config(self, rich_config):
-        normalizers = build_normalizers(rich_config)
-        assert set(normalizers.keys()) == {"age", "income"}
-
-        # Normalizers should accept 1-D data
-        for norm in normalizers.values():
-            norm.partial_fit(np.array([1.0]))
-            result = norm.transform(np.array([1.0]))
-            assert result.shape == (1,)
-
-    def test_build_pipeline_from_config(self, rich_config):
-        pipeline = build_pipeline(rich_config)
-        assert pipeline is not None
-
-        # Pipeline dimension should match number of normalizable covariates
-        x = np.array([30.0, 50000.0])
-        pipeline.partial_fit(x)
-        result = pipeline.transform(x)
-        assert result.shape == (2,)
-
-    def test_preprocess_covariates_with_categoricals(self, rich_config):
-        processed = preprocess_covariates(
-            {"age": 30, "income": 50000, "gender": "M", "active": True},
-            rich_config,
-        )
-        assert processed["age"] == 30.0
-        assert processed["income"] == 50000.0
-        assert processed["gender_M"] == 1.0
-        assert processed["gender_F"] == 0.0
-        assert processed["active"] == 1.0
-
-    def test_pipeline_streaming_updates(self, rich_config):
-        """Verify pipeline maintains running statistics (onorm constant-memory)."""
-        pipeline = build_pipeline(rich_config)
-        assert pipeline is not None
-
-        # Simulate streaming data
-        rng = np.random.default_rng(42)
-        for _ in range(100):
-            x = rng.normal(loc=[30.0, 50000.0], scale=[10.0, 20000.0])
-            pipeline.partial_fit(x)
-
-        # After fitting, transformed values should be approximately standardized
-        test_x = np.array([30.0, 50000.0])
-        result = pipeline.transform(test_x)
-        # Mean-ish inputs should produce near-zero outputs for standard normalization
-        assert all(abs(v) < 0.5 for v in result)
-
-
 class TestCrossPackageFlow:
     """Full flow using preprocessing + normalization + assignment."""
 
@@ -282,8 +222,7 @@ class TestCrossPackageFlow:
         assert row is not None
         assert row["raw_data"]["age"] == 30
         assert row["raw_data"]["gender"] == "M"
-        assert "age" in row["processed_data"]
-        assert "gender_M" in row["processed_data"]
+        assert set(row["processed_data"]) == {"age", "income", "gender=M", "gender=F", "active"}
 
     def test_multi_participant_with_varied_covariates(self, rich_config, db, storage):
         """Multiple participants with different covariate values."""

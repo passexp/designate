@@ -1,28 +1,28 @@
-"""Build onorm normalizers from experiment configuration."""
+"""Turn raw covariates into the model's feature vector.
+
+The experiment config's ``features`` block describes a DAG of transforms
+(see :class:`designate.config.schema.FeatureConfig`).  :func:`build_graph`
+compiles it to an :class:`onorm.Graph`; :class:`Preprocessor` validates and
+encodes raw covariates, runs them through the graph, and carries the
+graph's learned state.
+"""
 
 from __future__ import annotations
 
-import hashlib
-from typing import Any
+import json
+from collections.abc import Callable, Mapping
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
-from onorm.normalization_base import Normalizer
 
-from designate.config.schema import (
-    CovariateConfig,
-    CovariateType,
-    Encoding,
-    ExperimentConfig,
-    HashingConfig,
-    MinMaxStep,
-    Normalization,
-    QuantileStep,
-    StandardStep,
-    WinsorizeStep,
-)
+from designate.config.schema import CategoricalCovariate, Step
 from onorm import (
     FeatureHasher,
+    Graph,
     MinMaxScaler,
+    MultivariateNormalizer,
+    Node,
+    Normalizer,
     OneHotEncoder,
     OrdinalEncoder,
     Pipeline,
@@ -31,453 +31,218 @@ from onorm import (
     Winsorizer,
 )
 
-__all__ = [
-    "build_encoders",
-    "build_normalizers",
-    "build_pipeline",
-    "covariates_batch_to_array",
-    "covariates_to_array",
-    "get_feature_order",
-    "get_normalizable_names",
-    "normalize_covariates",
-    "preprocess_covariates",
-]
+if TYPE_CHECKING:
+    from designate.config.schema import ExperimentConfig, FeatureConfig
 
-_NORMALIZER_MAP: dict[Normalization, type[Normalizer]] = {
-    Normalization.STANDARD: StandardScaler,
-    Normalization.MINMAX: MinMaxScaler,
-    Normalization.WINSORIZE: Winsorizer,
-    Normalization.QUANTILE: QuantileTransformer,
+__all__ = ["Preprocessor", "build_graph", "features_to_array"]
+
+# Steps that take ``n_dim`` plus their own keyword parameters.
+_NUMERIC_STEPS: dict[Step, Callable[..., Normalizer]] = {
+    Step.STANDARD: StandardScaler,
+    Step.MINMAX: MinMaxScaler,
+    Step.WINSORIZE: Winsorizer,
+    Step.QUANTILE: QuantileTransformer,
+    Step.WHITEN: MultivariateNormalizer,
 }
-
-# Single-step type: either a plain method string or a typed step model.
-_SingleStep = Normalization | StandardStep | MinMaxStep | WinsorizeStep | QuantileStep
-
-
-def _build_single_normalizer(step: _SingleStep, n_dim: int) -> Normalizer:
-    """Instantiate a single normalizer from a step spec (string or step model)."""
-    if isinstance(step, str):
-        return _NORMALIZER_MAP[step](n_dim=n_dim)
-
-    # Typed step model — extract params beyond ``name``
-    kwargs: dict[str, Any] = {"n_dim": n_dim}
-    if isinstance(step, StandardStep):
-        kwargs.update(with_mean=step.with_mean, with_std=step.with_std, ddof=step.ddof)
-    elif isinstance(step, WinsorizeStep):
-        kwargs.update(clip_q=step.clip_q, max_centroids=step.max_centroids)
-    elif isinstance(step, QuantileStep):
-        kwargs.update(
-            max_centroids=step.max_centroids,
-            target_distribution=step.target_distribution,
-        )
-    # MinMaxStep has no extra params
-
-    return _NORMALIZER_MAP[Normalization(step.name)](**kwargs)
+_ENCODING_STEPS = {Step.ONEHOT, Step.ORDINAL, Step.HASH}
+_DEFAULT_HASH_WIDTH = 32
 
 
-def _resolve_method(
-    method: _SingleStep | list[_SingleStep],
-    n_dim: int,
-) -> Normalizer:
-    """Build a normalizer (or pipeline) from a NormalizationConfig.method value."""
-    if isinstance(method, list):
-        return Pipeline([_build_single_normalizer(s, n_dim) for s in method])
-    return _build_single_normalizer(method, n_dim)
+def build_graph(config: ExperimentConfig) -> Graph:
+    """Compile the config's feature graph (or the default one) to an :class:`onorm.Graph`.
 
-
-def build_normalizers(config: ExperimentConfig) -> dict[str, Normalizer]:
-    """Build per-covariate normalizers from experiment config.
-
-    Returns a dict mapping covariate name to its onorm normalizer instance.
-    Only numeric/integer covariates with a ``normalization`` block are included.
-    Each normalizer is initialized with ``n_dim=1``.
-
-    When a covariate's method is a list of steps, the result is a
-    :class:`Pipeline` wrapping those normalizers in order.
-
-    Args:
-        config: Validated experiment configuration.
-
-    Returns:
-        Dict of ``{covariate_name: Normalizer}`` ready for
-        ``partial_fit`` / ``transform``.
-    """
-    _numeric = (CovariateType.NUMERIC, CovariateType.INTEGER)
-    normalizers: dict[str, Normalizer] = {}
-    for name, cov in config.covariates.items():
-        if cov.normalization is not None and cov.type in _numeric:
-            normalizers[name] = _resolve_method(cov.normalization.method, n_dim=1)
-    return normalizers
-
-
-def build_encoders(
-    config: ExperimentConfig,
-) -> dict[str, OneHotEncoder | OrdinalEncoder | FeatureHasher]:
-    """Build per-covariate encoders from experiment config.
-
-    Returns a dict mapping covariate name to its onorm encoder instance.
-    Only categorical covariates are included. Encoders are stateless — this
-    function exists to avoid re-allocating them on every assignment call.
-    """
-    from designate.config.schema import CategoricalValidation
-
-    encoders: dict[str, OneHotEncoder | OrdinalEncoder | FeatureHasher] = {}
-    for name, cov in config.covariates.items():
-        if cov.type != CovariateType.CATEGORICAL:
-            continue
-        encoding = cov.encoding or Encoding.ONEHOT
-        if encoding == Encoding.ONEHOT:
-            if cov.validation and isinstance(cov.validation, CategoricalValidation):
-                encoders[name] = OneHotEncoder(n_categories=len(cov.validation.allowed_values))
-        elif encoding == Encoding.ORDINAL:
-            if cov.validation and isinstance(cov.validation, CategoricalValidation):
-                encoders[name] = OrdinalEncoder(n_categories=len(cov.validation.allowed_values))
-        elif encoding == Encoding.HASHING:
-            hashing_cfg = cov.hashing or HashingConfig()
-            encoders[name] = FeatureHasher(
-                n_dim=1, n_features_out=hashing_cfg.n_features_out, categorical=[0]
-            )
-    return encoders
-
-
-def build_pipeline(config: ExperimentConfig) -> Pipeline | None:
-    """Build a single multi-dimensional normalizer pipeline from config.
-
-    Unlike :func:`build_normalizers` (which creates per-covariate normalizers),
-    this constructs a single :class:`Pipeline` operating on a vector of all
-    normalizable covariates at once.  The dimension ``n_dim`` is computed from
-    the config — specifically, the number of numeric/integer covariates that
-    have a normalization block.
-
-    All normalizable covariates must share the same plain-string normalization
-    method.  If different methods are needed per covariate, or if any covariate
-    uses a parameterized step or pipeline chain, use :func:`build_normalizers`
-    instead.
-
-    Args:
-        config: Validated experiment configuration.
-
-    Returns:
-        A ``Pipeline`` wrapping a single normalizer with the correct ``n_dim``,
-        or ``None`` if no covariates require normalization.
+    Without a ``features`` block, the default graph passes numeric, integer,
+    boolean and vector covariates through unchanged, one-hot encodes
+    categoricals with ``values`` and hashes open-vocabulary categoricals.
 
     Raises:
-        ValueError: If covariates specify different normalization methods,
-            or if any covariate uses a pipeline chain or parameterized step.
+        ValueError: If the graph is invalid — unknown names, cycles, width
+            mismatches, bad step parameters, or a categorical covariate used
+            anywhere but as the input of an encoding step.
     """
-    names = get_normalizable_names(config)
-    if not names:
-        return None
+    covariates = config.covariates
+    features = dict(config.features) if config.features else _default_features(config)
+    raw_output = config.output if config.features else _default_output(config, features)
+    output = [raw_output] if isinstance(raw_output, str) else list(raw_output or [])
 
-    n_dim = len(names)
-
-    # Collect distinct methods — only plain strings are eligible
-    methods: set[str] = set()
-    for name in names:
-        cov = config.covariates[name]
-        assert cov.normalization is not None  # guaranteed by get_normalizable_names
-        method = cov.normalization.method
-        if not isinstance(method, str):
-            msg = (
-                "build_pipeline requires plain string methods for all covariates. "
-                f"Covariate {name!r} uses a parameterized step or pipeline chain. "
-                "Use build_normalizers() for per-covariate normalizers."
-            )
+    shadowed = sorted(set(features) & set(covariates))
+    if shadowed:
+        msg = f"Names used for both inputs and nodes: {shadowed}; rename the feature nodes"
+        raise ValueError(msg)
+    for name in output:
+        if isinstance(covariates.get(name), CategoricalCovariate):
+            msg = f"Categorical covariate {name!r} must be encoded (onehot, ordinal or hash) first"
             raise ValueError(msg)
-        methods.add(method)
 
-    if len(methods) > 1:
+    widths = {name: cov.width for name, cov in covariates.items()}
+    input_names = {
+        name: [name] if cov.width == 1 else [f"{name}[{i}]" for i in range(cov.width)]
+        for name, cov in covariates.items()
+    }
+    # Build parents before children so each transform knows its input width.
+    built: dict[str, Node] = {}
+
+    def build(name: str, path: tuple[str, ...]) -> None:
+        if name in built or name not in features:
+            return
+        if name in path:
+            cycle = " -> ".join((*path[path.index(name) :], name))
+            msg = f"Graph has a cycle: {cycle}"
+            raise ValueError(msg)
+        for parent in features[name].inputs:
+            build(parent, (*path, name))
+        feature = features[name]
+        built[name] = Node(feature.inputs, _build_transform(name, feature, config, built))
+
+    for name in features:
+        build(name, ())
+    nodes = {name: built[name] for name in features}
+    return Graph(widths, nodes, output, input_names)
+
+
+def _default_output(config: ExperimentConfig, features: Mapping[str, FeatureConfig]) -> list[str]:
+    """Default output order: each covariate, or the node that encodes it."""
+    encoded = {f.inputs[0]: name for name, f in features.items()}
+    return [encoded.get(name, name) for name in config.covariates]
+
+
+def _default_features(config: ExperimentConfig) -> dict[str, FeatureConfig]:
+    from designate.config.schema import FeatureConfig
+
+    features: dict[str, FeatureConfig] = {}
+    for name, cov in config.covariates.items():
+        if isinstance(cov, CategoricalCovariate):
+            if cov.values is None:
+                steps: list[Any] = [{Step.HASH: {"n_features_out": _DEFAULT_HASH_WIDTH}}]
+                features[f"{name}_hash"] = FeatureConfig(inputs=[name], steps=steps)
+            else:
+                features[f"{name}_onehot"] = FeatureConfig(inputs=[name], steps=[Step.ONEHOT])
+    return features
+
+
+def _width(name: str, config: ExperimentConfig, nodes: Mapping[str, Node]) -> int:
+    """Width of a covariate or an already-built node (unknown names report as 0)."""
+    if name in config.covariates:
+        return config.covariates[name].width
+    node = nodes.get(name)
+    if node is None:
+        return 0
+    if node.transform is not None:
+        return node.transform.n_out
+    return sum(_width(p, config, nodes) for p in node.inputs)
+
+
+def _build_transform(
+    node_name: str,
+    feature: FeatureConfig,
+    config: ExperimentConfig,
+    nodes: Mapping[str, Node],
+) -> Normalizer | None:
+    steps = feature.parsed_steps()
+    categorical = [
+        i
+        for i, name in enumerate(feature.inputs)
+        if isinstance(config.covariates.get(name), CategoricalCovariate)
+    ]
+    first = steps[0][0] if steps else None
+    if categorical and first not in _ENCODING_STEPS:
         msg = (
-            f"build_pipeline requires all covariates to share one normalization method, "
-            f"but found {methods}. Use build_normalizers() for per-covariate normalizers."
+            f"Feature {node_name!r}: categorical inputs must be encoded by a first step "
+            "of onehot, ordinal or hash"
         )
         raise ValueError(msg)
 
-    method = methods.pop()
-    cls = _NORMALIZER_MAP[Normalization(method)]
-    return Pipeline([cls(n_dim=n_dim)])
+    width = sum(_width(p, config, nodes) for p in feature.inputs)
+    transforms: list[Normalizer] = []
+    for i, (step, params) in enumerate(steps):
+        try:
+            if step in _NUMERIC_STEPS:
+                transform = _NUMERIC_STEPS[step](n_dim=width, **params)
+            elif step == Step.HASH:
+                cats = categorical if i == 0 else []
+                transform = FeatureHasher(n_dim=width, categorical=cats, **params)
+            else:
+                transform = _encoder(node_name, feature, config, step, params, i)
+        except TypeError as exc:
+            msg = f"Feature {node_name!r}: invalid parameters for step {step!s}: {exc}"
+            raise ValueError(msg) from None
+        transforms.append(transform)
+        width = transform.n_out
+    if not transforms:
+        return None
+    return transforms[0] if len(transforms) == 1 else Pipeline(transforms)
 
 
-def normalize_covariates(
-    processed: dict[str, float],
-    pipeline: Pipeline | None,
-    normalizers: dict[str, Normalizer] | None,
-    normalizable_names: list[str],
-) -> None:
-    """Incrementally normalize processed covariates in place.
-
-    Applies ``partial_fit_transform`` using either a single multi-dimensional
-    ``Pipeline`` or per-covariate ``Normalizer`` instances.  This is the
-    shared normalization step used by both :class:`AssignmentService` and the
-    analysis replay engine.
-
-    Args:
-        processed: Mutable dict of preprocessed covariate values (modified
-            in place).
-        pipeline: A multi-dimensional normalizer pipeline, or ``None``.
-        normalizers: Per-covariate normalizer instances, or ``None``.
-        normalizable_names: Ordered covariate names eligible for
-            normalization.
-    """
-    if pipeline is not None and normalizable_names:
-        x = np.array([processed[name] for name in normalizable_names])
-        x_norm = pipeline.partial_fit_transform(x)
-        for i, name in enumerate(normalizable_names):
-            processed[name] = float(x_norm[i])
-    elif normalizers is not None:
-        for name, norm in normalizers.items():
-            if name in processed:
-                x = np.array([processed[name]])
-                x_norm = norm.partial_fit_transform(x)
-                processed[name] = float(x_norm[0])
-
-
-def get_normalizable_names(config: ExperimentConfig) -> list[str]:
-    """Return the covariate names that will be normalized, in order."""
-    _numeric = (CovariateType.NUMERIC, CovariateType.INTEGER)
-    return [
-        name
-        for name, cov in config.covariates.items()
-        if cov.normalization is not None and cov.type in _numeric
-    ]
-
-
-def preprocess_covariates(
-    raw: dict[str, Any],
+def _encoder(
+    node_name: str,
+    feature: FeatureConfig,
     config: ExperimentConfig,
-    *,
-    encoders: dict[str, OneHotEncoder | OrdinalEncoder | FeatureHasher] | None = None,
-) -> dict[str, float]:
-    """Validate, encode, and normalize raw covariates.
-
-    Steps:
-    1. Validate required covariates are present.
-    2. Convert booleans to 0/1 floats.
-    3. One-hot or ordinal encode categoricals.
-    4. Pass numeric values through (normalization is handled by the
-       pipeline separately so that ``partial_fit`` can be called
-       incrementally by the service layer).
-
-    Args:
-        raw: Raw covariate values from a participant.
-        config: Validated experiment configuration.
-        encoders: Optional pre-built encoders from :func:`build_encoders`.
-            When provided, avoids re-instantiating encoders on every call.
-
-    Returns:
-        Flat dict of processed covariate features as floats.
-
-    Raises:
-        ValueError: If a required covariate is missing or invalid.
-    """
-    processed: dict[str, float] = {}
-
-    for name, cov_cfg in config.covariates.items():
-        value = raw.get(name)
-
-        # Check required
-        if value is None:
-            if cov_cfg.required:
-                msg = f"Missing required covariate: {name}"
-                raise ValueError(msg)
-            continue
-
-        encoder = encoders.get(name) if encoders else None
-        processed.update(_encode_covariate(name, value, cov_cfg, encoder=encoder))
-
-    return processed
-
-
-def _encode_covariate(
-    name: str,
-    value: Any,
-    cov_cfg: CovariateConfig,
-    *,
-    encoder: OneHotEncoder | OrdinalEncoder | FeatureHasher | None = None,
-) -> dict[str, float]:
-    """Encode a single covariate value into one or more float features."""
-    if cov_cfg.type == CovariateType.BOOLEAN:
-        return {name: float(bool(value))}
-
-    if cov_cfg.type == CovariateType.CATEGORICAL:
-        return _encode_categorical(name, value, cov_cfg, encoder=encoder)
-
-    # numeric / integer
-    try:
-        fval = float(value)
-    except (ValueError, TypeError) as exc:
-        msg = f"Cannot convert covariate {name!r} value {value!r} to float"
-        raise ValueError(msg) from exc
-
-    if cov_cfg.validation is not None:
-        from designate.config.schema import NumericValidation
-
-        if isinstance(cov_cfg.validation, NumericValidation):
-            if cov_cfg.validation.min is not None and fval < cov_cfg.validation.min:
-                msg = f"Covariate {name!r} value {fval} is below minimum {cov_cfg.validation.min}"
-                raise ValueError(msg)
-            if cov_cfg.validation.max is not None and fval > cov_cfg.validation.max:
-                msg = f"Covariate {name!r} value {fval} is above maximum {cov_cfg.validation.max}"
-                raise ValueError(msg)
-
-    return {name: fval}
-
-
-def _require_allowed_values(name: str, cov_cfg: CovariateConfig, encoding: str) -> list[str]:
-    """Return allowed_values or raise if missing for onehot/ordinal encoding."""
-    from designate.config.schema import CategoricalValidation
-
-    if cov_cfg.validation is None:
-        msg = f"{encoding} encoding for {name!r} requires validation.allowed_values"
-        raise ValueError(msg)
-    if not isinstance(cov_cfg.validation, CategoricalValidation):
-        msg = f"Expected CategoricalValidation for categorical covariate {name!r}"
-        raise ValueError(msg)
-    return cov_cfg.validation.allowed_values
-
-
-def _encode_categorical(
-    name: str,
-    value: Any,
-    cov_cfg: CovariateConfig,
-    *,
-    encoder: OneHotEncoder | OrdinalEncoder | FeatureHasher | None = None,
-) -> dict[str, float]:
-    """One-hot, ordinal, or hashing encode a categorical covariate."""
-    from designate.config.schema import CategoricalValidation
-
-    value_str = str(value)
-
-    # Validate against allowed values if specified
+    step: Step,
+    params: dict[str, Any],
+    position: int,
+) -> Normalizer:
+    cov = config.covariates.get(feature.inputs[0])
     if (
-        isinstance(cov_cfg.validation, CategoricalValidation)
-        and value_str not in cov_cfg.validation.allowed_values
+        position != 0
+        or len(feature.inputs) != 1
+        or not isinstance(cov, CategoricalCovariate)
+        or cov.values is None
     ):
         msg = (
-            f"Invalid value {value_str!r} for categorical covariate {name!r}. "
-            f"Allowed: {cov_cfg.validation.allowed_values}"
+            f"Feature {node_name!r}: {step!s} must be the first step of a node whose single "
+            "input is a categorical covariate with `values`"
         )
         raise ValueError(msg)
-
-    encoding = cov_cfg.encoding or Encoding.ONEHOT
-
-    if encoding == Encoding.HASHING:
-        hasher = encoder if isinstance(encoder, FeatureHasher) else None
-        return _encode_hashing(name, value_str, cov_cfg, hasher=hasher)
-
-    allowed = _require_allowed_values(name, cov_cfg, encoding)
-    idx = allowed.index(value_str)
-
-    n_cat = len(allowed)
-
-    if encoding == Encoding.ONEHOT:
-        onehot = (
-            encoder if isinstance(encoder, OneHotEncoder) else OneHotEncoder(n_categories=n_cat)
-        )
-        encoded = onehot.transform(np.array([float(idx)]))
-        return {f"{name}_{cat}": encoded[i] for i, cat in enumerate(allowed)}
-
-    # ordinal
-    ordinal = encoder if isinstance(encoder, OrdinalEncoder) else OrdinalEncoder(n_categories=n_cat)
-    encoded = ordinal.transform(np.array([float(idx)]))
-    return {name: encoded[0]}
+    if step == Step.ONEHOT:
+        return OneHotEncoder(n_categories=len(cov.values), categories=cov.values, **params)
+    return OrdinalEncoder(n_categories=len(cov.values), **params)
 
 
-def _encode_hashing(
-    name: str,
-    value_str: str,
-    cov_cfg: CovariateConfig,
-    *,
-    hasher: FeatureHasher | None = None,
-) -> dict[str, float]:
-    """Hash-encode a categorical covariate using FeatureHasher.
+def features_to_array(processed: Mapping[str, float], feature_names: list[str]) -> np.ndarray:
+    """Order a stored ``processed_data`` mapping as the model's feature vector."""
+    return np.array([processed[name] for name in feature_names], dtype=np.float64)
 
-    Uses a deterministic hash of the string value to produce a fixed-size
-    numeric vector.  No ``allowed_values`` are required.
+
+class Preprocessor:
+    """Validate, encode and transform raw covariates for one experiment.
+
+    Holds the learned state of the feature graph (running means, quantile
+    digests, covariances); it is constant-memory and JSON-serializable.
     """
-    hashing_cfg = cov_cfg.hashing or HashingConfig()
-    n_out = hashing_cfg.n_features_out
 
-    # SHA-256 gives O(1) cost regardless of string length and 64-bit precision,
-    # matching FeatureHasher's internal _hash_pair (which also uses digest[:8]).
-    cat_int = int.from_bytes(hashlib.sha256(value_str.encode("utf-8")).digest()[:8], "big")
-    if hasher is None:
-        hasher = FeatureHasher(n_dim=1, n_features_out=n_out, categorical=[0])
-    hashed = hasher.transform(np.array([float(cat_int)]))
-    return {f"{name}_hash_{i}": hashed[i] for i in range(n_out)}
+    def __init__(self, config: ExperimentConfig) -> None:
+        self._covariates = config.covariates
+        self.graph = build_graph(config)
 
+    @property
+    def feature_names(self) -> list[str]:
+        """Names of the model-input features, in vector order."""
+        return self.graph.output_names
 
-# ── Feature ordering & dict→array conversion ─────────────────────────
+    def encode(self, raw: Mapping[str, Any]) -> dict[str, np.ndarray]:
+        """Validate raw covariates and encode each as a float vector (defaults applied)."""
+        return {name: cov.encode(name, raw.get(name)) for name, cov in self._covariates.items()}
 
+    def partial_fit_transform(self, raw: Mapping[str, Any]) -> np.ndarray:
+        """Update the graph's statistics with this participant and return the feature vector."""
+        return self.graph.partial_fit_transform(self.encode(raw))
 
-def get_feature_order(config: ExperimentConfig) -> list[str]:
-    """Return the canonical ordering of processed feature names.
+    def transform(self, raw: Mapping[str, Any]) -> np.ndarray:
+        """Return the feature vector without updating any state."""
+        return self.graph.transform(self.encode(raw))
 
-    This is the single source of truth for converting a ``dict[str, float]``
-    produced by :func:`preprocess_covariates` into a 1-D numpy array.  The
-    ordering is determined by iterating config covariates and expanding
-    one-hot categoricals into their individual columns.
+    def as_dict(self, features: np.ndarray) -> dict[str, float]:
+        """Label a feature vector with :attr:`feature_names` (for storage)."""
+        return dict(zip(self.feature_names, features.tolist(), strict=True))
 
-    Args:
-        config: Validated experiment configuration.
+    def to_json(self) -> str:
+        """Serialize the graph's structure and learned state."""
+        return json.dumps(self.graph.to_dict())
 
-    Returns:
-        Sorted list of processed feature names in canonical order.
-    """
-    names: list[str] = []
-    for name, cov_cfg in config.covariates.items():
-        if cov_cfg.type == CovariateType.CATEGORICAL:
-            encoding = cov_cfg.encoding or Encoding.ONEHOT
-            if encoding == Encoding.HASHING:
-                hashing_cfg = cov_cfg.hashing or HashingConfig()
-                names.extend(f"{name}_hash_{i}" for i in range(hashing_cfg.n_features_out))
-                continue
-            if encoding == Encoding.ONEHOT and cov_cfg.validation is not None:
-                from designate.config.schema import CategoricalValidation
-
-                if isinstance(cov_cfg.validation, CategoricalValidation):
-                    names.extend(f"{name}_{cat}" for cat in cov_cfg.validation.allowed_values)
-                    continue
-            # ordinal or no allowed_values: single column
-            names.append(name)
-        else:
-            # numeric, integer, boolean: single column
-            names.append(name)
-    return names
-
-
-def covariates_to_array(
-    processed: dict[str, float],
-    feature_order: list[str],
-) -> np.ndarray:
-    """Convert a processed covariate dict to a 1-D numpy array.
-
-    Args:
-        processed: Output of :func:`preprocess_covariates`.
-        feature_order: Canonical feature ordering from :func:`get_feature_order`.
-
-    Returns:
-        1-D float64 array of shape ``(D,)``.
-    """
-    return np.array([processed.get(name, 0.0) for name in feature_order], dtype=np.float64)
-
-
-def covariates_batch_to_array(
-    rows: list[dict[str, float]],
-    feature_order: list[str],
-) -> np.ndarray:
-    """Convert a list of processed covariate dicts to a 2-D numpy array.
-
-    Args:
-        rows: List of per-participant processed covariate dicts.
-        feature_order: Canonical feature ordering from :func:`get_feature_order`.
-
-    Returns:
-        2-D float64 array of shape ``(N, D)``.
-    """
-    if not rows:
-        return np.zeros((0, len(feature_order)), dtype=np.float64)
-    return np.array(
-        [[row.get(name, 0.0) for name in feature_order] for row in rows],
-        dtype=np.float64,
-    )
+    def load_json(self, data: str) -> None:
+        """Restore learned state saved by :meth:`to_json` for the same feature graph."""
+        graph = Graph.from_dict(json.loads(data))
+        if graph.output_names != self.feature_names:
+            msg = "Saved preprocessor state does not match this experiment's feature graph"
+            raise ValueError(msg)
+        self.graph = graph

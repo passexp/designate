@@ -7,22 +7,19 @@ sorted by assignment time.
 
 from __future__ import annotations
 
-import json
 import logging
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlparse
 
 import pandas as pd
+from designate.config.schema import ExperimentConfig
 from designate.db.base import DatabaseBackend
 from designate.models.base import BaseModel
 from designate.models.serialization import deserialize_model
+from designate.preprocessing import Preprocessor
 from designate.storage.base import StorageBackend
 from designate.storage.filesystem import FilesystemStorage
-from onorm.normalization_base import Normalizer
-
-from onorm import Pipeline
-from onorm import normalizer_from_dict as _onorm_normalizer_from_dict
 
 logger = logging.getLogger(__name__)
 
@@ -187,32 +184,26 @@ def load_model(storage: StorageBackend, version: str | None = None) -> BaseModel
     return deserialize_model(data)
 
 
-def load_normalizer(
+def load_preprocessor(
+    config: ExperimentConfig,
     storage: StorageBackend,
     version: str | None = None,
-) -> Pipeline | dict[str, Normalizer]:
-    """Load and deserialize normalizer state from storage.
+) -> Preprocessor:
+    """Load the preprocessor (feature graph and its learned state) saved with a version.
 
     Args:
-        storage: Storage backend containing normalizer artifacts.
+        config: The experiment configuration the state belongs to.
+        storage: Storage backend containing the saved state.
         version: Specific version to load. ``None`` loads the latest.
-
-    Returns:
-        A ``Pipeline`` or dict of per-covariate normalizers.
     """
     if version is None:
         version = storage.get_latest_version()
         if version is None:
             msg = "No model versions available in storage"
             raise RuntimeError(msg)
-    blob = storage.load_normalizer(version).decode()
-    parsed = json.loads(blob)
-    if "normalizers" in parsed:
-        return {
-            name: _onorm_normalizer_from_dict(state)
-            for name, state in parsed["normalizers"].items()
-        }
-    return Pipeline.from_json(blob)
+    preprocessor = Preprocessor(config)
+    preprocessor.load_json(storage.load_normalizer(version).decode())
+    return preprocessor
 
 
 def list_versions(storage: StorageBackend) -> list[str]:

@@ -12,12 +12,11 @@ from pathlib import Path
 import httpx
 import pytest
 from designate.config.schema import (
-    CovariateConfig,
-    CovariateType,
+    DiscreteTreatments,
     ExperimentConfig,
     ExperimentMetadata,
     ModelConfig,
-    TreatmentConfig,
+    NumericCovariate,
 )
 from designate.db.sqlite import SQLiteBackend
 from designate.models import ModelType
@@ -38,9 +37,9 @@ def _make_test_app(tmp_path: str):
     config = ExperimentConfig(
         experiment=ExperimentMetadata(name="integration-test"),
         covariates={
-            "age": CovariateConfig(type=CovariateType.NUMERIC),
+            "age": NumericCovariate(),
         },
-        treatments=TreatmentConfig(labels=["control", "treatment"]),
+        treatments=DiscreteTreatments(labels=["control", "treatment"]),
         model=ModelConfig(
             type=ModelType.FIXED_PROBABILITY,
         ),

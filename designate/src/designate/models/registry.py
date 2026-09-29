@@ -85,12 +85,12 @@ def build_model(config: ExperimentConfig, *, seed: int | None = None) -> BaseMod
     :class:`CovariateModel`) from the preprocessing, hyperparameters from
     ``model.hyperparameters`` and the seed from *seed* or ``model.seed``.
     """
-    from designate.preprocessing import get_feature_order
+    from designate.preprocessing import build_graph
 
     cls = get_model_class(config.model.type)
     kwargs: dict[str, Any] = dict(config.model.hyperparameters)
     if issubclass(cls, CovariateModel):
-        kwargs["D"] = len(get_feature_order(config))
+        kwargs["D"] = build_graph(config).n_out
     return cls(
         config.treatment_labels,
         seed=config.model.seed if seed is None else seed,
