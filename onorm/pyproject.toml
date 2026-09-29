@@ -31,7 +31,6 @@ Repository = "https://github.com/passexp/designate"
 dev = [
     "pytest>=8.3.2",
     "coverage>=7.6.1",
-    "pytest-order>=1.2.1",
 ]
 
 [build-system]

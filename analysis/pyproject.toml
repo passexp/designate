@@ -17,7 +17,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-plotting = ["matplotlib>=3.7", "seaborn>=0.13"]
+plotting = ["matplotlib>=3.7"]
 
 [build-system]
 requires = ["hatchling"]
