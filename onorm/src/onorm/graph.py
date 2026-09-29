@@ -179,11 +179,11 @@ class Graph:
             results[name] = x
         for name in self._plan.order:
             node = self.nodes[name]
-            x = np.concatenate([results[p] for p in node.inputs])
+            x = np.concatenate([results[p] for p in node.inputs] or [np.zeros(0)])
             if node.transform is not None:
                 x = node.transform.partial_fit_transform(x) if fit else node.transform.transform(x)
             results[name] = x
-        return np.concatenate([results[name] for name in self.output])
+        return np.concatenate([results[name] for name in self.output] or [np.zeros(0)])
 
     def partial_fit_transform(self, values: Mapping[str, np.ndarray]) -> np.ndarray:
         """Update every transform with this observation and return the output vector."""

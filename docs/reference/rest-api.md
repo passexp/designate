@@ -177,10 +177,7 @@ own UTC clock; the request cannot set it.
 |--------|-----------|
 | `404` | The participant does not exist or has no treatment |
 | `409` | A response is already recorded for the participant; the first one is kept |
-| `422` | `response` or `participant_id` is missing |
-
-A `null` `response` is rejected by the database layer with an unhandled
-`ValueError`, which the server returns as `500 Internal Server Error`.
+| `422` | `response` or `participant_id` is missing, or `response` is `null` |
 
 Recording a response does not update the model; see
 [`updates`](config-schema.md#updates) for when updates run.
@@ -274,9 +271,9 @@ per process.
 
 | Field | Description |
 |-------|-------------|
-| `assignments_total` | Assignment attempts handled by the assignment service (`/assign` and background assignments), including ones that returned an existing treatment and ones that failed validation |
+| `assignments_total` | Successful calls to the assignment service (`/assign` and background assignments), including ones that returned an existing treatment; failed ones (for example invalid covariates) are not counted |
 | `responses_total` | Responses recorded successfully |
-| `training_runs_total` | Model updates attempted: `POST /train`, automatic full rebuilds and incremental updates, including ones that failed |
-| `current_model_version` | The loaded version as of startup, the last assignment attempt or the last update (a reload by the refresh loop shows up at the next assignment) |
-| `assignment_latency` | Seconds per assignment attempt: `count`, `total`, `min`, `max`, `mean` (`null` while `count` is 0) |
-| `training_duration` | Seconds per update attempt, same fields |
+| `training_runs_total` | Completed model updates: `POST /train`, automatic full rebuilds and incremental updates; failed ones are not counted |
+| `current_model_version` | The loaded version as of startup, the last successful assignment or the last update (a reload by the refresh loop shows up at the next assignment) |
+| `assignment_latency` | Seconds per successful assignment: `count`, `total`, `min`, `max`, `mean` (`null` while `count` is 0) |
+| `training_duration` | Seconds per completed update, same fields |

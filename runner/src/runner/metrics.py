@@ -88,21 +88,17 @@ class Metrics:
 
     @contextmanager
     def time_assignment(self) -> Generator[None]:
-        """Context manager to time and record an assignment."""
+        """Time an assignment; only successful ones are recorded."""
         start = time.monotonic()
-        try:
-            yield
-        finally:
-            self.record_assignment(time.monotonic() - start)
+        yield
+        self.record_assignment(time.monotonic() - start)
 
     @contextmanager
     def time_training(self) -> Generator[None]:
-        """Context manager to time and record a training run."""
+        """Time a training run; only successful ones are recorded."""
         start = time.monotonic()
-        try:
-            yield
-        finally:
-            self.record_training(time.monotonic() - start)
+        yield
+        self.record_training(time.monotonic() - start)
 
     def snapshot(self) -> dict[str, Any]:
         """Return a JSON-serializable snapshot of all metrics."""

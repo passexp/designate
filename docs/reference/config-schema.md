@@ -194,7 +194,8 @@ When `features` is empty (or omitted), the model input is every covariate in
 declaration order: numeric, integer, boolean and vector covariates pass
 through unchanged, a categorical with `values` is one-hot encoded by a node
 named `<name>_onehot`, and a categorical without `values` is hashed into 32
-columns by a node named `<name>_hash`. `output` is ignored in this case.
+columns by a node named `<name>_hash`. Setting `output` without `features` is
+an error.
 
 ### Feature names
 
