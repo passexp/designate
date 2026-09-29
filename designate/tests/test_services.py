@@ -39,9 +39,7 @@ def config() -> ExperimentConfig:
             "age": CovariateConfig(type=CovariateType.NUMERIC),
         },
         treatments=TreatmentConfig(labels=["A", "B"]),
-        model=ModelConfig(
-            type=ModelType.FIXED_PROBABILITY, hyperparameters={"treatments": ["A", "B"]}
-        ),
+        model=ModelConfig(type=ModelType.FIXED_PROBABILITY),
     )
 
 
@@ -61,7 +59,7 @@ def _seed_model(storage: MemoryStorage, treatments: list[str] | None = None) -> 
     """Save a FixedProbabilityModel to storage and return the version."""
     if treatments is None:
         treatments = ["A", "B"]
-    model = FixedProbabilityModel(treatments=treatments)
+    model = FixedProbabilityModel(treatment_labels=treatments)
     version = "v20260101T000000"
     storage.save_model(version, serialize_model(model))
     return version
@@ -104,7 +102,7 @@ class TestAssignmentService:
     def test_load_latest_version(self, config, db, storage):
         _seed_model(storage)
         v2 = "v20260201T000000"
-        model = FixedProbabilityModel(treatments=["A", "B"])
+        model = FixedProbabilityModel(treatment_labels=["A", "B"])
         storage.save_model(v2, serialize_model(model))
 
         svc = AssignmentService(config, db, storage)
@@ -190,9 +188,7 @@ class TestMonitorService:
             experiment=ExperimentMetadata(name="test"),
             covariates={"age": CovariateConfig(type=CovariateType.NUMERIC)},
             treatments=TreatmentConfig(labels=["A", "B"]),
-            model=ModelConfig(
-                type=ModelType.FIXED_PROBABILITY, hyperparameters={"treatments": ["A", "B"]}
-            ),
+            model=ModelConfig(type=ModelType.FIXED_PROBABILITY),
             monitoring=MonitoringConfig(batch_size=3, retrain_threshold=10),
         )
         for i in range(3):
@@ -209,9 +205,7 @@ class TestMonitorService:
             experiment=ExperimentMetadata(name="test"),
             covariates={"age": CovariateConfig(type=CovariateType.NUMERIC)},
             treatments=TreatmentConfig(labels=["A", "B"]),
-            model=ModelConfig(
-                type=ModelType.FIXED_PROBABILITY, hyperparameters={"treatments": ["A", "B"]}
-            ),
+            model=ModelConfig(type=ModelType.FIXED_PROBABILITY),
             monitoring=MonitoringConfig(batch_size=3, retrain_threshold=10),
         )
         for i in range(5):
@@ -242,7 +236,6 @@ def ts_config() -> ExperimentConfig:
         model=ModelConfig(
             type=ModelType.THOMPSON_SAMPLING,
             hyperparameters={
-                "treatment_labels": ["A", "B"],
                 "prior_alpha": 1.0,
                 "prior_beta": 1.0,
             },
@@ -344,11 +337,7 @@ def bwd_config() -> ExperimentConfig:
         treatments=TreatmentConfig(labels=["A", "B"]),
         model=ModelConfig(
             type=ModelType.BWD,
-            hyperparameters={
-                "treatment_labels": ["A", "B"],
-                "D": 1,
-                "seed": 42,
-            },
+            seed=42,
         ),
     )
 
@@ -364,7 +353,7 @@ class TestModelUpdateServiceBWD:
             {
                 "processed_data": {"x": 1.0},
                 "treatment": "A",
-                "response": "y",
+                "response": "1",
                 "created_at": "2025-01-01T00:00:00.000Z",
                 "response_time": "2026-01-02T00:00:00.000Z",
             },
@@ -374,7 +363,7 @@ class TestModelUpdateServiceBWD:
             {
                 "processed_data": {"x": 2.0},
                 "treatment": "B",
-                "response": "n",
+                "response": "0",
                 "created_at": "2025-01-02T00:00:00.000Z",
                 "response_time": "2026-01-01T00:00:00.000Z",
             },
@@ -441,10 +430,9 @@ def tsallis_config() -> ExperimentConfig:
         model=ModelConfig(
             type=ModelType.TSALLIS_INF,
             hyperparameters={
-                "treatment_labels": ["A", "B"],
                 "outcome_mode": "loss",
-                "seed": 42,
             },
+            seed=42,
         ),
     )
 
@@ -495,8 +483,8 @@ class TestModelUpdateServiceLoggedPropensity:
         assert model.cumulative_losses["A"] == pytest.approx(0.0)
         assert model.cumulative_losses["B"] == pytest.approx(4.0)
 
-    def test_train_without_logged_probs_falls_back(self, tsallis_config, db, storage):
-        """Legacy rows with no assignment_probs reconstruct the probability."""
+    def test_train_without_logged_probs_raises(self, tsallis_config, db, storage):
+        """Tsallis-INF needs the factual propensity; rows without one are an error."""
         self._insert(
             db,
             "p0",
@@ -508,10 +496,8 @@ class TestModelUpdateServiceLoggedPropensity:
         )
 
         svc = ModelUpdateService(tsallis_config, db, storage)
-        model = deserialize_model(storage.load_model(svc.train()))
-        assert isinstance(model, TsallisInfModel)
-        # Reconstructed p = 0.5 for the first round with K = 2.
-        assert model.cumulative_losses["B"] == pytest.approx(2.0)
+        with pytest.raises(ValueError, match="logged propensity"):
+            svc.train()
 
     def test_batch_update_uses_logged_propensities(self, tsallis_config, db, storage):
         import time
@@ -622,9 +608,7 @@ def norm_config() -> ExperimentConfig:
             ),
         },
         treatments=TreatmentConfig(labels=["A", "B"]),
-        model=ModelConfig(
-            type=ModelType.FIXED_PROBABILITY, hyperparameters={"treatments": ["A", "B"]}
-        ),
+        model=ModelConfig(type=ModelType.FIXED_PROBABILITY),
     )
 
 
@@ -644,9 +628,7 @@ def mixed_norm_config() -> ExperimentConfig:
             ),
         },
         treatments=TreatmentConfig(labels=["A", "B"]),
-        model=ModelConfig(
-            type=ModelType.FIXED_PROBABILITY, hyperparameters={"treatments": ["A", "B"]}
-        ),
+        model=ModelConfig(type=ModelType.FIXED_PROBABILITY),
     )
 
 

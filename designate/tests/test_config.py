@@ -327,7 +327,7 @@ def test_model_config_with_hyperparameters():
 
 def test_model_config_unknown_type_raises():
     data = _minimal_config(model={"type": "nonexistent"})
-    with pytest.raises(ValidationError, match="Input should be"):
+    with pytest.raises(ValidationError, match="Unknown model type"):
         ExperimentConfig.model_validate(data)
 
 
@@ -456,3 +456,16 @@ def test_monitoring_round_trip():
     config2 = ExperimentConfig.model_validate(dumped)
     assert config2.monitoring is not None
     assert config2.monitoring.batch_size == 10
+
+
+def test_model_config_rejects_unknown_hyperparameter():
+    data = _minimal_config(model={"type": "thompson_sampling", "hyperparameters": {"prior": 1}})
+    with pytest.raises(ValidationError, match="Extra inputs"):
+        ExperimentConfig.model_validate(data)
+
+
+@pytest.mark.parametrize("key", ["treatment_labels", "treatments", "D", "seed"])
+def test_model_config_rejects_derived_hyperparameters(key):
+    data = _minimal_config(model={"type": "bwd", "hyperparameters": {key: 1}})
+    with pytest.raises(ValidationError, match="derived from the experiment config"):
+        ExperimentConfig.model_validate(data)

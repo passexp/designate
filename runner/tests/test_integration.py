@@ -43,14 +43,13 @@ def _make_test_app(tmp_path: str):
         treatments=TreatmentConfig(labels=["control", "treatment"]),
         model=ModelConfig(
             type=ModelType.FIXED_PROBABILITY,
-            hyperparameters={"treatments": ["control", "treatment"]},
         ),
     )
 
     db = SQLiteBackend(tmp_path)
 
     storage = MemoryStorage()
-    model = FixedProbabilityModel(treatments=["control", "treatment"])
+    model = FixedProbabilityModel(treatment_labels=["control", "treatment"])
     storage.save_model("v20260101T000000", serialize_model(model))
 
     runtime = RuntimeConfig(

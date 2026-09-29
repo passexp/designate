@@ -23,7 +23,7 @@ from designate.preprocessing import (
     preprocess_covariates,
 )
 from designate.storage.base import StorageBackend
-from designate.types import AssignmentResult, DiscreteAssignment
+from designate.types import AssignmentResult
 from onorm import Pipeline, normalizer_from_dict
 
 logger = logging.getLogger(__name__)
@@ -169,7 +169,7 @@ class AssignmentService:
             self._pipeline = pipeline
             self._normalizers = normalizers
 
-        logger.info("Loaded model version %s (%s)", version, model.metadata.model_type)
+        logger.info("Loaded model version %s (%s)", version, type(model).__name__)
 
     def assign(self, participant_id: str, covariates: dict[str, Any]) -> AssignmentResult:
         """Preprocess covariates, normalize, compute probabilities, sample treatment.
@@ -203,29 +203,25 @@ class AssignmentService:
             existing = self._db.get_participant(participant_id, ["treatment", "model_version"])
             if existing is not None and existing.get("treatment") is not None:
                 logger.info("Returning existing assignment for participant %s", participant_id)
-                return DiscreteAssignment(label=existing["treatment"])
+                return self._model.result_type.from_label(existing["treatment"])
 
             # Normalize if pipeline or per-covariate normalizers are configured
             normalize_covariates(
                 processed, self._pipeline, self._normalizers, self._normalizable_names
             )
 
-            # Assign treatment — models that couple assignment with state
-            # update (BWD) override assign_treatment directly; bandit models
-            # use the default compute_treatment_probs → random.choices path.
+            # Assignment-time models (BWD) advance their state here; the rest
+            # sample from compute_treatment_probs.
             covariates_array = covariates_to_array(processed, self._feature_order)
             result = self._model.assign_treatment(covariates_array)
             assignment_probs = self._model.last_assignment_probs
-
-            # Extract the storable label from the typed result
-            treatment_str = result.label if isinstance(result, DiscreteAssignment) else str(result)
 
             # Persist inside the lock so the full read→assign→persist
             # sequence is atomic, preventing duplicate assignments.
             fields: dict[str, Any] = {
                 "raw_data": covariates,
                 "processed_data": processed,
-                "treatment": treatment_str,
+                "treatment": result.to_label(),
                 "model_version": self._model_version,
             }
             if assignment_probs is not None:

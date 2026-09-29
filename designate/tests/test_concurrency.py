@@ -41,9 +41,7 @@ def config() -> ExperimentConfig:
             "age": CovariateConfig(type=CovariateType.NUMERIC),
         },
         treatments=TreatmentConfig(labels=["A", "B"]),
-        model=ModelConfig(
-            type=ModelType.FIXED_PROBABILITY, hyperparameters={"treatments": ["A", "B"]}
-        ),
+        model=ModelConfig(type=ModelType.FIXED_PROBABILITY),
     )
 
 
@@ -58,9 +56,7 @@ def normalized_config() -> ExperimentConfig:
             ),
         },
         treatments=TreatmentConfig(labels=["A", "B"]),
-        model=ModelConfig(
-            type=ModelType.FIXED_PROBABILITY, hyperparameters={"treatments": ["A", "B"]}
-        ),
+        model=ModelConfig(type=ModelType.FIXED_PROBABILITY),
     )
 
 
@@ -81,7 +77,7 @@ def storage() -> MemoryStorage:
 
 
 def _seed_model(storage: MemoryStorage, version: str = "v20260101T000000") -> str:
-    model = FixedProbabilityModel(treatments=["A", "B"])
+    model = FixedProbabilityModel(treatment_labels=["A", "B"])
     storage.save_model(version, serialize_model(model))
     return version
 
@@ -144,7 +140,7 @@ class TestConcurrentModelSwap:
         """Interleave load_model with concurrent assigns — no exceptions."""
         v1 = _seed_model(storage, "v20260101T000000")
         v2 = "v20260201T000000"
-        model2 = FixedProbabilityModel(treatments=["A", "B"])
+        model2 = FixedProbabilityModel(treatment_labels=["A", "B"])
         storage.save_model(v2, serialize_model(model2))
 
         svc = AssignmentService(config, db, storage)

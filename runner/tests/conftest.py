@@ -31,14 +31,12 @@ def make_test_app(tmp_path: str):
         experiment=ExperimentMetadata(name="test"),
         covariates={"age": CovariateConfig(type=CovariateType.NUMERIC)},
         treatments=TreatmentConfig(labels=["A", "B"]),
-        model=ModelConfig(
-            type=ModelType.FIXED_PROBABILITY, hyperparameters={"treatments": ["A", "B"]}
-        ),
+        model=ModelConfig(type=ModelType.FIXED_PROBABILITY),
     )
 
     db = SQLiteBackend(tmp_path)
     storage = MemoryStorage()
-    model = FixedProbabilityModel(treatments=["A", "B"])
+    model = FixedProbabilityModel(treatment_labels=["A", "B"])
     storage.save_model("v20260101T000000", serialize_model(model))
 
     runtime = RuntimeConfig(

@@ -29,8 +29,8 @@ def _ts_config() -> ExperimentConfig:
                 "prior_beta": 1.0,
                 "outcome_min": 0.0,
                 "outcome_max": 1.0,
-                "seed": 42,
             },
+            seed=42,
         ),
     )
 
@@ -43,11 +43,7 @@ def _bwd_config() -> ExperimentConfig:
         treatments=TreatmentConfig(labels=["A", "B"]),
         model=ModelConfig(
             type=ModelType.BWD,
-            hyperparameters={
-                "treatment_labels": ["A", "B"],
-                "D": 1,
-                "seed": 42,
-            },
+            seed=42,
         ),
     )
 
@@ -60,7 +56,6 @@ def _fixed_config() -> ExperimentConfig:
         treatments=TreatmentConfig(labels=["A", "B"]),
         model=ModelConfig(
             type=ModelType.FIXED_PROBABILITY,
-            hyperparameters={"treatments": ["A", "B"]},
         ),
     )
 

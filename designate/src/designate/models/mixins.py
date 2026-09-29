@@ -3,17 +3,17 @@
 Mixins provide reusable building blocks so that custom models only need to
 define their core ML logic.  Combine them via multiple inheritance::
 
-    class RF_epsgreedy(JoblibMixin, EpsGreedyMixin, BaseModel): ...
+    class RF_epsgreedy(JoblibMixin, EpsGreedyMixin, OutcomeModel): ...
 
-**JoblibMixin** — joblib-based ``to_dict``/``from_dict`` for models that wrap
+**JoblibMixin** — joblib-encoded learned state for models that wrap
 non-JSON-serializable objects (sklearn estimators, etc.).
 
 **EpsGreedyMixin** — turns deterministic treatment scores into an
 epsilon-greedy randomised policy.
 
 **BootstrapTSMixin** — Bootstrap Thompson Sampling via Gamma(1, 1) online
-reweighting (Eckles & Kaptein, 2014).  Maintains *B* bootstrap replicas and
-provides ``compute_treatment_probs``, ``partial_fit``, and ``train``.
+reweighting (Eckles & Kaptein, 2014).  An :class:`IncrementalModel` over *B*
+bootstrap replicas.
 
 Requires the ``joblib`` optional dependency for ``JoblibMixin``::
 
@@ -24,41 +24,43 @@ from __future__ import annotations
 
 import base64
 import io
-import logging
 import warnings
+from abc import abstractmethod
 from typing import Any, ClassVar
 
 import numpy as np
+from pydantic import Field
 
-from designate.types import Covariates, CovariatesBatch, Response
+from designate.types import Covariates, Observation
 
-from .base import ModelMetadata
-
-logger = logging.getLogger(__name__)
+from .base import BaseModel, IncrementalModel, ModelParams
 
 
-class EpsGreedyMixin:
+class EpsGreedyParams(ModelParams):
+    """Base hyperparameters for :class:`EpsGreedyMixin` models."""
+
+    epsilon: float = Field(default=0.1, ge=0, le=1)
+
+
+class BootstrapTSParams(ModelParams):
+    """Base hyperparameters for :class:`BootstrapTSMixin` models."""
+
+    n_replicas: int = Field(default=100, ge=1)
+
+
+class EpsGreedyMixin(BaseModel):
     """Convert deterministic treatment scores into an epsilon-greedy policy.
 
-    Subclasses must:
-
-    - Set ``self.epsilon`` (float in [0, 1]) in ``__init__``.
-    - Implement :meth:`score_treatments` returning a ``dict[str, float]``
-      where higher values indicate better treatments.
-
-    The mixin then provides :meth:`compute_treatment_probs` which satisfies
-    the ``BaseModel`` abstract method.
+    Subclass ``Params`` from :class:`EpsGreedyParams` and implement
+    :meth:`score_treatments` (higher is better).
     """
 
-    epsilon: float
+    Params: ClassVar[type[EpsGreedyParams]] = EpsGreedyParams
+    params: EpsGreedyParams
 
+    @abstractmethod
     def score_treatments(self, processed_covariates: Covariates) -> dict[str, float]:
-        """Return a score for each treatment (higher = better).
-
-        This is the deterministic prediction that the exploration policy
-        wraps.  Subclasses **must** override this method.
-        """
-        raise NotImplementedError("Subclass must implement score_treatments()")
+        """Deterministic score per treatment that the exploration policy wraps."""
 
     def compute_treatment_probs(self, processed_covariates: Covariates) -> dict[str, float]:
         """Epsilon-greedy policy over :meth:`score_treatments` (pure query).
@@ -73,273 +75,95 @@ class EpsGreedyMixin:
 
         best = max(scores, key=scores.__getitem__)
         n = len(scores)
-        probs = {t: self.epsilon / n for t in scores}
-        probs[best] += 1.0 - self.epsilon
+        epsilon = self.params.epsilon
+        probs = {t: epsilon / n for t in scores}
+        probs[best] += 1.0 - epsilon
         return probs
 
 
-class BootstrapTSMixin:
+class BootstrapTSMixin(IncrementalModel):
     """Bootstrap Thompson Sampling via Gamma(1, 1) online reweighting.
 
-    Implements the online bootstrap procedure from Eckles & Kaptein (2014,
-    arXiv:1410.4009) as a composable mixin.  The mixin maintains *B*
-    bootstrap replicas of the model state.  On each observation every
-    replica receives the same data point reweighted by an independent
-    Gamma(1, 1) draw (equivalent to Exponential(1)).  For arm selection a
-    single replica is drawn uniformly at random and its point estimates
-    determine treatment probabilities.
+    Implements the online bootstrap of Eckles & Kaptein (2014,
+    arXiv:1410.4009).  The mixin keeps *B* bootstrap replicas; each
+    observation reaches every replica with an independent Exponential(1)
+    weight.  Assignment probabilities are the fraction of replicas under
+    which each arm scores best, with ties split uniformly at random.
 
-    Using a single shared replica for all arms (rather than independent
-    per-arm draws) keeps comparisons coherent for models where treatment
-    effects are estimated jointly — S-learners, X-learners, and similar
-    shared-parameter models.  T-learners and classic per-arm bandits also
-    work correctly under this scheme.
+    Using one shared replica for all arms keeps comparisons coherent for
+    jointly estimated effects (S-/X-learners); per-arm bandits work too.
 
-    Subclasses must
-    ~~~~~~~~~~~~~~~~
-
-    - Set ``self.n_replicas`` (``int``, the number of bootstrap copies *B*)
-      in ``__init__``.
-    - Set ``self._rng`` (``numpy.random.Generator``) in ``__init__``.
-    - Implement :meth:`score_replica` returning point estimates per treatment
-      for a given replica index.
-    - Implement :meth:`update_replica` to update one replica's state with a
-      weighted observation.
-    - Implement :meth:`init_replicas` to (re-)initialise all replica state
-      (called at the start of :meth:`train`).
-
-    The mixin provides
-    ~~~~~~~~~~~~~~~~~~~
-
-    - :meth:`compute_treatment_probs` — counts wins across all *B* replicas.
-    - :meth:`partial_fit` — draws Gamma(1, 1) weights and distributes the
-      observation to every replica.
-    - :meth:`train` — resets replicas via :meth:`init_replicas`, then
-      replays the batch through :meth:`partial_fit`.
+    Subclass ``Params`` from :class:`BootstrapTSParams` and implement
+    :meth:`score_replica`, :meth:`update_replica` and :meth:`init_replicas`.
     """
 
-    n_replicas: int
-    _rng: np.random.Generator
-    metadata: ModelMetadata
-    _is_trained: bool
+    Params: ClassVar[type[BootstrapTSParams]] = BootstrapTSParams
+    params: BootstrapTSParams
 
-    # -- Subclass contract ------------------------------------------------
+    @property
+    def n_replicas(self) -> int:
+        return self.params.n_replicas
 
+    @abstractmethod
     def score_replica(self, processed_covariates: Covariates, replica_idx: int) -> dict[str, float]:
-        """Return point estimates for each treatment under replica *replica_idx*.
+        """Point estimate per treatment under replica *replica_idx* (higher is better)."""
 
-        Higher values indicate better treatments.  Subclasses **must**
-        override this method.
-        """
-        raise NotImplementedError("Subclass must implement score_replica()")
+    @abstractmethod
+    def update_replica(self, replica_idx: int, observation: Observation, weight: float) -> None:
+        """Update one replica with a weighted observation."""
 
-    def update_replica(
-        self,
-        replica_idx: int,
-        covariates: Covariates,
-        treatment: str,
-        response: Response,
-        weight: float,
-    ) -> None:
-        """Update *replica_idx* with a single Gamma-reweighted observation.
-
-        Subclasses **must** override this method.
-        """
-        raise NotImplementedError("Subclass must implement update_replica()")
-
+    @abstractmethod
     def init_replicas(self) -> None:
-        """(Re-)initialise all replica state.
+        """(Re-)initialise all replica state to the prior."""
 
-        Called at the start of :meth:`train` to reset replicas before
-        replaying the batch.  Subclasses **must** override this method.
-        """
-        raise NotImplementedError("Subclass must implement init_replicas()")
-
-    # -- Mixin-provided methods -------------------------------------------
-
-    def compute_treatment_probs(self, processed_covariates: Covariates) -> dict[str, float]:
-        """Count the fraction of replicas for which each arm is best (pure query).
-
-        For each of the *B* replicas, the arm with the highest
-        :meth:`score_replica` value is declared the winner.  The returned
-        probabilities are the fraction of replicas won by each arm,
-        ensuring all arms appear in the output (possibly with probability
-        zero).  Advances ``_rng`` state but does not mutate replica
-        parameters.
-        """
-        # Draw a single random permutation of replicas so that ties are
-        # broken by replica ordering (arbitrary but deterministic per call).
-        replica_order = self._rng.permutation(self.n_replicas)
-
-        # Collect scores from every replica.
-        all_arms: list[str] | None = None
-        counts: dict[str, int] = {}
-        for b in replica_order:
-            scores = self.score_replica(processed_covariates, int(b))
-            if all_arms is None:
-                all_arms = list(scores.keys())
-                counts = {arm: 0 for arm in all_arms}
-            best = max(scores, key=scores.__getitem__)
-            counts[best] += 1
-
-        if all_arms is None:
-            raise ValueError("score_replica() returned an empty dict")
-
-        return {arm: counts[arm] / self.n_replicas for arm in all_arms}
-
-    def partial_fit(
-        self,
-        covariates: Covariates,
-        treatment: str,
-        response: Response = None,
-        propensity: float | None = None,  # unused; kept for interface parity
-    ) -> None:
-        """Update every replica with a Gamma(1, 1)-reweighted observation.
-
-        Each replica draws an independent weight from Gamma(1, 1) =
-        Exponential(1) and receives the observation scaled by that weight.
-        """
-        weights = self._rng.standard_exponential(size=self.n_replicas)
-        for b in range(self.n_replicas):
-            self.update_replica(b, covariates, treatment, response, float(weights[b]))
-
-        self.metadata.n_training_samples += 1
-        self._is_trained = True
-
-    def train(
-        self,
-        covariates: CovariatesBatch,
-        treatments: list[str],
-        responses: list[float] | None = None,
-        **kwargs: Any,
-    ) -> None:
-        """Batch training via sequential online bootstrap updates.
-
-        Calls :meth:`init_replicas` to reset state, then replays each
-        observation through :meth:`partial_fit` with Gamma reweighting.
-        """
-        if responses is None:
-            raise ValueError("BootstrapTSMixin requires response data for training")
-        if len(treatments) != len(responses):
-            msg = f"treatments ({len(treatments)}) and responses ({len(responses)}) length mismatch"
-            raise ValueError(msg)
-
+    def _reset(self) -> None:
         self.init_replicas()
 
-        n = len(treatments)
-        for i in range(n):
-            self.partial_fit(covariates[i], treatments[i], responses[i])
+    def compute_treatment_probs(self, processed_covariates: Covariates) -> dict[str, float]:
+        labels = self.treatment_labels
+        wins = np.zeros(len(labels))
+        for b in range(self.n_replicas):
+            scores = self.score_replica(processed_covariates, b)
+            values = np.array([scores[t] for t in labels])
+            best = np.flatnonzero(values == values.max())
+            wins[best[int(self._rng.integers(len(best)))]] += 1
+        return {t: float(w) / self.n_replicas for t, w in zip(labels, wins, strict=True)}
 
-        self.metadata.n_training_samples = n
-        self._is_trained = True
+    def _update(self, observation: Observation) -> None:
+        self._label_index(observation.treatment)
+        weights = self._rng.standard_exponential(size=self.n_replicas)
+        for b in range(self.n_replicas):
+            self.update_replica(b, observation, float(weights[b]))
 
 
-class JoblibMixin:
-    """Provide joblib-based ``to_dict`` / ``from_dict`` for binary state.
+class JoblibMixin(BaseModel):
+    """Serialize learned state with joblib for non-JSON objects (e.g. sklearn).
 
-    Subclasses must:
-
-    - Set the class variable ``_joblib_state_attributes`` to a tuple of
-      attribute names whose values need joblib serialization (e.g. an
-      sklearn estimator).
-    - Implement :meth:`get_config` returning a JSON-serializable dict of
-      constructor keyword arguments sufficient to recreate a *skeleton*
-      instance (before state is restored).
-
-    Optionally override :meth:`get_state` / :meth:`set_state` for full
-    control over what gets serialized and how it is restored.
+    List the attributes to persist in ``_joblib_state_attributes``; they are
+    stored as a base64 joblib payload inside the regular JSON envelope.
 
     .. warning::
 
-        joblib uses pickle internally.  Only deserialize model artifacts
-        from sources you fully trust.
+        joblib uses pickle.  Only load model artifacts from sources you
+        fully trust.
     """
 
-    _is_trained: bool
-    metadata: ModelMetadata
     _joblib_state_attributes: ClassVar[tuple[str, ...]] = ()
 
-    def get_config(self) -> dict[str, Any]:
-        """Return JSON-serializable constructor kwargs.
-
-        The dict returned here is passed as ``cls(**config)`` during
-        ``from_dict`` to recreate the skeleton instance before joblib
-        state is restored.
-        """
-        raise NotImplementedError("Subclass must implement get_config()")
-
-    def get_state(self) -> dict[str, Any]:
-        """Collect attributes for joblib serialization.
-
-        The default implementation reads every attribute listed in
-        ``_joblib_state_attributes``.  Override for custom logic.
-        """
-        return {attr: getattr(self, attr) for attr in self._joblib_state_attributes}
-
-    def set_state(self, state: dict[str, Any]) -> None:
-        """Restore attributes from joblib deserialization.
-
-        The default implementation sets each key/value pair as an
-        attribute.  Override for custom logic.
-        """
-        for attr, value in state.items():
-            setattr(self, attr, value)
-
-    def to_dict(self) -> dict[str, Any]:
-        """Serialize using joblib + base64.
-
-        Returns an envelope-compatible dict with ``format: "joblib"``
-        and the base64-encoded payload.
-        """
+    def _get_state(self) -> dict[str, Any]:
         import joblib
 
         buf = io.BytesIO()
-        joblib.dump(self.get_state(), buf)
-        payload_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+        joblib.dump({a: getattr(self, a) for a in self._joblib_state_attributes}, buf)
+        return {"joblib": base64.b64encode(buf.getvalue()).decode("ascii")}
 
-        return {
-            "version": "1.0",
-            "class": type(self).__name__,
-            "format": "joblib",
-            "config": self.get_config(),
-            "state": {
-                "is_trained": self._is_trained,
-                "n_training_samples": self.metadata.n_training_samples,
-            },
-            "payload": payload_b64,
-        }
-
-    @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> Any:
-        """Restore from a joblib-serialized dict.
-
-        .. warning::
-
-            joblib uses pickle internally.  Loading untrusted payloads
-            can execute arbitrary code.  Only deserialize model artifacts
-            from sources you fully trust.
-        """
+    def _set_state(self, state: dict[str, Any]) -> None:
         import joblib
 
         warnings.warn(
-            f"{cls.__name__}.from_dict uses joblib (pickle) deserialization. "
+            f"{type(self).__name__} loads joblib (pickle) state. "
             "Only load model artifacts from trusted sources.",
-            stacklevel=2,
+            stacklevel=3,
         )
-        logger.warning(
-            "Deserializing %s via joblib — ensure the artifact source is trusted",
-            cls.__name__,
-        )
-
-        config = data["config"]
-        instance = cls(**config)
-
-        payload_b64 = data["payload"]
-        raw = base64.b64decode(payload_b64)
-        state = joblib.load(io.BytesIO(raw))
-        instance.set_state(state)
-
-        meta_state = data.get("state", {})
-        instance._is_trained = meta_state.get("is_trained", True)
-        instance.metadata.n_training_samples = meta_state.get("n_training_samples", 0)
-        return instance
+        for attr, value in joblib.load(io.BytesIO(base64.b64decode(state["joblib"]))).items():
+            setattr(self, attr, value)

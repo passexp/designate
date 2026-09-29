@@ -35,9 +35,7 @@ def experiment_config() -> ExperimentConfig:
         experiment=ExperimentMetadata(name="test-experiment"),
         covariates={"age": CovariateConfig(type=CovariateType.NUMERIC)},
         treatments=TreatmentConfig(labels=["A", "B"]),
-        model=ModelConfig(
-            type=ModelType.FIXED_PROBABILITY, hyperparameters={"treatments": ["A", "B"]}
-        ),
+        model=ModelConfig(type=ModelType.FIXED_PROBABILITY),
     )
 
 
@@ -71,7 +69,7 @@ def storage() -> MemoryStorage:
 
 
 def _seed_model(storage: MemoryStorage) -> str:
-    model = FixedProbabilityModel(treatments=["A", "B"])
+    model = FixedProbabilityModel(treatment_labels=["A", "B"])
     version = "v20260101T000000"
     storage.save_model(version, serialize_model(model))
     return version
@@ -130,7 +128,6 @@ class TestAsyncOrchestrator:
             model=ModelConfig(
                 type=ModelType.THOMPSON_SAMPLING,
                 hyperparameters={
-                    "treatment_labels": ["A", "B"],
                     "prior_alpha": 1.0,
                     "prior_beta": 1.0,
                 },
@@ -173,7 +170,7 @@ class TestAsyncOrchestrator:
             assert orch.model_version == "v20260101T000000"
 
             # Externally save a newer model
-            newer = FixedProbabilityModel(treatments=["A", "B"])
+            newer = FixedProbabilityModel(treatment_labels=["A", "B"])
             storage.save_model("v20260201T000000", serialize_model(newer))
 
             # Wait for refresh loop

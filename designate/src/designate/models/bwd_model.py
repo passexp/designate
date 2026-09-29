@@ -1,10 +1,8 @@
 """Balancing Walk Design model for covariate-adaptive treatment assignment.
 
-Native implementation of the Balancing Walk Design (Arbour et al., ICML 2022)
-as a designate model.  Supports binary (k=2) and multi-treatment (k>2)
-experiments.  Multi-treatment uses a binary tree of binary BWD walkers,
-with each internal node balancing between the treatment groups on its
-left and right subtrees.
+Native implementation of the Balancing Walk Design (Arbour et al., ICML 2022).
+Two treatments use a single binary walker; more than two use a binary tree of
+walkers, each internal node balancing the treatment groups of its subtrees.
 
 The core probability formula is:
 
@@ -18,47 +16,27 @@ is a normalising constant that keeps p in [0, 1].
 from __future__ import annotations
 
 import math
-from datetime import UTC, datetime
+from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
+from pydantic import Field
 
-from designate.types import (
-    AssignmentResult,
-    Covariates,
-    CovariatesBatch,
-    DiscreteAssignment,
-    Response,
-)
+from designate.types import AssignmentResult, Covariates, DiscreteAssignment, Observation
 
-from .base import BaseModel, UpdateSemantics
-from .rng import restore_rng_state, serialize_rng_state
+from .base import AssignmentTimeModel, CovariateModel, ModelParams
 
 # ── Internal binary walker ───────────────────────────────────────────
 
 
 class _Walker:
-    """A single binary BWD walker (internal, not a BaseModel).
+    """A single binary BWD walker with target probability *q* for "right".
 
-    Implements the core balancing walk for a binary split with target
-    probability *q* for the "right" branch.
+    Walkers draw from the owning model's generator, so a model has exactly
+    one random stream to serialize.
     """
 
-    __slots__ = (
-        "N",
-        "D",
-        "delta",
-        "q",
-        "intercept",
-        "phi",
-        "seed",
-        "_rng",
-        "w",
-        "iterations",
-        "alpha",
-        "_value_plus",
-        "_value_minus",
-    )
+    __slots__ = ("N", "D", "delta", "q", "intercept", "phi", "_rng", "w", "iterations", "alpha")
 
     def __init__(
         self,
@@ -69,7 +47,7 @@ class _Walker:
         q: float,
         intercept: bool,
         phi: float,
-        seed: int | None,
+        rng: np.random.Generator,
     ) -> None:
         self.N = N
         self.D = D + int(intercept)
@@ -77,104 +55,59 @@ class _Walker:
         self.q = q
         self.intercept = intercept
         self.phi = phi
-        self.seed = seed
-        self._rng = np.random.default_rng(seed)
-        # Update magnitudes follow the reference implementation's convention:
-        # w accumulates 2 * (T_i - q) * x_i.
-        self._value_plus = 2.0 * (1.0 - q)
-        self._value_minus = -2.0 * q
+        self._rng = rng
         self.w = np.zeros(self.D)
         self.iterations = 0
         self.alpha = self._compute_alpha(N)
 
-    # ── Alpha / restart ──────────────────────────────────────────
-
     def _compute_alpha(self, remaining: int) -> float:
-        """Normalising constant for the remaining sample, per Arbour et al. (2022).
+        """Normalising constant ``log(2N/delta) * min(1/q, 9.32)`` (Corollary 2).
 
-        Uses the constant from the paper's Corollary 2, matching the reference
-        implementation: ``log(2N/delta) * min(1/q, 9.32)``.  Note this is
-        dimension-free — it does not depend on ``D``.
+        Matches the reference implementation; dimension-free.
         """
         if remaining <= 0:
             return float("inf")
         return math.log(2.0 * remaining / self.delta) * min(1.0 / self.q, 9.32)
 
     def _expand_x(self, x: np.ndarray) -> np.ndarray:
-        """Prepend intercept if configured."""
-        if self.intercept:
-            return np.concatenate(([1.0], x))
-        return x
+        return np.concatenate(([1.0], x)) if self.intercept else x
 
-    def _maybe_restart(self, xf: np.ndarray) -> None:
-        """Reset walk if |x·w| exceeds alpha."""
-        dot = float(xf @ self.w)
-        if abs(dot) > self.alpha:
-            self.w = np.zeros(self.D)
-            self.alpha = self._compute_alpha(self.N - self.iterations)
+    def _next_step(self, xf: np.ndarray) -> tuple[int, float, np.ndarray, float]:
+        """State the walker would use for the next unit: ``(N, alpha, w, p_right)``.
 
-    # ── Auto-expand N ────────────────────────────────────────────
-
-    def _ensure_capacity(self) -> None:
-        """Double N if we've exhausted the current budget."""
-        while self.iterations >= self.N:
-            self.N *= 2
-            self.alpha = self._compute_alpha(self.N - self.iterations)
-
-    # ── Probability computation (read-only) ──────────────────────
+        Applies horizon doubling and the restart rule without mutating, so
+        the probability that is logged is exactly the one that is sampled.
+        """
+        N, alpha, w = self.N, self.alpha, self.w
+        while self.iterations >= N:
+            N *= 2
+            alpha = self._compute_alpha(N - self.iterations)
+        dot = float(xf @ w)
+        if abs(dot) > alpha:
+            w = np.zeros(self.D)
+            alpha = self._compute_alpha(N - self.iterations)
+            dot = 0.0
+        p = max(0.0, min(1.0, self.q * (1.0 - self.phi * dot / alpha)))
+        return N, alpha, w, p
 
     def treatment_prob(self, x: np.ndarray) -> float:
-        """Return P(right | x) without mutating state.
+        """P(right | x) for the next unit (read-only)."""
+        return self._next_step(self._expand_x(x))[3]
 
-        ``x`` should be the raw covariate vector (pre-intercept).
+    def step(self, x: np.ndarray, go_right: bool | None = None) -> bool:
+        """Advance the walk by one unit and return the direction taken.
+
+        With ``go_right=None`` the direction is sampled; otherwise it is
+        forced (history replay).  One uniform draw is consumed either way,
+        so replay leaves the random stream where live assignment would.
         """
         xf = self._expand_x(x)
-        dot = float(xf @ self.w)
-        if abs(dot) > self.alpha:
-            # Would restart — after restart dot becomes 0 → p = q
-            return self.q
-        p = self.q * (1.0 - self.phi * dot / self.alpha)
-        return max(0.0, min(1.0, p))
-
-    # ── Assignment (mutates state) ───────────────────────────────
-
-    def assign_and_update(self, x: np.ndarray) -> int:
-        """Assign 0 or 1 and update the walk. Returns treatment index."""
-        self._ensure_capacity()
-        xf = self._expand_x(x)
-        self._maybe_restart(xf)
-        dot = float(xf @ self.w)
-        p = max(0.0, min(1.0, self.q * (1.0 - self.phi * dot / self.alpha)))
-
-        if self._rng.random() < p:
-            self.w += self._value_plus * xf
-            assignment = 1
-        else:
-            self.w += self._value_minus * xf
-            assignment = 0
+        self.N, self.alpha, self.w, p = self._next_step(xf)
+        u = self._rng.random()
+        right = u < p if go_right is None else go_right
+        self.w = self.w + (2.0 * (1.0 - self.q) if right else -2.0 * self.q) * xf
         self.iterations += 1
-        return assignment
-
-    def forced_update(self, x: np.ndarray, go_right: bool) -> None:
-        """Update walk state as if a specific direction was chosen.
-
-        Consumes one draw from the walker's RNG, exactly as
-        ``assign_and_update`` would have.  Replaying a history therefore
-        restores both the walk state *and* the RNG stream position, so a
-        retrained model continues the same random stream instead of
-        restarting it from the seed.
-        """
-        self._ensure_capacity()
-        xf = self._expand_x(x)
-        self._maybe_restart(xf)
-        self._rng.random()  # keep the RNG stream aligned with live assignment
-        if go_right:
-            self.w += self._value_plus * xf
-        else:
-            self.w += self._value_minus * xf
-        self.iterations += 1
-
-    # ── Serialization ────────────────────────────────────────────
+        return right
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -182,7 +115,6 @@ class _Walker:
             "iterations": self.iterations,
             "N": self.N,
             "alpha": self.alpha,
-            "rng_state": serialize_rng_state(self._rng),
         }
 
     def restore_state(self, state: dict[str, Any]) -> None:
@@ -190,8 +122,6 @@ class _Walker:
         self.iterations = state["iterations"]
         self.N = state["N"]
         self.alpha = state["alpha"]
-        if "rng_state" in state:
-            restore_rng_state(self._rng, state["rng_state"])
 
 
 # ── Tree helpers ─────────────────────────────────────────────────────
@@ -212,118 +142,87 @@ def _parent(i: int) -> int:
 # ── BWDModel ─────────────────────────────────────────────────────────
 
 
-class BWDModel(BaseModel):
-    """Covariate-adaptive treatment assignment via the Balancing Walk Design.
+class BWDParams(ModelParams):
+    """Hyperparameters for :class:`BWDModel`.
 
-    For two treatments, uses a single binary walker.  For three or more
-    treatments, builds a binary tree of walkers (one per internal node)
-    that ensures pairwise balance across all treatment groups.
-
-    ``compute_treatment_probs`` returns the current assignment
-    probabilities without mutating state.  ``assign_treatment`` computes
-    probabilities, samples, and then advances the walk.
+    Attributes:
+        delta: Failure-probability bound.
+        q: Target allocation — ``None`` for uniform, a float (probability
+            of the second arm) for two treatments, or one weight per treatment.
+        intercept: Add an intercept term to covariates.
+        phi: Robustness (1 = full balance, 0 = pure randomisation).
+        initial_N: Initial walk horizon.  The walk doubles its horizon when
+            exhausted; a larger start gives tighter bounds from the first
+            unit, while the paper's analysis assumes a fixed horizon.
     """
 
-    update_semantics = UpdateSemantics.ASSIGNMENT_TIME
+    delta: float = Field(default=0.05, gt=0, lt=1)
+    q: float | list[float] | None = None
+    intercept: bool = True
+    phi: float = Field(default=1.0, ge=0, le=1)
+    initial_N: int = Field(default=128, ge=1)
 
-    def __init__(
-        self,
-        treatment_labels: list[str],
-        *,
-        D: int,
-        delta: float = 0.05,
-        q: float | list[float] = 0.5,
-        intercept: bool = True,
-        phi: float = 1.0,
-        seed: int | None = None,
-        initial_N: int = 128,
-    ) -> None:
-        """
-        Args:
-            treatment_labels: Treatment arm names (length >= 2).
-            D: Covariate dimension (*before* intercept expansion).
-            delta: Probability of failure bound.
-            q: Target marginal probability.  A single float for binary
-                treatment, or a list of probabilities for k treatments.
-            intercept: Whether to add an intercept term to covariates.
-            phi: Robustness parameter (1 = full balance, 0 = pure random).
-            seed: Random seed for reproducibility.
-            initial_N: Initial horizon for the balancing walk.  The walk
-                auto-expands by doubling when exhausted, but starting with
-                a larger horizon gives tighter alpha bounds from the first
-                assignment.  The paper's analysis assumes a fixed horizon,
-                so auto-expansion provides weaker theoretical guarantees.
-        """
-        super().__init__()
-        if len(treatment_labels) < 2:
+
+class BWDModel(CovariateModel, AssignmentTimeModel):
+    """Covariate-adaptive assignment via the Balancing Walk Design.
+
+    ``compute_treatment_probs`` is read-only; ``assign_treatment`` samples
+    and advances the walk; ``replay`` rebuilds the walk from history.
+    """
+
+    Params = BWDParams
+    params: BWDParams
+
+    def _target_probs(self) -> list[float]:
+        """Per-treatment target probabilities from ``q``."""
+        q, K = self.params.q, len(self.treatment_labels)
+        if K < 2:
             msg = "BWDModel requires at least 2 treatment labels"
             raise ValueError(msg)
-
-        self.treatment_labels = list(treatment_labels)
-        self.D = D
-        self.delta = delta
-        self.q = q
-        self.intercept = intercept
-        self.phi = phi
-        self.seed = seed
-        self.initial_N = initial_N
-
-        self._rng = np.random.default_rng(seed)
-        self._nodes: dict[int, _Walker | int] = {}
-        self._build_tree()
-
-        self._is_trained = True
-        self._update_metadata()
-
-    # ── Tree construction ────────────────────────────────────────
-
-    def _normalised_probs(self) -> list[float]:
-        """Return normalised per-treatment probabilities from q.
-
-        For binary (K=2), q is P(right/treatment-1).  The returned list
-        is ``[1 - q, q]``.  For K>2 with a scalar q, uniform ``1/K`` is
-        used.  For K>2 with a list, probabilities are normalised to sum
-        to 1.
-        """
-        q = self.q
-        K = len(self.treatment_labels)
-        if isinstance(q, (int, float)):
-            fq = float(q)
-            return [1.0 - fq, fq] if K == 2 else [1.0 / K] * K
+        if q is None:
+            return [1.0 / K] * K
+        if isinstance(q, float | int):
+            if K != 2:
+                msg = f"A scalar q only applies to 2 treatments; give {K} weights for {K}"
+                raise ValueError(msg)
+            if not 0.0 < q < 1.0:
+                msg = f"q must lie in (0, 1), got {q}"
+                raise ValueError(msg)
+            return [1.0 - float(q), float(q)]
+        if len(q) != K or any(p <= 0 for p in q):
+            msg = f"q must have {K} positive weights, got {q}"
+            raise ValueError(msg)
         return [p / sum(q) for p in q]
 
-    def _build_tree(self) -> None:
-        """Build the binary tree of walkers."""
-        qs = self._normalised_probs()
+    def _walker(self, q: float) -> _Walker:
+        p = self.params
+        return _Walker(
+            N=p.initial_N,
+            D=self.D,
+            delta=p.delta,
+            q=q,
+            intercept=p.intercept,
+            phi=p.phi,
+            rng=self._rng,
+        )
+
+    def _reset(self) -> None:
+        """Build the tree of walkers (leaves are treatment indices)."""
+        qs = self._target_probs()
         K = len(qs)
+        self._nodes: dict[int, _Walker | int] = {}
 
         if K == 2:
-            self._nodes = {
-                0: _Walker(
-                    N=self.initial_N,
-                    D=self.D,
-                    delta=self.delta,
-                    q=qs[1],
-                    intercept=self.intercept,
-                    phi=self.phi,
-                    seed=self.seed,
-                ),
-                1: 0,  # left leaf
-                2: 1,  # right leaf
-            }
+            self._nodes = {0: self._walker(qs[1]), 1: 0, 2: 1}
             return
-
-        # Multi-treatment: build a balanced binary tree
-        child_rng = np.random.default_rng(self.seed)
 
         num_levels = int(np.ceil(np.log2(K)))
         num_leaves = int(2**num_levels)
         extra_leaves = num_leaves - K
         num_nodes = int(2 ** (num_levels + 1) - 1)
-
         weights: dict[int, float] = {}
 
-        # Assign treatments to leaves
+        # Assign treatments to leaves, duplicating some when K is not a power of 2.
         trt_by_leaf: list[int] = []
         num_leaves_by_trt: list[int] = []
         for trt in range(K):
@@ -340,187 +239,69 @@ class BWDModel(BaseModel):
             self._nodes[node_idx] = trt
             weights[node_idx] = qs[trt] / num_leaves_by_trt[trt]
 
-        # Build internal nodes bottom-up
+        # Build internal nodes bottom-up.
         for cur_node in range(num_nodes - 1, 0, -1):
             par = _parent(cur_node)
-            left_idx = _left(par)
-            right_idx = _right(par)
-
+            left_idx, right_idx = _left(par), _right(par)
             if left_idx not in self._nodes or right_idx not in self._nodes:
                 continue
-
-            left_node = self._nodes[left_idx]
-            right_node = self._nodes[right_idx]
-
+            left_node, right_node = self._nodes[left_idx], self._nodes[right_idx]
             if left_node == right_node and isinstance(left_node, int):
                 self._nodes[par] = left_node
                 weights[par] = weights[left_idx] + weights[right_idx]
             elif par not in self._nodes:
-                lw = weights[left_idx]
-                rw = weights[right_idx]
-                pr_right = rw / (lw + rw)
-                child_seed = int(child_rng.integers(2**31)) if self.seed is not None else None
-                self._nodes[par] = _Walker(
-                    N=self.initial_N,
-                    D=self.D,
-                    delta=self.delta,
-                    q=pr_right,
-                    intercept=self.intercept,
-                    phi=self.phi,
-                    seed=child_seed,
-                )
+                lw, rw = weights[left_idx], weights[right_idx]
+                self._nodes[par] = self._walker(rw / (lw + rw))
                 weights[par] = lw + rw
 
-    # ── BaseModel interface ──────────────────────────────────────
-
-    def train(
-        self,
-        covariates: CovariatesBatch,
-        treatments: list[str],
-        responses: list[float] | None = None,
-        **kwargs: Any,
-    ) -> None:
-        """Replay historical treatments through the walk to build state.
-
-        Uses ``forced_update`` to replay the actual historical treatment
-        assignments, so the walk state reflects the true experimental
-        imbalance rather than re-randomised counterfactual assignments.
-
-        Args:
-            covariates: 2-D float array of shape ``(N, D)``.
-            treatments: Treatment label per participant.
-            responses: Ignored (BWD does not use outcomes).
-        """
-        if covariates.shape[0] == 0:
-            return
-        n = covariates.shape[0]
-
-        label_to_idx = {label: i for i, label in enumerate(self.treatment_labels)}
-        for i in range(n):
-            x = covariates[i]
-            trt_idx = label_to_idx[treatments[i]]
-            self._update_walk_for_treatment(x, trt_idx)
-        self.metadata.n_training_samples = n
-        self._is_trained = True
-        self._update_metadata()
-
-    def partial_fit(
-        self,
-        covariates: Covariates,
-        treatment: str,
-        response: Response = None,
-        propensity: float | None = None,  # unused; kept for interface parity
-    ) -> None:
-        """No-op — BWD state is updated inside ``assign_treatment``."""
+    # ── Model interface ──────────────────────────────────────────
 
     def compute_treatment_probs(self, processed_covariates: Covariates) -> dict[str, float]:
-        """Compute assignment probabilities without mutating walk state."""
-        probs = self._compute_tree_probs(processed_covariates)
-        return {self.treatment_labels[i]: probs[i] for i in range(len(self.treatment_labels))}
+        K = len(self.treatment_labels)
+        probs = [0.0] * K
+        self._accumulate_probs(0, processed_covariates, 1.0, probs)
+        total = sum(probs)
+        probs = [p / total for p in probs] if total > 0 else [1.0 / K] * K
+        return dict(zip(self.treatment_labels, probs, strict=True))
 
     def assign_treatment(self, covariates: Covariates) -> AssignmentResult:
-        """Walk the tree atomically, letting each walker decide and update (**mutates state**).
-
-        Each internal-node walker independently samples its direction and
-        advances its own RNG, matching the BWD algorithm in Arbour et al.
-        (2022).  This ensures walk updates are consistent with the
-        stochastic decisions each walker actually made.
-
-        Because ``BWDModel`` uses ``ASSIGNMENT_TIME`` semantics, the walk
-        state update is inseparable from the assignment decision and happens
-        here rather than in ``partial_fit``.
-
-        After assignment, ``last_assignment_probs`` holds the probability
-        dict computed before the walk advanced.
-        """
-        x = covariates
-        probs = self._compute_tree_probs(x)
-        self.last_assignment_probs = {
-            self.treatment_labels[i]: probs[i] for i in range(len(self.treatment_labels))
-        }
-        idx = self._assign_index(x)
+        """Walk the tree, letting each walker sample its direction and advance."""
+        self.last_assignment_probs = self.compute_treatment_probs(covariates)
+        cur = 0
+        node = self._nodes[cur]
+        while isinstance(node, _Walker):
+            cur = _right(cur) if node.step(covariates) else _left(cur)
+            node = self._nodes[cur]
         self.metadata.n_training_samples += 1
-        return DiscreteAssignment(label=self.treatment_labels[idx])
+        return DiscreteAssignment(label=self.treatment_labels[node])
+
+    def replay(self, observations: Sequence[Observation]) -> None:
+        """Rebuild walk state by forcing the recorded treatments, in order."""
+        self._reset()
+        for obs in observations:
+            self._walk_path(0, obs.covariates, self._label_index(obs.treatment))
+        self.metadata.n_training_samples = len(observations)
 
     # ── Serialization ────────────────────────────────────────────
 
-    def to_dict(self) -> dict[str, Any]:
-        """Serialize the model to a JSON-compatible dictionary."""
-        node_states: dict[str, Any] = {}
-        for idx, node in self._nodes.items():
-            if isinstance(node, _Walker):
-                node_states[str(idx)] = node.to_dict()
-
+    def _get_state(self) -> dict[str, Any]:
         return {
-            "version": "1.0",
-            "class": "BWDModel",
-            "config": {
-                "treatment_labels": self.treatment_labels,
-                "D": self.D,
-                "delta": self.delta,
-                "q": self.q,
-                "intercept": self.intercept,
-                "phi": self.phi,
-                "seed": self.seed,
-                "initial_N": self.initial_N,
-            },
-            "state": {
-                "nodes": node_states,
-                "rng_state": serialize_rng_state(self._rng),
-                "is_trained": self._is_trained,
-                "n_training_samples": self.metadata.n_training_samples,
-            },
+            str(idx): node.to_dict()
+            for idx, node in self._nodes.items()
+            if isinstance(node, _Walker)
         }
 
-    @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> BWDModel:
-        """Reconstruct from a dictionary."""
-        if data.get("class") != "BWDModel":
-            msg = f"Cannot deserialize {data.get('class')} as BWDModel"
-            raise ValueError(msg)
-
-        config = data["config"]
-        instance = cls(
-            treatment_labels=config["treatment_labels"],
-            D=config["D"],
-            delta=config["delta"],
-            q=config["q"],
-            intercept=config["intercept"],
-            phi=config["phi"],
-            seed=config["seed"],
-            initial_N=config.get("initial_N", 128),
-        )
-
-        state = data["state"]
-        for idx_str, walker_state in state["nodes"].items():
-            idx = int(idx_str)
-            node = instance._nodes.get(idx)
-            if isinstance(node, _Walker):
-                node.restore_state(walker_state)
-
-        if "rng_state" in state:
-            restore_rng_state(instance._rng, state["rng_state"])
-        instance._is_trained = state["is_trained"]
-        instance.metadata.n_training_samples = state["n_training_samples"]
-        instance._update_metadata()
-        return instance
+    def _set_state(self, state: dict[str, Any]) -> None:
+        for idx_str, walker_state in state.items():
+            node = self._nodes[int(idx_str)]
+            assert isinstance(node, _Walker)
+            node.restore_state(walker_state)
 
     # ── Internal ─────────────────────────────────────────────────
-
-    def _compute_tree_probs(self, x: np.ndarray) -> list[float]:
-        """Compute per-treatment probabilities by traversing the tree."""
-        K = len(self.treatment_labels)
-        probs = [0.0] * K
-        self._accumulate_probs(0, x, 1.0, probs)
-        total = sum(probs)
-        if total > 0:
-            return [p / total for p in probs]
-        return [1.0 / K] * K
 
     def _accumulate_probs(
         self, idx: int, x: np.ndarray, path_prob: float, out: list[float]
     ) -> None:
-        """Recursively accumulate treatment probabilities."""
         node = self._nodes.get(idx)
         if node is None:
             return
@@ -528,57 +309,28 @@ class BWDModel(BaseModel):
             out[node] += path_prob
             return
         p_right = node.treatment_prob(x)
-        p_left = 1.0 - p_right
-        self._accumulate_probs(_left(idx), x, path_prob * p_left, out)
+        self._accumulate_probs(_left(idx), x, path_prob * (1.0 - p_right), out)
         self._accumulate_probs(_right(idx), x, path_prob * p_right, out)
 
-    def _assign_index(self, x: np.ndarray) -> int:
-        """Walk the tree, calling assign_and_update at each internal node."""
-        cur = 0
-        while isinstance(self._nodes[cur], _Walker):
-            walker: _Walker = self._nodes[cur]  # ty: ignore[invalid-assignment]
-            assignment = walker.assign_and_update(x)
-            cur = _right(cur) if assignment == 1 else _left(cur)
-        result = self._nodes[cur]
-        assert isinstance(result, int)
-        return result
-
-    def _update_walk_for_treatment(self, x: np.ndarray, target: int) -> None:
-        """Update walk state along the path to a specific treatment leaf."""
-        self._walk_path(0, x, target)
-
     def _walk_path(self, idx: int, x: np.ndarray, target: int) -> bool:
-        """Recursively find and update the path to a target leaf. Returns True if found."""
+        """Force every walker on the root-to-*target* path; return True if found."""
         node = self._nodes.get(idx)
         if node is None:
             return False
         if isinstance(node, int):
             return node == target
-
-        # Try left (go_right=False)
-        if self._walk_path(_left(idx), x, target):
-            node.forced_update(x, go_right=False)
-            return True
-        # Try right (go_right=True)
-        if self._walk_path(_right(idx), x, target):
-            node.forced_update(x, go_right=True)
-            return True
+        for child, right in ((_left(idx), False), (_right(idx), True)):
+            if self._subtree_contains(child, target):
+                node.step(x, go_right=right)
+                return self._walk_path(child, x, target)
         return False
 
-    def _update_metadata(self) -> None:
-        self.metadata.treatment_labels = self.treatment_labels
-        self.metadata.model_type = "BWD"
-        self.metadata.trained_at = datetime.now(UTC)
-        self.metadata.n_features = self.D
-        self.metadata.hyperparameters = {
-            "D": self.D,
-            "delta": self.delta,
-            "q": self.q,
-            "intercept": self.intercept,
-            "phi": self.phi,
-            "seed": self.seed,
-        }
-        self.metadata.additional_info = {
-            "uses_covariates": True,
-            "n_treatments": len(self.treatment_labels),
-        }
+    def _subtree_contains(self, idx: int, target: int) -> bool:
+        node = self._nodes.get(idx)
+        if node is None:
+            return False
+        if isinstance(node, int):
+            return node == target
+        return self._subtree_contains(_left(idx), target) or self._subtree_contains(
+            _right(idx), target
+        )
