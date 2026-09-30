@@ -14,6 +14,7 @@ dependencies = [
     "pandas>=2.0",
     "numpy>=1.22",
     "jupyterlab>=4.0",
+    "cloudpickle>=3.0",
 ]
 
 [project.optional-dependencies]

@@ -694,6 +694,7 @@ name = "designate-analysis"
 version = "0.1.0"
 source = { editable = "analysis" }
 dependencies = [
+    { name = "cloudpickle" },
     { name = "designate-core", extra = ["postgres", "yaml"] },
     { name = "jupyterlab" },
     { name = "numpy" },
@@ -708,6 +709,7 @@ plotting = [
 
 [package.metadata]
 requires-dist = [
+    { name = "cloudpickle", specifier = ">=3.0" },
     { name = "designate-core", extras = ["postgres", "yaml"], editable = "designate" },
     { name = "jupyterlab", specifier = ">=4.0" },
     { name = "matplotlib", marker = "extra == 'plotting'", specifier = ">=3.7" },

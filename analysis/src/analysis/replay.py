@@ -27,6 +27,7 @@ from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
 
+import cloudpickle
 import numpy as np
 from designate.config.schema import ExperimentConfig
 from designate.db.base import DatabaseBackend, VersionKind
@@ -38,6 +39,7 @@ from designate.models import (
     build_model,
     deserialize_model,
     get_model_class,
+    register_model,
     serialize_model,
 )
 from designate.preprocessing import Preprocessor, features_to_array
@@ -345,6 +347,15 @@ def replicate(
     return report
 
 
+def _initialize_replay_model(name: str, model_class: bytes) -> None:
+    """Register the parent's selected model even in a freshly spawned worker.
+
+    The payload is produced locally by replay(), including notebook-defined
+    classes that cannot be imported by module name in a child process.
+    """
+    register_model(name, cloudpickle.loads(model_class))
+
+
 def _replication(
     config_dict: dict[str, Any],
     data: ParticipantData,
@@ -377,7 +388,9 @@ def replay(
         statistic: Optional ``f(result, data) -> float`` evaluated on each
             replication (for example a difference in means), for
             randomization inference.  Must be picklable when ``n_jobs > 1``.
-        n_jobs: Worker processes; ``1`` runs sequentially.
+        n_jobs: Worker processes; ``1`` runs sequentially. The registered
+            model class is serialized into workers, including notebook-defined
+            custom models.
     """
     labels = build_model(config).assignment_labels()
     index = {label: j for j, label in enumerate(labels)}
@@ -401,7 +414,12 @@ def replay(
         for a in args:
             accumulate(_replication(*a))
     else:
-        with ProcessPoolExecutor(max_workers=n_jobs) as pool:
+        model_class = cloudpickle.dumps(get_model_class(config.model.type))
+        with ProcessPoolExecutor(
+            max_workers=n_jobs,
+            initializer=_initialize_replay_model,
+            initargs=(config.model.type, model_class),
+        ) as pool:
             for out in pool.map(_replication, *zip(*args, strict=True)):
                 accumulate(out)
 
