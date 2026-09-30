@@ -19,8 +19,9 @@ from designate.db.base import Predicate, VersionKind
 from designate.db.sqlite import SQLiteBackend
 from designate.models import BWDModel, ModelType, ThompsonSamplingModel, TsallisInfModel
 from designate.models.serialization import deserialize_model
+from designate.preprocessing import features_to_array
 from designate.services.assignment import AssignmentService
-from designate.services.model_update import ModelUpdateService
+from designate.services.model_update import ModelUpdateService, experiment_seed
 from designate.services.monitor import MonitorAction, MonitorService
 from designate.storage.memory import MemoryStorage
 from designate.types import DiscreteAssignment
@@ -302,6 +303,33 @@ class TestModelUpdateService:
 
 
 # ── MonitorService ──
+
+
+class TestExperimentSeed:
+    def test_retrains_keep_the_initial_seed(self, db, storage):
+        config = _config(ModelType.THOMPSON_SAMPLING)  # no seed configured
+        _seed_model(config, db, storage)
+        seed = _latest_model(db, storage).seed
+        assert experiment_seed(db, storage) == seed
+        svc = AssignmentService(config, db, storage)
+        svc.load_model()
+        _assign_and_respond(svc, db, range(4))
+        ModelUpdateService(config, db, storage).train()
+        assert _latest_model(db, storage).seed == seed
+
+    def test_assignment_is_reproducible_from_version_and_participant(self, db, storage):
+        """The stored version, processed covariates and participant id determine
+        the logged treatment and probabilities (no dependence on process history)."""
+        config = _config(ModelType.THOMPSON_SAMPLING)
+        _seed_model(config, db, storage)
+        svc = AssignmentService(config, db, storage)
+        svc.load_model()
+        _assign_and_respond(svc, db, range(5))
+        row = db.get_participant("p4", ["treatment", "assignment_probs", "processed_data"])
+        model = _latest_model(db, storage)
+        x = features_to_array(row["processed_data"], svc.feature_names)
+        assert model.assign(x, key="p4").to_label() == row["treatment"]
+        assert model.last_assignment_probs == row["assignment_probs"]
 
 
 class TestMonitorService:

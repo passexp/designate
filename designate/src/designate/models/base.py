@@ -26,7 +26,8 @@ metadata.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, ClassVar
@@ -35,6 +36,7 @@ import numpy as np
 from pydantic import BaseModel as _PydanticModel
 from pydantic import ConfigDict
 
+from designate._hashing import stable_id
 from designate.types import AssignmentResult, Covariates, DiscreteAssignment, Observation
 
 from .rng import restore_rng_state, serialize_rng_state
@@ -73,13 +75,20 @@ class BaseModel(ABC):
 
     Args:
         treatment_labels: The arms, in a fixed order.  Copied.
-        seed: Seed for the model's random generator.
+        seed: Experiment seed.  ``None`` draws one, which is then stored
+            with the model, so every model has a fixed seed.
         **params: Hyperparameters, validated against ``Params``.
 
     ``compute_treatment_probs`` is a **pure query**: it may advance the
     random generator (Monte Carlo) but must not change learned state.
     ``assign_treatment`` samples from those probabilities and records them
     in ``last_assignment_probs``.
+
+    Randomness has two sources.  :meth:`assign` draws from a generator keyed
+    by ``(seed, participant key)``, so an assignment depends only on the
+    model state, the covariates and the participant — not on how many
+    assignments came before, restarts or which process served it.  The
+    model's own generator is advanced only by training.
     """
 
     Params: ClassVar[type[ModelParams]] = ModelParams
@@ -97,9 +106,9 @@ class BaseModel(ABC):
             msg = f"treatment_labels must be unique, got {labels}"
             raise ValueError(msg)
         self.treatment_labels = labels
-        self.seed = seed
+        self.seed = int(np.random.SeedSequence().entropy % 2**63) if seed is None else int(seed)
         self.params = self.Params.model_validate(params)
-        self._rng = np.random.default_rng(seed)
+        self._rng = np.random.default_rng(self.seed % 2**64)
         self.metadata = ModelMetadata()
         self.last_assignment_probs: dict[str, float] | None = None
         self._reset()
@@ -135,8 +144,27 @@ class BaseModel(ABC):
         """Every label an assignment can take (the keys of ``compute_treatment_probs``)."""
         return list(self.treatment_labels)
 
+    def assign(self, covariates: Covariates, *, key: str) -> AssignmentResult:
+        """Assign the participant identified by *key* (the entry point services use).
+
+        Runs :meth:`assign_treatment` with the generator keyed by
+        ``(seed, key)``, so the same model state, covariates and key always
+        give the same assignment and probabilities.
+        """
+        with self._keyed_rng(key):
+            return self.assign_treatment(covariates)
+
+    @contextmanager
+    def _keyed_rng(self, key: str) -> Iterator[None]:
+        saved = self._rng
+        self._rng = np.random.default_rng([self.seed % 2**64, stable_id(key)])
+        try:
+            yield
+        finally:
+            self._rng = saved
+
     def assign_treatment(self, covariates: Covariates) -> AssignmentResult:
-        """Sample a treatment from :meth:`compute_treatment_probs`."""
+        """Sample a treatment from :meth:`compute_treatment_probs` (uses the current generator)."""
         probs = self.compute_treatment_probs(covariates)
         self.last_assignment_probs = probs
         keys = list(probs)

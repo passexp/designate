@@ -13,12 +13,13 @@ An experiment config has three layers:
 
 from __future__ import annotations
 
-import hashlib
 from enum import StrEnum
 from typing import Annotated, Any, Literal
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Discriminator, Field, Tag, model_validator
+
+from designate._hashing import stable_id
 
 # ── Enums ─────────────────────────────────────────────────────────────
 
@@ -243,11 +244,6 @@ CovariateConfig = Annotated[
     NumericCovariate | IntegerCovariate | BooleanCovariate | CategoricalCovariate | VectorCovariate,
     Field(discriminator="type"),
 ]
-
-
-def stable_id(value: str) -> int:
-    """A process-independent 48-bit id for an open-vocabulary category (exact as a float)."""
-    return int.from_bytes(hashlib.sha256(value.encode("utf-8")).digest()[:6], "big")
 
 
 # ── Feature graph ─────────────────────────────────────────────────────
