@@ -135,6 +135,7 @@ class AsyncOrchestrator:
             result = await loop.run_in_executor(
                 self._pool, self._assignment.assign, participant_id, covariates
             )
+        self._failed.pop(participant_id, None)
         self.metrics.set_model_version(self.model_version)
         return result
 
