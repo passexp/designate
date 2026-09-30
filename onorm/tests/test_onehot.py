@@ -91,7 +91,7 @@ def test_onehot_non_ndarray_raises():
     """Test that non-ndarray input raises TypeError."""
     encoder = OneHotEncoder(n_categories=3)
     with pytest.raises(TypeError, match="Expected numpy ndarray"):
-        encoder.transform([1.0])  # type: ignore[arg-type]
+        encoder.transform([1.0])  # ty: ignore[invalid-argument-type]  (tested)
 
 
 def test_onehot_partial_fit_is_noop():

@@ -39,7 +39,8 @@ class _Scores(EpsGreedyMixin, IncrementalModel):
         self.totals = {t: 0.0 for t in self.treatment_labels}
 
     def _update(self, observation: Observation) -> None:
-        self.totals[observation.treatment] += float(observation.response)  # type: ignore[arg-type]
+        assert observation.response is not None
+        self.totals[observation.treatment] += float(observation.response)
 
     def score_treatments(self, processed_covariates: Covariates) -> dict[str, float]:
         return dict(self.totals)
@@ -95,7 +96,8 @@ class _BootstrapBeta(BootstrapTSMixin):
 
     def update_replica(self, replica_idx: int, observation: Observation, weight: float) -> None:
         j = self._label_index(observation.treatment)
-        r = float(observation.response)  # type: ignore[arg-type]
+        assert observation.response is not None
+        r = float(observation.response)
         self.a[replica_idx, j] += weight * r
         self.b[replica_idx, j] += weight * (1.0 - r)
 

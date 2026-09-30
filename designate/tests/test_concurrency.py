@@ -126,7 +126,7 @@ class TestConcurrentAssignment:
                 results.append(fut.result())
 
         # All results should be the same treatment (first one wins, rest return existing)
-        labels = {r.label for r in results}
+        labels = {r.to_label() for r in results}
         assert len(labels) == 1, f"Got multiple treatments for same participant: {labels}"
         assert db.count_participants() == 1
 

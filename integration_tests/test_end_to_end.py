@@ -25,7 +25,7 @@ from designate.config.schema import (
 )
 from designate.db.base import ModelVersion, VersionKind
 from designate.db.sqlite import SQLiteBackend
-from designate.models import ModelType
+from designate.models import ModelType, ThompsonSamplingModel
 from designate.models.fixed import FixedProbabilityModel
 from designate.models.serialization import deserialize_model, serialize_model
 from designate.services.assignment import AssignmentService
@@ -126,6 +126,7 @@ class TestFullCycle:
         assert monitor.check_thresholds() == MonitorAction.NONE
 
         model = deserialize_model(storage.load_model(v))
+        assert isinstance(model, ThompsonSamplingModel)
         assert sum(model.alphas.values()) + sum(model.betas.values()) == pytest.approx(4 + 12)
         assert assign_svc.assign("p_final", {"age": 40}).to_label() in ("A", "B")
 

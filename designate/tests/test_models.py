@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
@@ -44,7 +45,7 @@ def _obs(
     treatment: str,
     response: Any = None,
     *,
-    x: np.ndarray | None = None,
+    x: np.ndarray | Sequence[float] | None = None,
     p: float | None = None,
 ) -> Observation:
     return Observation(
@@ -231,7 +232,7 @@ class TestBaseContract:
                 return {}
 
         with pytest.raises(TypeError, match="abstract"):
-            Incomplete(["A", "B"])  # type: ignore[abstract]
+            Incomplete(["A", "B"])  # ty: ignore[call-non-callable]  (the point of the test)
 
     def test_partial_fit_requires_response(self):
         with pytest.raises(ValueError, match="requires a response"):
@@ -333,7 +334,7 @@ class TestLinearThompsonSamplingModel:
 
     def test_requires_dimension(self):
         with pytest.raises(TypeError):
-            LinearThompsonSamplingModel(["A", "B"])  # type: ignore[call-arg]
+            LinearThompsonSamplingModel(["A", "B"])  # ty: ignore[missing-argument]  (tested)
 
     def test_cholesky_cache_matches_B(self):
         rng = np.random.default_rng(0)

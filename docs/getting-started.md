@@ -55,7 +55,7 @@ Designate runs in two ways: as a **Python library** (everything in-process, no s
     )
     ```
 
-    `ThompsonSampling()` and `BinaryOutcome()` are the defaults if omitted. In-memory SQLite and in-memory storage are used automatically. Covariates reach the model unnormalized unless you pass a feature graph with `features=` and `output=` (see [Feature Graphs](guides/feature-graph.md)); Thompson Sampling ignores covariates, so it needs none.
+    `ThompsonSampling()` is the default model; `outcome=BinaryOutcome()` makes every submitted outcome be checked as 0/1 (omit it to accept any finite number). In-memory SQLite and in-memory storage are used automatically. Covariates reach the model unnormalized unless you pass a feature graph with `features=` and `output=` (see [Feature Graphs](guides/feature-graph.md)); Thompson Sampling ignores covariates, so it needs none.
 
     ### Assign a treatment
 

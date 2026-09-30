@@ -9,7 +9,7 @@ from onorm import Normalizer
 def test_instantiate():
     """Test that abstract Normalizer class cannot be instantiated directly."""
     with pytest.raises(TypeError):
-        Normalizer()
+        Normalizer()  # ty: ignore[call-non-callable]  (the point of the test)
 
 
 def test_normalizer_init_called():

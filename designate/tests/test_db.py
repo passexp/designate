@@ -31,11 +31,12 @@ PG_URL = os.environ.get("DESIGNATE_TEST_POSTGRES_URL")
 def _postgres() -> DatabaseBackend:
     import psycopg
 
-    with psycopg.connect(PG_URL, autocommit=True) as conn:  # type: ignore[arg-type]
+    assert PG_URL is not None
+    with psycopg.connect(PG_URL, autocommit=True) as conn:
         conn.execute("DROP TABLE IF EXISTS participants, model_versions")
     from designate.db.postgres import PostgresBackend
 
-    return PostgresBackend(PG_URL)  # type: ignore[arg-type]
+    return PostgresBackend(PG_URL)
 
 
 @pytest.fixture(
@@ -222,6 +223,7 @@ def test_preprocessor_snapshot(db):
 )
 def test_micros_roundtrip(t):
     back = from_micros(to_micros(t))
+    assert back is not None
     assert back == t
     assert back.tzinfo is UTC
 

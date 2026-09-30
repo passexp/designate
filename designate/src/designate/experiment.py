@@ -27,6 +27,7 @@ Typical usage::
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -154,7 +155,9 @@ class Experiment:
         name: Experiment name (for metadata).
         model: Model configuration.  Defaults to Thompson Sampling with
             uniform priors.
-        outcome: Outcome type.  Defaults to binary.
+        outcome: Outcome type.  When given, every submitted outcome is
+            checked against it; ``None`` (the default) leaves the check to
+            the model.
         db: Database backend.  Defaults to in-memory SQLite.
         storage: Storage backend.  Defaults to in-memory storage.
         seed: Random seed for reproducibility.
@@ -174,9 +177,9 @@ class Experiment:
     def __init__(
         self,
         treatments: TreatmentSpec,
-        covariates: dict[str, CovariateSpec],
+        covariates: Mapping[str, CovariateSpec],
         *,
-        features: dict[str, FeatureConfig] | None = None,
+        features: Mapping[str, FeatureConfig] | None = None,
         output: str | list[str] | None = None,
         name: str = "experiment",
         model: ModelSpec | None = None,
@@ -188,11 +191,11 @@ class Experiment:
         model = ThompsonSampling() if model is None else model
         self._config = ExperimentConfig(
             experiment=ExperimentMetadata(name=name),
-            covariates=covariates,
-            features=features or {},
+            covariates=dict(covariates),
+            features=dict(features or {}),
             output=output,
             treatments=treatments,
-            outcome=_outcome_to_config(BinaryOutcome() if outcome is None else outcome),
+            outcome=None if outcome is None else _outcome_to_config(outcome),
             model=ModelConfig(
                 type=model_type_for_params(model),
                 hyperparameters=model.model_dump(exclude_unset=True, mode="json"),
