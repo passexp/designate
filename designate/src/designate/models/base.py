@@ -31,7 +31,7 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Self
 
 import numpy as np
 from pydantic import BaseModel as _PydanticModel
@@ -207,7 +207,7 @@ class BaseModel(ABC):
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> BaseModel:
+    def from_dict(cls, data: dict[str, Any]) -> Self:
         """Rebuild a model serialized by :meth:`to_dict`."""
         if data.get("format_version") != FORMAT_VERSION:
             msg = f"Unsupported model format version {data.get('format_version')!r}"

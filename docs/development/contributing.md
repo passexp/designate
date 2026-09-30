@@ -40,7 +40,9 @@ uv run ty check
 ```
 
 All four commands must pass before a PR will be merged. CI type-checks the
-package sources: `uv run ty check designate/src/ onorm/src/ runner/src/ analysis/src/`.
+whole workspace, tests included, with the same `uv run ty check`. Suppress a
+diagnostic only where a test calls something with a wrong type on purpose, with
+`# ty: ignore[<rule>]`.
 
 ## Documentation
 

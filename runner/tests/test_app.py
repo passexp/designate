@@ -162,8 +162,9 @@ class TestRunnerRegressions:
             json={"participant_id": "p1", "response": 1, "response_time": "1999-01-01T00:00:00"},
         )
         assert resp.status_code == 204
-        stored = self.db.get_participant("p1", ["response_time"])["response_time"]
-        assert stored.year >= 2026
+        row = self.db.get_participant("p1", ["response_time"])
+        assert row is not None
+        assert row["response_time"].year >= 2026
 
     def test_health_reports_readiness(self):
         data = self.client.get("/health").json()
@@ -242,4 +243,6 @@ def test_invalid_response_for_outcome_model_is_422(tmp_path):
         resp = client.post("/submit-response", json=body)
         assert resp.status_code == 422
         assert "finite numeric" in resp.json()["detail"]
-        assert db.get_participant("p1", ["response"])["response"] is None
+        row = db.get_participant("p1", ["response"])
+        assert row is not None
+        assert row["response"] is None

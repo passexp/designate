@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Generator
+from typing import Any
 
 import pytest
 from designate.config.schema import (
@@ -31,7 +32,7 @@ from designate.types import DiscreteAssignment
 # ── Fixtures ──
 
 
-def _config(model_type: str = ModelType.FIXED_PROBABILITY, **model: object) -> ExperimentConfig:
+def _config(model_type: str = ModelType.FIXED_PROBABILITY, **model: Any) -> ExperimentConfig:
     return ExperimentConfig(
         experiment=ExperimentMetadata(name="test-experiment"),
         covariates={"age": NumericCovariate()},
@@ -205,9 +206,9 @@ class TestModelUpdateService:
             db.record_response("late", 1)  # arrives after the query, before the commit
             return rows
 
-        update._query = query_then_respond  # type: ignore[method-assign]
-        update.incremental_update()
-        update._query = real_query  # type: ignore[method-assign]
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(update, "_query", query_then_respond)
+            update.incremental_update()
         assert db.get_participant("late", ["trained_version"])["trained_version"] is None
         update.incremental_update()
         assert sum(_latest_model(db, storage).alphas.values()) == pytest.approx(2 + 4)
@@ -276,9 +277,9 @@ class TestModelUpdateService:
 
         restarted = AssignmentService(config, db, storage)
         restarted.load_model()
-        assert restarted._model.to_dict()["state"] == live._model.to_dict()["state"]
-        assert restarted._model.to_dict()["rng_state"] == live._model.to_dict()["rng_state"]
-        assert restarted.assign("next", {"age": 1.0}) == live._model.result_type.from_label(
+        assert restarted.model.to_dict()["state"] == live.model.to_dict()["state"]
+        assert restarted.model.to_dict()["rng_state"] == live.model.to_dict()["rng_state"]
+        assert restarted.assign("next", {"age": 1.0}) == live.model.result_type.from_label(
             db.get_participant("next", ["treatment"])["treatment"]
         )
 
@@ -292,10 +293,10 @@ class TestModelUpdateService:
         version = ModelUpdateService(config, db, storage).train()
         for i in range(5, 8):  # assigned after the training query, before the swap
             assign.assign(f"p{i}", {"age": float(i)})
-        expected = assign._model.to_dict()["state"]
+        expected = assign.model.to_dict()["state"]
         assign.load_model(version)
-        assert assign._model.metadata.n_training_samples == 8
-        assert assign._model.to_dict()["state"] == expected
+        assert assign.model.metadata.n_training_samples == 8
+        assert assign.model.to_dict()["state"] == expected
 
     def test_static_model(self, config, db, storage):
         update = ModelUpdateService(config, db, storage)

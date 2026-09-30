@@ -338,5 +338,7 @@ class TestTrainEndpoint:
         resp = self.client.post("/train")
         version = resp.json()["version"]
 
-        assert self.db.latest_version().version == version
+        latest = self.db.latest_version()
+        assert latest is not None
+        assert latest.version == version
         assert self.storage.load_model(version) is not None

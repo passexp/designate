@@ -3,17 +3,25 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
 import numpy as np
 import pytest
 from designate.config.schema import ExperimentConfig
 from designate.preprocessing import Preprocessor, build_graph, features_to_array
 
-from onorm import MultivariateNormalizer, OneHotEncoder, Pipeline, StandardScaler, Winsorizer
+from onorm import (
+    FeatureHasher,
+    MultivariateNormalizer,
+    OneHotEncoder,
+    Pipeline,
+    StandardScaler,
+    Winsorizer,
+)
 
 
 def _config(covariates: dict, features: dict | None = None, output=None) -> ExperimentConfig:
-    data = {
+    data: dict[str, Any] = {
         "experiment": {"name": "t"},
         "covariates": covariates,
         "treatments": {"labels": ["A", "B"]},
@@ -167,6 +175,7 @@ def test_hash_marks_the_right_columns_categorical():
         "h",
     )
     hasher = build_graph(config).nodes["h"].transform
+    assert isinstance(hasher, FeatureHasher)
     assert hasher.categorical == [3]
     pre = Preprocessor(config)
     x = pre.transform({"emb": [0.0, 0.0, 0.0], "city": "Berlin"})

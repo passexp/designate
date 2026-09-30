@@ -5,7 +5,7 @@ from __future__ import annotations
 import base64
 import json
 from abc import ABCMeta, abstractmethod
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Self
 
 import numpy as np
 
@@ -118,7 +118,7 @@ class Normalizer(metaclass=ABCMeta):
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> Normalizer:
+    def from_dict(cls, data: dict[str, Any]) -> Self:
         """Rebuild a normalizer serialized by :meth:`to_dict`."""
         if data.get("class") != cls.__name__:
             raise ValueError(f"Cannot deserialize {data.get('class')} as {cls.__name__}")
@@ -133,7 +133,7 @@ class Normalizer(metaclass=ABCMeta):
         return json.dumps(self.to_dict())
 
     @classmethod
-    def from_json(cls, json_str: str) -> Normalizer:
+    def from_json(cls, json_str: str) -> Self:
         """Deserialize from a JSON string produced by :meth:`to_json`."""
         return cls.from_dict(json.loads(json_str))
 

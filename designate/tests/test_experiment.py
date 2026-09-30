@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import pytest
+from designate.models import CovariateModel
+from designate.types import PairAssignment
 
 from designate import (
     BWD,
+    BinaryOutcome,
     Boolean,
     Categorical,
     ContinuousOutcome,
@@ -48,7 +51,7 @@ class TestCovariateConstructors:
 
     def test_old_normalize_argument_is_rejected(self):
         with pytest.raises(ValueError, match="Extra inputs"):
-            Numeric(normalize="standard")  # type: ignore[call-arg]
+            Numeric(normalize="standard")  # ty: ignore[unknown-argument]  (tested)
 
 
 # ── Model constructors ──
@@ -180,13 +183,38 @@ class TestExperimentThompsonSampling:
         )
         assert exp.config.experiment.name == "my-experiment"
 
-    def test_binary_outcome_default(self):
+    def test_no_outcome_block_by_default(self):
+        """Any finite number is accepted unless an outcome type is given."""
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("A", "B")),
             covariates={"x": Numeric()},
         )
-        assert exp.config.outcome is not None
-        assert exp.config.outcome.type == "binary"
+        assert exp.config.outcome is None
+        exp.assign("u1", {"x": 1.0})
+        exp.submit_outcome("u1", 0.25)
+
+    def test_binary_outcome_is_enforced(self):
+        exp = Experiment(
+            treatments=DiscreteTreatments(labels=("A", "B")),
+            covariates={"x": Numeric()},
+            outcome=BinaryOutcome(),
+        )
+        exp.assign("u1", {"x": 1.0})
+        with pytest.raises(ValueError, match="0 or 1"):
+            exp.submit_outcome("u1", 0.25)
+
+    def test_double_thompson_sampling_end_to_end(self):
+        exp = Experiment(
+            treatments=DiscreteTreatments(labels=("A", "B", "C")),
+            covariates={"x": Numeric()},
+            model=DoubleThompsonSampling(n_mc=50),
+        )
+        pair = exp.assign("u1", {"x": 1.0})
+        assert isinstance(pair, PairAssignment)
+        with pytest.raises(ValueError, match="DTS response"):
+            exp.submit_outcome("u1", 1)
+        exp.submit_outcome("u1", pair.first)
+        exp.train()
 
     def test_continuous_outcome(self):
         exp = Experiment(
@@ -232,7 +260,9 @@ class TestExperimentBWD:
             model=BWD(),
         )
         assert "D" not in exp.config.model.hyperparameters
-        assert exp._assignment_svc._model.D == len(exp._assignment_svc.feature_names) == 5
+        model = exp._assignment_svc.model
+        assert isinstance(model, CovariateModel)
+        assert model.D == len(exp._assignment_svc.feature_names) == 5
 
     @pytest.mark.parametrize("model", [BWD(), LinearThompsonSampling(n_mc=50)])
     def test_covariate_models_with_categorical_and_boolean(self, model):
