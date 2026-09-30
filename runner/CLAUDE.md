@@ -3,7 +3,7 @@
 FastAPI app that serves one experiment. At startup it reads its environment
 (`RuntimeConfig.from_env`: `DESIGNATE_CONFIG` required; `DATABASE_URL`,
 `STORAGE_PATH`, `MONITOR_POLL_INTERVAL`, `MODEL_REFRESH_INTERVAL`,
-`MAX_WORKERS`, `LOG_LEVEL`), loads and validates the experiment config, connects
+`MAX_WORKERS` (≥ 4), `LOG_LEVEL`, `DESIGNATE_PLUGINS`), imports the plugin modules, loads and validates the experiment config, connects
 the database (`designate.db.connect_db`) and `FilesystemStorage`, and starts an
 `AsyncOrchestrator`. The orchestrator records the initial model if none exists,
 loads the latest version, runs assignments and model updates in a thread pool,
@@ -41,8 +41,8 @@ from runner.middleware import RequestLoggingMiddleware  # X-Request-ID + request
 
 ## Design Notes
 
-- Custom models must be registered (`designate.models.register_model`) before
-  the app starts; wrap `runner.main:app` in a module that imports the
-  registering module first.
+- Custom models are registered (`designate.models.register_model`) by modules
+  listed in `DESIGNATE_PLUGINS`, which the lifespan imports before loading the
+  experiment config.
 - The image runs `uvicorn runner.main:app --host 0.0.0.0 --port 8000`; host and
   port are not environment settings.

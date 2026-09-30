@@ -255,19 +255,16 @@ print(exp.predict({"age": 40}))
 
 ### Under the runner
 
-The runner reads `DESIGNATE_CONFIG` when the application starts, so the
-registration must run before that. Wrap the application in a module that
-registers first and serve that module:
-
-```python
-# my_runner.py
-import my_models  # noqa: F401  (calls register_model before the app starts)
-from runner.main import app  # noqa: F401
-```
+The runner imports the modules listed in `DESIGNATE_PLUGINS` (comma-separated)
+before it loads `DESIGNATE_CONFIG`, so a module that calls `register_model` at
+import time makes its models available to `model.type`:
 
 ```bash
-uvicorn my_runner:app --host 0.0.0.0 --port 8000
+DESIGNATE_PLUGINS=my_models uvicorn runner.main:app --host 0.0.0.0 --port 8000
 ```
+
+The module must be importable by the runner (installed in its environment, or
+on `PYTHONPATH`).
 
 ## Example: Bootstrap Thompson Sampling
 

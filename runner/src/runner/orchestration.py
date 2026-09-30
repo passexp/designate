@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+from collections import OrderedDict
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
@@ -21,6 +22,8 @@ from runner.config import RuntimeConfig
 from runner.metrics import Metrics
 
 logger = logging.getLogger(__name__)
+
+_MAX_FAILED = 1024
 
 
 class AsyncOrchestrator:
@@ -62,6 +65,8 @@ class AsyncOrchestrator:
         self._refresh_task: asyncio.Task[None] | None = None
         self._lock = asyncio.Lock()
         self._pending: dict[str, asyncio.Task[AssignmentResult]] = {}
+        # Failed background assignments, kept until their first lookup (bounded).
+        self._failed: OrderedDict[str, BaseException] = OrderedDict()
         self.metrics = Metrics()
 
     # ── Lifecycle ──────────────────────────────────────────────────────
@@ -134,22 +139,31 @@ class AsyncOrchestrator:
         return result
 
     def submit_in_background(self, participant_id: str, covariates: dict[str, Any]) -> bool:
-        """Start assigning *participant_id* without waiting.
+        """Validate the covariates and start assigning *participant_id* without waiting.
 
         Returns ``False`` if an assignment for that participant is already
         in flight (no second one is started).
+
+        Raises:
+            ValueError: If the covariates fail validation (nothing is started).
         """
         if participant_id in self._pending:
             return False
+        self._assignment.validate(covariates)
+        self._failed.pop(participant_id, None)
         task = asyncio.create_task(self._assign(participant_id, covariates))
         self._pending[participant_id] = task
 
         def done(t: asyncio.Task[AssignmentResult]) -> None:
             self._pending.pop(participant_id, None)
-            if not t.cancelled() and t.exception() is not None:
-                logger.warning(
-                    "Background assignment failed for %s: %s", participant_id, t.exception()
-                )
+            if t.cancelled() or t.exception() is None:
+                return
+            exc = t.exception()
+            assert exc is not None
+            logger.warning("Background assignment failed for %s: %s", participant_id, exc)
+            self._failed[participant_id] = exc
+            while len(self._failed) > _MAX_FAILED:
+                self._failed.popitem(last=False)
 
         task.add_done_callback(done)
         return True
@@ -157,13 +171,20 @@ class AsyncOrchestrator:
     async def wait_for_assignment(self, participant_id: str, timeout: float) -> None:
         """Wait (up to *timeout* seconds) for an in-flight assignment, if any.
 
+        A background assignment that failed before this call raises its
+        error (once; later lookups find no treatment).
+
         Raises:
             TimeoutError: If it is still running; it keeps running.
-            ValueError, RuntimeError: If the assignment itself failed.
+            Exception: The error the background assignment failed with.
         """
         task = self._pending.get(participant_id)
         if task is not None:
             await asyncio.wait_for(asyncio.shield(task), timeout)
+            return
+        failure = self._failed.pop(participant_id, None)
+        if failure is not None:
+            raise failure
 
     def get_treatment(self, participant_id: str) -> dict[str, Any] | None:
         """The stored treatment and model version, or ``None`` if not assigned."""

@@ -159,12 +159,12 @@ rejected.
 |------|-------------|------------|--------|
 | `standard` | `StandardScaler` | `with_mean` (bool, default `true`), `with_std` (bool, default `true`), `ddof` (int, default `1`) | Running z-score per column; zeros until more than `ddof` observations with `with_std: true` |
 | `minmax` | `MinMaxScaler` | — | Scaled to `[0, 1]` by the running min and max; `0` for a constant column |
-| `winsorize` | `Winsorizer` | `clip_q` (`[low, high]`, `0 ≤ low ≤ high ≤ 1`, default `[0, 1]`), `max_centroids` (int, default `1000`) | Values clipped to the running `low` / `high` quantiles |
+| `winsorize` | `Winsorizer` | `clip_q` (`[low, high]`, `0 ≤ low ≤ high ≤ 1`, default `[0.01, 0.99]`), `max_centroids` (int, default `1000`) | Values clipped to the running `low` / `high` quantiles |
 | `quantile` | `QuantileTransformer` | `max_centroids` (int, default `1000`), `target_distribution` (`uniform` or `normal`, default `uniform`) | Running empirical CDF value, or its standard-normal quantile |
 | `whiten` | `MultivariateNormalizer` | `shrinkage` (float in `[0, 1]` or `null`, default `null`) | `L⁻¹(x − μ̂)` with `LLᵀ = (1 − α)Σ̂ + α·(tr Σ̂ / d)·I`; `α = d/(n + d)` when `shrinkage` is `null`, `0` is exact whitening. Zeros before two observations |
 | `onehot` | `OneHotEncoder` | — | One column per category in `values` |
 | `ordinal` | `OrdinalEncoder` | `scale` (bool, default `false`) | The category index, or `index / (K − 1)` with `scale: true` |
-| `hash` | `FeatureHasher` | `n_features_out` (int, default `256`), `seed` (int, default `0`) | Signed feature hashing into `n_features_out` columns |
+| `hash` | `FeatureHasher` | `n_features_out` (int, default `32`), `seed` (int, default `0`) | Signed feature hashing into `n_features_out` columns |
 
 Encoding rules, all checked at load time:
 
@@ -293,10 +293,9 @@ Treatment labels, the covariate dimension and the seed are derived from the
 rest of the config. The keys `treatment_labels`, `treatments`, `D` and `seed`
 are rejected inside `hyperparameters`.
 
-Types and bounds of hyperparameters are checked at load time. Checks that
-involve the treatment labels (the keys of `treatment_probs`, the length of a
-`q` list) run when the model is first constructed, which the runner does at
-startup.
+Hyperparameters are checked at load time, including the checks that involve
+the treatment labels (the keys of `treatment_probs`, the length of a `q` list):
+loading the config constructs the model once.
 
 ### Built-in models
 

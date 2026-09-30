@@ -28,8 +28,9 @@ class Winsorizer(Normalizer):
     ----------
     n_dim : int
         Number of dimensions/features to normalize
-    clip_q : tuple of float, default=(0, 1)
-        Lower and upper quantiles for clipping, in range [0, 1].
+    clip_q : tuple of float, default=(0.01, 0.99)
+        Lower and upper quantiles for clipping, in range [0, 1].  ``(0, 1)``
+        clips at the running minimum and maximum, which changes nothing.
         For example, (0.1, 0.9) clips values below the 10th quantile
         and above the 90th quantile.
     max_centroids : int, default=1000
@@ -68,7 +69,7 @@ class Winsorizer(Normalizer):
     _config_fields = ("n_dim", "clip_q", "max_centroids")
 
     def __init__(
-        self, n_dim: int, clip_q: tuple[float, float] = (0, 1), max_centroids: int = 1000
+        self, n_dim: int, clip_q: tuple[float, float] = (0.01, 0.99), max_centroids: int = 1000
     ) -> None:
         lo, hi = clip_q
         if not 0.0 <= lo <= hi <= 1.0:

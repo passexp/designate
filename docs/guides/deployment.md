@@ -56,7 +56,7 @@ cd runner/
 
 # Create your environment file
 cp .env.example .env
-# Edit .env — set DESIGNATE_CONFIG (and DOLT_PASSWORD if auth is configured)
+# Edit .env — set DESIGNATE_CONFIG and DOLT_PASSWORD
 
 # Place your experiment config
 mkdir -p config
@@ -94,7 +94,7 @@ Required:
 - `DESIGNATE_CONFIG` — path to experiment config (inside container: `/app/config/experiment.yaml`)
 
 Optional: `DATABASE_URL`, `STORAGE_PATH`, `MONITOR_POLL_INTERVAL`, `MODEL_REFRESH_INTERVAL`,
-`MAX_WORKERS` and `LOG_LEVEL`. Update thresholds are set in the experiment config's
+`MAX_WORKERS`, `LOG_LEVEL` and `DESIGNATE_PLUGINS`. Update thresholds are set in the experiment config's
 [`updates`](configuration.md#updates) block, not in the environment. `PORT` in `.env` is read by
 Docker Compose only, as the host port published for the runner.
 
@@ -103,31 +103,20 @@ give a path relative to the working directory (`sqlite:///designate.db`, the def
 Docker) and four give an absolute path (`sqlite:////data/designate.db`, the default in the runner
 image).
 
-!!! warning "Database authentication is not configured for you"
-    DoltgreSQL runs without authentication. Any process that can reach port 5432 on the database
-    container has full read/write access to experiment data.
+!!! warning "Set your own database password"
+    `DOLT_PASSWORD` in `.env` is the DoltgreSQL super-user's password: the compose file passes it
+    to the `doltgresql` service (`DOLTGRES_PASSWORD`) and puts it in the runner's `DATABASE_URL`.
+    Unset, both use the image's default, `password`, which anyone who can reach port 5432 can
+    guess. Set it before exposing the database to any network, and give the analysis stack
+    (`analysis/.env`) the same value.
 
-    Setting `DOLT_PASSWORD` in `.env` is **not sufficient on its own**. That variable is only
-    interpolated into the runner's `DATABASE_URL`; the shipped `doltgresql` service sets
-    `DOLTGRES_DB` and nothing else, so the database itself never starts requiring a password. You
-    must configure DoltgreSQL to demand one as well, and until you do, the only real protection is
-    keeping port 5432 off any reachable network.
+`DATABASE_URL` and `STORAGE_PATH` in the compose files are defaults: values set in `.env` take
+precedence, which is how [Using a Managed PostgreSQL](#using-a-managed-postgresql) below points the
+runner elsewhere. Verify what the container actually got:
 
-!!! warning "`DATABASE_URL` in `.env` is silently ignored"
-    `runner/docker-compose.yml` sets `DATABASE_URL` under the `environment:` key. Compose gives
-    `environment:` precedence over `env_file:`, so setting `DATABASE_URL` in `.env` has **no effect**
-    — the container always receives the `dolt://...@doltgresql:5432/designate` value from the compose
-    file.
-
-    This matters for [Using a Managed PostgreSQL](#using-a-managed-postgresql) below, where you must
-    edit or override the compose file rather than `.env`. The same `DATABASE_URL` line appears in
-    `analysis/docker-compose.yml` and behaves the same way.
-
-    Verify what the container actually got:
-
-    ```bash
-    docker compose exec runner printenv DATABASE_URL
-    ```
+```bash
+docker compose exec runner printenv DATABASE_URL
+```
 
 ### Experiment Config
 
@@ -361,15 +350,10 @@ To use an external PostgreSQL instance without Dolt versioning (e.g., AWS RDS, C
 
 1. Remove the `doltgresql` service from `docker-compose.yml`, along with the runner's `depends_on`
    block that waits for it.
-2. Change `DATABASE_URL` in the `environment:` block of `docker-compose.yml` — **not** in `.env`,
-   which the compose file overrides:
-   ```yaml
-   runner:
-     environment:
-       DATABASE_URL: postgresql://user:password@your-host:5432/designate
+2. Set `DATABASE_URL` in `.env`; it takes precedence over the compose file's default:
+   ```bash
+   DATABASE_URL=postgresql://user:password@your-host:5432/designate
    ```
-   Alternatively delete the `DATABASE_URL` line from `environment:` entirely, after which the value
-   in `.env` takes effect.
 This uses `PostgresBackend` without Dolt versioning. The runner creates its tables on first start;
 you lose audit trails and time-travel queries.
 
@@ -512,7 +496,7 @@ database from an older schema is rejected at startup.
 - `This database was created by an older version of designate` — the database predates the
   current schema; point `DATABASE_URL` at a new database
 
-**Database connection errors:** Verify `DATABASE_URL` matches your database credentials. If you configured DoltgreSQL authentication, ensure `DOLT_PASSWORD` is set consistently.
+**Database connection errors:** Verify `DATABASE_URL` matches your database credentials. Ensure `DOLT_PASSWORD` is the same in `runner/.env` and `analysis/.env`, and that it has not changed since the `doltgresql` volume was created (the password is set when the database is first initialised).
 
 **Model not updating:** The monitor loop checks thresholds every `MONITOR_POLL_INTERVAL` seconds.
 An incremental update needs `updates.incremental_every` responses that no version has used yet; a
@@ -537,7 +521,7 @@ cd analysis/
 
 # Create your environment file
 cp .env.example .env
-# Edit .env — set JUPYTER_TOKEN (and DOLT_PASSWORD if the runner uses one)
+# Edit .env — set JUPYTER_TOKEN and the runner's DOLT_PASSWORD
 
 # Start JupyterLab
 docker compose up -d
@@ -555,7 +539,7 @@ Set these in `analysis/.env`:
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
 | `JUPYTER_TOKEN` | Yes | — | Access token for JupyterLab (acts as a password) |
-| `DOLT_PASSWORD` | No | empty | Password for the runner's DoltgreSQL instance. Must match `DOLT_PASSWORD` in `runner/.env` |
+| `DOLT_PASSWORD` | No | `password` (image default) | Password for the runner's DoltgreSQL instance. Must match `DOLT_PASSWORD` in `runner/.env` |
 | `JUPYTER_PORT` | No | `8888` | Port to expose JupyterLab on the host |
 
 ### How It Works
