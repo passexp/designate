@@ -479,3 +479,12 @@ def test_pairwise_model_rejects_numeric_outcome_block():
     data = _minimal_config(model={"type": "double_thompson_sampling"}, outcome={"type": "binary"})
     with pytest.raises(ValidationError, match="remove the numeric `outcome` block"):
         ExperimentConfig.model_validate(data)
+
+
+@pytest.mark.parametrize("label", ["", "tie", "A,B"])
+def test_dts_rejects_ambiguous_labels_at_config_load(label):
+    data = _minimal_config(
+        treatments={"labels": [label, "C"]}, model={"type": "double_thompson_sampling"}
+    )
+    with pytest.raises(ValidationError, match="DTS arm labels"):
+        ExperimentConfig.model_validate(data)
