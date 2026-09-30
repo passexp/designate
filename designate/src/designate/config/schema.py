@@ -490,9 +490,22 @@ class ExperimentConfig(BaseModel):
         if self.output is not None and not self.features:
             msg = "`output` requires a `features` block; remove it to use the default graph"
             raise ValueError(msg)
+        from designate.models import build_model
         from designate.preprocessing import build_graph
+        from designate.types import PairAssignment
 
         build_graph(self)
+        try:  # checks that depend on the labels (fixed_probability keys, the length of bwd.q)
+            model = build_model(self)
+        except TypeError as exc:
+            msg = f"model {self.model.type!r}: {exc}"
+            raise ValueError(msg) from exc
+        if model.result_type is PairAssignment and self.outcome is not None:
+            msg = (
+                f"model {self.model.type!r} takes the winning arm (or 'tie') as its response; "
+                "remove the numeric `outcome` block"
+            )
+            raise ValueError(msg)
         return self
 
     @property

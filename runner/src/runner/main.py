@@ -10,6 +10,7 @@ response → 409, no model loaded → 503, assignment still running → 408.
 
 from __future__ import annotations
 
+import importlib
 import logging
 from contextlib import asynccontextmanager
 from typing import Any
@@ -72,6 +73,8 @@ async def lifespan(app: FastAPI):
     runtime = RuntimeConfig.from_env()
     logging.basicConfig(level=runtime.log_level)
 
+    for module in runtime.plugins:  # custom models register themselves on import
+        importlib.import_module(module)
     experiment = load_config(runtime.config_path)
     url = runtime.database_url
     if url.startswith("dolt://") and not urlparse(url).password:
@@ -143,8 +146,16 @@ async def assign(request: SubmitCovariatesRequest, raw: Request) -> TreatmentRes
 
 @app.post("/submit-covariates", response_model=AcceptedResponse, status_code=202)
 async def submit_covariates(request: SubmitCovariatesRequest, raw: Request) -> AcceptedResponse:
-    """Start assigning a participant in the background; fetch it with ``/assign-treatment``."""
-    started = _orchestrator(raw).submit_in_background(request.participant_id, request.covariates)
+    """Start assigning a participant in the background; fetch it with ``/assign-treatment``.
+
+    Invalid covariates are rejected here (422) and nothing is started.
+    """
+    try:
+        started = _orchestrator(raw).submit_in_background(
+            request.participant_id, request.covariates
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     status = "accepted" if started else "already_pending"
     return AcceptedResponse(participant_id=request.participant_id, status=status)
 

@@ -124,15 +124,15 @@ Steps within a node run in order, each on the previous step's output.
 |------|-----------|----------------------|--------------|
 | `standard` | Online z-score (Welford) | `with_mean` (true), `with_std` (true), `ddof` (1) | same |
 | `minmax` | Scale to [0, 1] by running min and max | — | same |
-| `winsorize` | Clip at running quantiles (TDigest) | `clip_q` ([0, 1]), `max_centroids` (1000) | same |
+| `winsorize` | Clip at running quantiles (TDigest) | `clip_q` ([0.01, 0.99]), `max_centroids` (1000) | same |
 | `quantile` | Map to the running marginal CDF (TDigest) | `max_centroids` (1000), `target_distribution` (`uniform` or `normal`) | same |
 | `whiten` | Online decorrelation with adaptive shrinkage | `shrinkage` (adaptive) | same |
 | `onehot` | One column per category | — | number of `values` |
 | `ordinal` | Category index | `scale` (false; true maps to [0, 1]) | 1 |
-| `hash` | Signed hashing trick | `n_features_out` (256), `seed` (0) | `n_features_out` |
+| `hash` | Signed hashing trick | `n_features_out` (32), `seed` (0) | `n_features_out` |
 
-The default `clip_q` of `[0, 1]` clips at the running minimum and maximum, which leaves every value
-seen so far unchanged. Set `clip_q` explicitly to winsorize.
+The default `clip_q` of `[0.01, 0.99]` clips at the running 1st and 99th percentiles. `[0, 1]`
+clips at the running minimum and maximum, which leaves every value seen so far unchanged.
 
 `whiten` computes $z = L^{-1}(x - \hat\mu)$ with $LL^\top = (1-\alpha)\hat\Sigma + \alpha \bar{s} I$,
 where $\bar{s} = \operatorname{tr}\hat\Sigma / d$ and, by default, $\alpha = d/(n+d)$. The shrinkage

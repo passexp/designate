@@ -458,3 +458,24 @@ def test_model_config_rejects_derived_hyperparameters(key):
     data = _minimal_config(model={"type": "bwd", "hyperparameters": {key: 1}})
     with pytest.raises(ValidationError, match="derived from the experiment config"):
         ExperimentConfig.model_validate(data)
+
+
+@pytest.mark.parametrize(
+    ("model", "match"),
+    [
+        (
+            {"type": "fixed_probability", "hyperparameters": {"treatment_probs": {"A": 1.0}}},
+            "must match treatment_labels",
+        ),
+        ({"type": "bwd", "hyperparameters": {"q": [1, 2, 3]}}, "q must have 2"),
+    ],
+)
+def test_label_dependent_hyperparameters_checked_at_load(model, match):
+    with pytest.raises(ValidationError, match=match):
+        ExperimentConfig.model_validate(_minimal_config(model=model))
+
+
+def test_pairwise_model_rejects_numeric_outcome_block():
+    data = _minimal_config(model={"type": "double_thompson_sampling"}, outcome={"type": "binary"})
+    with pytest.raises(ValidationError, match="remove the numeric `outcome` block"):
+        ExperimentConfig.model_validate(data)

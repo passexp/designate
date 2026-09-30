@@ -422,3 +422,13 @@ def test_winsorizer_double_roundtrip(rng):
 
     x_test = rng.normal(size=n_dim)
     assert np.allclose(ref.transform(x_test.copy()), w2.transform(x_test.copy()), atol=1e-6)
+
+
+def test_default_clip_q_clips_outliers():
+    """Regression: the default (0, 1) clipped at the running min/max, changing nothing."""
+    w = Winsorizer(n_dim=1)
+    rng = np.random.default_rng(0)
+    for x in rng.standard_normal(2000):
+        w.partial_fit(np.array([x]))
+    assert w.clip_q == (0.01, 0.99)
+    assert w.partial_fit_transform(np.array([50.0]))[0] < 5.0  # (0, 1) would return 50

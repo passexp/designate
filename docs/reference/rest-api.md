@@ -105,10 +105,15 @@ Retrieve the result with [`GET /assign-treatment/{participant_id}`](#get-assign-
 
 `status` is `"accepted"` when a background assignment was started and
 `"already_pending"` when one for that participant is already running (no second
-one is started). The covariates are validated by the background assignment,
-not by this endpoint, so invalid covariates still return `202`; the failure is
-logged and reported only to a client that is waiting on
-`/assign-treatment/{participant_id}` when it happens.
+one is started).
+
+| Status | Condition |
+|--------|-----------|
+| `422` | Invalid covariates (checked before anything starts; `detail` names the problem) or a malformed body |
+
+If the background assignment fails later (for example no model is loaded),
+the error is kept and returned by the next
+`/assign-treatment/{participant_id}` lookup.
 
 ---
 
@@ -129,10 +134,14 @@ curl "http://localhost:8000/assign-treatment/user-001?timeout=10"
 
 | Status | Condition |
 |--------|-----------|
-| `404` | The participant has no stored treatment: it was never submitted, or its background assignment failed before this request started waiting |
+| `404` | The participant has no stored treatment and no failed background assignment to report (never submitted, or its failure was already reported) |
 | `408` | The background assignment is still running after `timeout` seconds. It keeps running; repeat the request |
-| `422` | The background assignment this request waited on failed on invalid covariates; or `timeout` is out of range |
-| `503` | The background assignment this request waited on failed because no model is loaded |
+| `422` | `timeout` is out of range |
+| `503` | The background assignment failed because no model is loaded |
+| `500` | The background assignment failed with an unexpected error (for example a database error) |
+
+A background failure is reported to the request waiting on it and to the first lookup
+after it; later lookups get `404`.
 
 ---
 

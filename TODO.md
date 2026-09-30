@@ -33,15 +33,6 @@ validated and never read by any service. Both are currently marked reserved in `
 or rate limiting on any endpoint, including `POST /train` and `GET /schema`.
 `docs/guides/deployment.md` warns about this; the runner should offer at least optional API-key auth.
 
-## Fix `DATABASE_URL` precedence in the Compose files
-
-`runner/docker-compose.yml` and `analysis/docker-compose.yml` both set `DATABASE_URL` under
-`environment:`, which Compose gives precedence over `env_file: .env`. Users following the managed-
-PostgreSQL instructions set it in `.env` and are silently ignored. Also, `DOLT_PASSWORD` is only
-interpolated into the runner's URL — the `doltgresql` service never requires a password. Move
-`DATABASE_URL` to a default in `.env.example` and configure DoltgreSQL auth when `DOLT_PASSWORD` is
-set.
-
 ## Restructure the docs site around the experiment lifecycle
 
 Replace the current `nav` in `mkdocs.yml` (Get Started / Examples / Guides / Reference / Development)
@@ -133,16 +124,3 @@ a short critical section for preprocessor and model state) only if it matters.
 loaded, to absorb assignments made after it; this is O(assigned units) per refresh. Query only
 rows beyond the version's `n_training_samples` (e.g. an `OFFSET`, or an assignment sequence
 number stored on each row) once experiments are large enough for this to show up.
-
-## Surface background assignment failures to `/assign-treatment`
-
-`AsyncOrchestrator.submit_in_background` (`runner/src/runner/orchestration.py`) only logs a failed
-background assignment, so `POST /submit-covariates` with invalid covariates returns 202 and the later
-`GET /assign-treatment/{id}` returns 404. Validate covariates before returning 202 (422 on failure) and
-keep the exception of a failed task for one lookup so it can be returned as 422.
-
-## Check label-dependent hyperparameters when the config is loaded
-
-`fixed_probability.treatment_probs` keys and the length of `bwd.q` are only checked when the model is
-constructed (`build_model`), i.e. at runner startup. Run the model's label-dependent validation in
-`ModelConfig`/`ExperimentConfig._check` (`config/schema.py`) so these fail in `load_config`.

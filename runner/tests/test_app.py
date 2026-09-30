@@ -170,15 +170,32 @@ class TestRunnerRegressions:
         assert data["ready"] is True
         assert data["model_version"] == self.orch.model_version
 
-    def test_background_error_is_reported_to_the_waiter(self):
-        self.client.post(
+    def test_invalid_background_covariates_are_422_at_submission(self):
+        """Regression: invalid covariates got 202, then 404 from /assign-treatment."""
+        resp = self.client.post(
             "/submit-covariates", json={"participant_id": "bad", "covariates": {"age": "x"}}
         )
-        resp = self.client.get("/assign-treatment/bad?timeout=5")
-        assert resp.status_code in (404, 422)  # 422 if still pending, else not assigned
+        assert resp.status_code == 422
         assert self.orch._pending == {}
+        assert self.client.get("/assign-treatment/bad").status_code == 404
 
-    def test_timeout_does_not_cause_a_second_assignment(self):
+    def test_background_failure_is_reported_to_a_later_lookup(self, monkeypatch):
+        def failing_assign(pid, covariates):
+            raise RuntimeError("No model loaded")
+
+        monkeypatch.setattr(self.orch._assignment, "assign", failing_assign)
+        body = {"participant_id": "p9", "covariates": {"age": 30}}
+        assert self.client.post("/submit-covariates", json=body).status_code == 202
+        for _ in range(100):  # let the background task finish before looking it up
+            if not self.orch._pending:
+                break
+            threading.Event().wait(0.01)
+        resp = self.client.get("/assign-treatment/p9")
+        assert resp.status_code == 503
+        assert "No model loaded" in resp.json()["detail"]
+        assert self.client.get("/assign-treatment/p9").status_code == 404
+
+    def test_timeout_does_not_cause_a_second_assignment(self, monkeypatch):
         """Regression: after a waiter timed out, a resubmit started a duplicate task."""
         release = threading.Event()
         real_assign = self.orch._assignment.assign
@@ -189,7 +206,7 @@ class TestRunnerRegressions:
             release.wait(5)
             return real_assign(pid, covariates)
 
-        self.orch._assignment.assign = slow_assign  # type: ignore[method-assign]
+        monkeypatch.setattr(self.orch._assignment, "assign", slow_assign)
         body = {"participant_id": "slow", "covariates": {"age": 30}}
         assert self.client.post("/submit-covariates", json=body).json()["status"] == "accepted"
         assert self.client.get("/assign-treatment/slow?timeout=0.1").status_code == 408

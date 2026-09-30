@@ -45,7 +45,7 @@ _NUMERIC_STEPS: dict[Step, Callable[..., Normalizer]] = {
     Step.WHITEN: MultivariateNormalizer,
 }
 _ENCODING_STEPS = {Step.ONEHOT, Step.ORDINAL, Step.HASH}
-_DEFAULT_HASH_WIDTH = 32
+_DEFAULT_HASH_WIDTH = 32  # a `hash` step without n_features_out (and the default graph)
 
 
 def build_graph(config: ExperimentConfig) -> Graph:
@@ -113,7 +113,7 @@ def _default_features(config: ExperimentConfig) -> dict[str, FeatureConfig]:
     for name, cov in config.covariates.items():
         if isinstance(cov, CategoricalCovariate):
             if cov.values is None:
-                steps: list[Any] = [{Step.HASH: {"n_features_out": _DEFAULT_HASH_WIDTH}}]
+                steps: list[Any] = [Step.HASH]
                 features[f"{name}_hash"] = FeatureConfig(inputs=[name], steps=steps)
             else:
                 features[f"{name}_onehot"] = FeatureConfig(inputs=[name], steps=[Step.ONEHOT])
@@ -163,6 +163,7 @@ def _build_transform(
                 transform = _NUMERIC_STEPS[step](n_dim=width, **params)
             elif step == Step.HASH:
                 cats = categorical if i == 0 else []
+                params = {"n_features_out": _DEFAULT_HASH_WIDTH, **params}
                 transform = FeatureHasher(n_dim=width, categorical=cats, **params)
             else:
                 transform = _encoder(node_name, feature, config, step, params, i)

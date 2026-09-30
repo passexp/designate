@@ -12,11 +12,12 @@ experiment is, and when the model updates, is in the
 | `STORAGE_PATH` | path | `./model_storage` | Directory for model version blobs |
 | `MONITOR_POLL_INTERVAL` | float (seconds) | `30.0` | Interval between update-threshold checks |
 | `MODEL_REFRESH_INTERVAL` | float (seconds) | `30.0` | Interval between checks for a newer model version |
-| `MAX_WORKERS` | int | `4` | Size of the orchestrator's thread pool |
+| `MAX_WORKERS` | int ≥ 4 | `4` | Size of the orchestrator's thread pool |
 | `LOG_LEVEL` | string | `INFO` | Python logging level name (`DEBUG`, `INFO`, `WARNING`, `ERROR`) |
+| `DESIGNATE_PLUGINS` | comma-separated module names | empty | Modules imported before the config is loaded, to register custom models |
 
-Startup fails with `ValueError` if `DESIGNATE_CONFIG` is unset or empty, or
-if a numeric variable does not parse. No other variables are read by the
+Startup fails with `ValueError` if `DESIGNATE_CONFIG` is unset or empty, if a
+numeric variable does not parse, or if `MAX_WORKERS` is below 4. No other variables are read by the
 runner. The listen address and port are arguments to `uvicorn`; the image's
 command is `uvicorn runner.main:app --host 0.0.0.0 --port 8000`.
 
@@ -82,9 +83,16 @@ the runner itself are loaded immediately.
 ### `MAX_WORKERS`
 
 Threads available to the orchestrator. Assignments, update-threshold checks,
-updates and model loads all run in this pool; `RuntimeConfig` documents a
-minimum of 4 so that background work cannot starve assignments. The value is
-not validated.
+updates and model loads all run in this pool; the minimum of 4 keeps background
+work from starving assignments, and smaller values stop startup.
+
+### `DESIGNATE_PLUGINS`
+
+Comma-separated module names, imported in order when the application starts and
+before the experiment config is loaded. A module that calls
+`designate.models.register_model` at import time makes its models usable as
+`model.type` (see [Custom Models](../development/custom-models.md#under-the-runner)).
+An import error stops startup.
 
 ### `LOG_LEVEL`
 
@@ -101,13 +109,12 @@ used only by Compose and never read by the runner:
 | Variable | Default | Used for |
 |----------|---------|----------|
 | `PORT` | `8000` | Host port published for the runner's port 8000 (`"${PORT:-8000}:8000"`) |
-| `DOLT_PASSWORD` | empty | Password inserted into the runner's `DATABASE_URL` |
+| `DOLT_PASSWORD` | `password` (the image default) | The DoltgreSQL super-user password: passed to the `doltgresql` service and inserted into the default `DATABASE_URL` |
 
-The compose file sets `DATABASE_URL`
-(`dolt://postgres:${DOLT_PASSWORD:-}@doltgresql:5432/designate`) and
-`STORAGE_PATH` (`/data/model_storage`) in the service's `environment:`, which
-takes precedence over the same keys in `.env`. Change them in
-`docker-compose.yml`, not in `.env`.
+The compose file gives `DATABASE_URL`
+(`dolt://postgres:${DOLT_PASSWORD:-password}@doltgresql:5432/designate`) and
+`STORAGE_PATH` (`/data/model_storage`) as defaults; the same keys in `.env`
+take precedence.
 
 ## Example
 
