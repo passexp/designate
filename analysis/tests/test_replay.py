@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ProcessPoolExecutor
+from functools import partial
+from multiprocessing import get_context
 from typing import Any
 
 import numpy as np
@@ -19,7 +22,7 @@ from designate.config.schema import (
 )
 from designate.db.base import VersionKind
 from designate.db.sqlite import SQLiteBackend
-from designate.models import ModelType
+from designate.models import ModelType, ThompsonSamplingModel, register_model
 from designate.services import AssignmentService, ModelUpdateService, experiment_seed
 from designate.storage.memory import MemoryStorage
 from designate.types import PairAssignment
@@ -198,3 +201,26 @@ class TestSyntheticData:
         data = ParticipantData.from_covariates([{"x": float(i), "c": "v"} for i in range(10)])
         result = simulate(config, data, Schedule.from_updates(config, data), seed=0)
         assert set(result.assignments) <= {"A", "B", "C"}
+
+
+@pytest.mark.parametrize("local_class", [False, True])
+def test_parallel_replay_registers_custom_models_in_spawned_workers(monkeypatch, local_class):
+    class NotebookThompson(ThompsonSamplingModel):
+        pass
+
+    name = "spawn_notebook_ts" if local_class else "spawn_importable_ts"
+    register_model(name, NotebookThompson if local_class else ThompsonSamplingModel)
+    config = _config(name, labels=("A", "B"))
+    data = ParticipantData.from_covariates(
+        [{"x": float(i), "c": "u"} for i in range(12)], responses=[1.0, 0.0] * 6
+    )
+    schedule = Schedule.from_updates(config, data)
+    sequential = replay(config, data, schedule, n_replications=4, seed=42)
+    monkeypatch.setattr(
+        "analysis.replay.ProcessPoolExecutor",
+        partial(ProcessPoolExecutor, mp_context=get_context("spawn")),
+    )
+    parallel = replay(config, data, schedule, n_replications=4, seed=42, n_jobs=2)
+    assert parallel.treatment_labels == sequential.treatment_labels
+    np.testing.assert_array_equal(parallel.assignment_counts, sequential.assignment_counts)
+    np.testing.assert_array_equal(parallel.marginal_probs, sequential.marginal_probs)

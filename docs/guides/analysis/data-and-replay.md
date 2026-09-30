@@ -337,6 +337,14 @@ replication for the statistic.
 | `statistic` | `Callable[[ReplicationResult, ParticipantData], float] \| None` | `None` | Evaluated on each replication; must be picklable when `n_jobs > 1` |
 | `n_jobs` | `int` | `1` | Worker processes. `1` runs sequentially; `> 1` uses `ProcessPoolExecutor` |
 
+
+Custom models registered in the calling process are also available to parallel
+replay workers: replay serializes the selected model class with cloudpickle and
+registers it when each worker starts. This includes classes defined in a notebook.
+Any external libraries used by a custom model must also be installed in the
+worker environment. The `statistic` callable must still be picklable when
+`n_jobs > 1`.
+
 ### `ReplayResult`
 
 | Field | Type | Description |
