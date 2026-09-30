@@ -94,6 +94,17 @@ def test_replicate_reproduces_production(name):
         assert len(schedule.kinds) > 2
 
 
+@pytest.mark.parametrize("n_arms", [10, 11])
+def test_bwd_replicates_after_retrains_and_restart_with_many_arms(n_arms):
+    config = _config(ModelType.BWD, labels=tuple(str(i) for i in range(n_arms)))
+    db, storage = _run_production(config, n=100)
+    data = load_participants(db)
+    seed = experiment_seed(db, storage)
+    assert seed is not None
+    report = replicate(config, data, Schedule.from_db(db, data), seed=seed)
+    assert report.ok, (report.treatment_mismatches, report.probability_mismatches)
+
+
 def test_replicate_reports_mismatches():
     config = CONFIGS["thompson"]
     db, storage = _run_production(config)

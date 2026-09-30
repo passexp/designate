@@ -405,6 +405,29 @@ class TestBWDModel:
             assert m.last_assignment_probs["B"] == pytest.approx(expected)
         assert walker.N > 4
 
+    @pytest.mark.parametrize("K", [3, 5, 10, 11, 18])
+    def test_absorb_reconstructs_live_walk_for_every_arm(self, K):
+        labels = [str(i) for i in range(K)]
+        live = BWDModel(labels, D=2, seed=42, initial_N=4)
+        history = []
+        rng = np.random.default_rng(42)
+        for i in range(100):
+            x = rng.normal(size=2)
+            result = live.assign(x, key=str(i))
+            history.append(_obs(result.to_label(), x=x))
+        restored = BWDModel(labels, D=2, seed=42, initial_N=4)
+        restored.absorb(history)
+        assert restored.to_dict()["state"] == live.to_dict()["state"]
+        assert restored.assign(np.ones(2), key="next") == live.assign(np.ones(2), key="next")
+        assert restored.last_assignment_probs == live.last_assignment_probs
+
+    def test_old_tree_layout_is_rejected(self):
+        model = BWDModel([str(i) for i in range(10)], D=2)
+        data = model.to_dict()
+        data["state"] = data["state"]["walkers"]
+        with pytest.raises(ValueError, match="Unsupported BWD tree layout"):
+            BWDModel.from_dict(data)
+
     def test_replay_rejects_unknown_treatment(self):
         with pytest.raises(ValueError, match="Unknown treatment"):
             BWDModel(["A", "B"], D=1).replay([_obs("C", x=[1.0])])

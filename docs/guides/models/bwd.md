@@ -193,3 +193,13 @@ scales. See [Normalization](../normalization.md).
   horizon and are the one thing auto-doubling costs you. Setting `initial_N` to your planned sample
   size restores them.
 - **`phi` controls the balance-randomization trade-off.** At `phi=1.0` (default), the model actively balances covariates. At `phi=0.0`, it reduces to pure random assignment. Values in between provide partial balance with more randomness.
+
+### Stored tree state
+
+Each treatment occupies one leaf, so its recorded label identifies the path taken
+through the walkers. This makes full retraining and restart catch-up reconstruct
+the live walk, including experiments with non-power-of-two treatment counts.
+
+Snapshots record the `unique_leaves_v1` tree layout. Earlier BWD snapshots are
+rejected; rebuild them from the recorded assignment history before loading them
+with this implementation.
