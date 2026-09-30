@@ -196,6 +196,29 @@ class TestRunnerRegressions:
         assert "No model loaded" in resp.json()["detail"]
         assert self.client.get("/assign-treatment/p9").status_code == 404
 
+    def test_successful_synchronous_retry_clears_background_failure(self, monkeypatch):
+        body = {"participant_id": "retry", "covariates": {"age": 30}}
+
+        def failing_assign(pid, covariates):
+            raise RuntimeError("temporary assignment failure")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(self.orch._assignment, "assign", failing_assign)
+            assert self.client.post("/submit-covariates", json=body).status_code == 202
+            for _ in range(100):
+                if "retry" in self.orch._failed:
+                    break
+                threading.Event().wait(0.01)
+            assert "retry" in self.orch._failed
+
+        assigned = self.client.post("/assign", json=body)
+        assert assigned.status_code == 200
+        lookup = self.client.get("/assign-treatment/retry")
+        assert lookup.status_code == 200
+        assert lookup.json() == assigned.json()
+        assert self.db.count_participants() == 1
+        assert "retry" not in self.orch._failed
+
     def test_timeout_does_not_cause_a_second_assignment(self, monkeypatch):
         """Regression: after a waiter timed out, a resubmit started a duplicate task."""
         release = threading.Event()
