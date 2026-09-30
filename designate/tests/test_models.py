@@ -632,6 +632,18 @@ class TestBWDCovariateBalance:
 
 
 class TestDoubleThompsonSamplingModel:
+    @pytest.mark.parametrize("label", ["", "tie", "A,B"])
+    def test_ambiguous_labels_are_rejected(self, label):
+        with pytest.raises(ValueError, match="DTS arm labels"):
+            DoubleThompsonSamplingModel([label, "C"])
+
+    def test_tie_leaves_pairwise_win_counts_unchanged(self):
+        model = DoubleThompsonSamplingModel(["A", "B"])
+        before = model.wins.copy()
+        model.partial_fit(_obs("A,B", "tie"))
+        np.testing.assert_array_equal(model.wins, before)
+        assert model.t == model.metadata.n_training_samples == 1
+
     def test_validate_response(self):
         m = DoubleThompsonSamplingModel(["A", "B", "C"], seed=0)
         for ok in ("A", "C", "tie"):

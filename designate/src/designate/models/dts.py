@@ -47,6 +47,13 @@ class DoubleThompsonSamplingModel(IncrementalModel):
         if len(self.treatment_labels) < 2:
             msg = "DoubleThompsonSamplingModel requires at least 2 treatment labels"
             raise ValueError(msg)
+        invalid = [t for t in self.treatment_labels if not t or "," in t or t == TIE]
+        if invalid:
+            msg = (
+                "DTS arm labels must be non-empty, contain no commas, and not be 'tie'; "
+                f"got {invalid!r}"
+            )
+            raise ValueError(msg)
         K = len(self.treatment_labels)
         self.wins = np.ones((K, K))
         self.t = 0
