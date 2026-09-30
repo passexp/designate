@@ -195,6 +195,10 @@ class AsyncOrchestrator:
         """Currently loaded model version."""
         return self._assignment.model_version
 
+    def record_response(self, participant_id: str, response: Any) -> None:
+        """Validate and store a response (blocking; call from a worker thread)."""
+        self._assignment.record_response(participant_id, response)
+
     @property
     def experiment_config(self) -> ExperimentConfig:
         """The experiment configuration being run."""

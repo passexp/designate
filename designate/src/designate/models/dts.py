@@ -63,17 +63,21 @@ class DoubleThompsonSamplingModel(IncrementalModel):
         i, j = min(i, j), max(i, j)
         return PairAssignment(self.treatment_labels[i], self.treatment_labels[j]).to_label()
 
+    def validate_response(self, treatment: str, response: Any) -> None:
+        pair = PairAssignment.from_label(treatment)
+        if response not in (pair.first, pair.second, TIE):
+            allowed = f"{pair.first!r}, {pair.second!r} or {TIE!r}"
+            msg = f"DTS response must be {allowed}, got {response!r}"
+            raise ValueError(msg)
+
     def _update(self, observation: Observation) -> None:
+        self.validate_response(observation.treatment, observation.response)
         pair = PairAssignment.from_label(observation.treatment)
         a, b = self._label_index(pair.first), self._label_index(pair.second)
-        winner = str(observation.response)
-        if winner == pair.first:
+        if observation.response == pair.first:
             self.wins[a, b] += 1
-        elif winner == pair.second:
+        elif observation.response == pair.second:
             self.wins[b, a] += 1
-        elif winner != TIE:
-            msg = f"DTS response must be {pair.first!r}, {pair.second!r} or {TIE!r}, got {winner!r}"
-            raise ValueError(msg)
         self.t += 1
 
     def compute_treatment_probs(self, processed_covariates: Covariates) -> dict[str, float]:

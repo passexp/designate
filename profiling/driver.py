@@ -19,8 +19,8 @@ import time
 from typing import Any
 
 import numpy as np
-from analysis.data import ParticipantData
-from analysis.replay import replay
+from analysis.data import load_participants
+from analysis.replay import Schedule, replay
 
 from designate import (
     Boolean,
@@ -108,7 +108,7 @@ def assign_train_cycle(n_per_phase: int = 3_000, seed: int = 0) -> None:
     covs1 = _gen_covariates(rng, n_per_phase)
     for i, c in enumerate(covs1):
         result = exp.assign(f"p{i}", c)
-        exp.submit_outcome(f"p{i}", _gen_outcome(rng, result.label))
+        exp.submit_outcome(f"p{i}", _gen_outcome(rng, result.to_label()))
     t_assign1 = time.perf_counter()
 
     exp.train()
@@ -117,7 +117,7 @@ def assign_train_cycle(n_per_phase: int = 3_000, seed: int = 0) -> None:
     covs2 = _gen_covariates(rng, n_per_phase)
     for i, c in enumerate(covs2):
         result = exp.assign(f"q{i}", c)
-        exp.submit_outcome(f"q{i}", _gen_outcome(rng, result.label))
+        exp.submit_outcome(f"q{i}", _gen_outcome(rng, result.to_label()))
     t_assign2 = time.perf_counter()
 
     exp.train()
@@ -138,35 +138,14 @@ def replay_mode(n: int = 1_000, n_replications: int = 50, seed: int = 0) -> None
     rng = np.random.default_rng(seed)
     exp = _make_experiment(seed=seed)
 
-    covs = _gen_covariates(rng, n)
-    treatments: list[str] = []
-    responses: list[float] = []
-    for i, c in enumerate(covs):
+    for i, c in enumerate(_gen_covariates(rng, n)):
         result = exp.assign(f"r{i}", c)
-        treatments.append(result.label)
-        outcome = _gen_outcome(rng, result.label)
-        exp.submit_outcome(f"r{i}", outcome)
-        responses.append(outcome)
+        exp.submit_outcome(f"r{i}", _gen_outcome(rng, result.to_label()))
 
-    participants = ParticipantData(
-        participant_id=[f"r{i}" for i in range(n)],
-        covariates=covs,
-        treatments=treatments,
-        responses=responses,
-        created_at=[None] * n,
-        response_time=[None] * n,
-        extra={},
-    )
-
+    data = load_participants(exp.db)
+    schedule = Schedule.from_db(exp.db, data)
     t0 = time.perf_counter()
-    result = replay(
-        exp.config,
-        participants,
-        n_replications=n_replications,
-        seed=seed,
-        shuffle=True,
-        n_jobs=1,
-    )
+    result = replay(exp.config, data, schedule, n_replications=n_replications, seed=seed)
     elapsed = time.perf_counter() - t0
     print(
         f"replay n={n} reps={n_replications} elapsed={elapsed:.3f}s "

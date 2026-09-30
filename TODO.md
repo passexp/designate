@@ -21,14 +21,6 @@ draw logs degenerate 0/1 propensities that violate IPW positivity — choose a r
 to expected units per model version with a floor for inference resolution) and document the trade-off
 on the model page.
 
-## Fix or remove the IPW path in `analysis/replay.py`
-
-`run_replication` (`replay.py:196-217`) assigns a counterfactual treatment and then calls
-`partial_fit` with the participant's factual response under that treatment, which is invalid without
-a sharp null or an outcome model. The docs no longer recommend replay output as IPW propensities;
-decide whether to add an explicit potential-outcome model or to scope replay permanently to
-design diagnostics.
-
 ## Implement or delete the unused schema surface
 
 `treatments.structure: factorial` and `continuous` parse but are rejected when the config is
@@ -141,21 +133,6 @@ a short critical section for preprocessor and model state) only if it matters.
 loaded, to absorb assignments made after it; this is O(assigned units) per refresh. Query only
 rows beyond the version's `n_training_samples` (e.g. an `OFFSET`, or an assignment sequence
 number stored on each row) once experiments are large enough for this to show up.
-
-## Validate responses against the `outcome` block at submission
-
-`DatabaseBackend.record_response` (`db/base.py`) stores any non-null JSON value, so a string response
-for Thompson sampling or a label outside the pair for DTS is accepted and only fails at the next model
-update, blocking every later update. Check the response against `outcome` (and the model's expected
-response type, e.g. a DTS winner must be one of the assigned pair or `"tie"`) in
-`AssignmentService`/the runner and return 422.
-
-## Make `analysis/replay.py` work with DTS
-
-`run_replication` feeds each factual response to the counterfactual assignment; for DTS the factual
-winner label is usually not in the replayed pair and `DoubleThompsonSamplingModel._update` raises
-`ValueError`. Either skip DTS in replay with a clear error or map the factual outcome onto the replayed
-pair, and cover it in `analysis/tests/test_replay.py`.
 
 ## Surface background assignment failures to `/assign-treatment`
 

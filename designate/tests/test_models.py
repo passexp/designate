@@ -608,6 +608,15 @@ class TestBWDCovariateBalance:
 
 
 class TestDoubleThompsonSamplingModel:
+    def test_validate_response(self):
+        m = DoubleThompsonSamplingModel(["A", "B", "C"], seed=0)
+        for ok in ("A", "C", "tie"):
+            m.validate_response("A,C", ok)
+        with pytest.raises(ValueError, match="DTS response"):
+            m.validate_response("A,C", "B")
+        with pytest.raises(ValueError, match="DTS response"):
+            m.validate_response("A,C", 1)
+
     def test_assigns_pairs(self):
         m = DoubleThompsonSamplingModel(["A", "B", "C"], seed=0, n_mc=200)
         result = m.assign_treatment(X0)

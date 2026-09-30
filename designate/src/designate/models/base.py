@@ -25,6 +25,7 @@ metadata.
 
 from __future__ import annotations
 
+import math
 from abc import ABC, abstractmethod
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -106,7 +107,7 @@ class BaseModel(ABC):
             msg = f"treatment_labels must be unique, got {labels}"
             raise ValueError(msg)
         self.treatment_labels = labels
-        self.seed = int(np.random.SeedSequence().entropy % 2**63) if seed is None else int(seed)
+        self.seed = int(np.random.default_rng().integers(2**63)) if seed is None else int(seed)
         self.params = self.Params.model_validate(params)
         self._rng = np.random.default_rng(self.seed % 2**64)
         self.metadata = ModelMetadata()
@@ -179,6 +180,17 @@ class BaseModel(ABC):
         except ValueError:
             msg = f"Unknown treatment {label!r}; expected one of {self.treatment_labels}"
             raise ValueError(msg) from None
+
+    def validate_response(self, treatment: str, response: Any) -> None:
+        """Raise ``ValueError`` if *response* is not a valid outcome for *treatment*.
+
+        Called before a response is stored, so a bad response is rejected at
+        submission instead of breaking a later model update.  Any non-null
+        value is accepted by default.
+        """
+        if response is None:
+            msg = "response must not be null"
+            raise ValueError(msg)
 
     # ── Serialization ────────────────────────────────────────────────
 
@@ -270,7 +282,17 @@ class AssignmentTimeModel(BaseModel):
 
 
 class OutcomeModel(BaseModel):
-    """A model that learns from observed outcomes."""
+    """A model that learns from observed outcomes.
+
+    Responses must be finite numbers (booleans count as 0/1) unless a
+    subclass overrides :meth:`validate_response`.
+    """
+
+    def validate_response(self, treatment: str, response: Any) -> None:
+        super().validate_response(treatment, response)
+        if not isinstance(response, int | float) or not math.isfinite(response):
+            msg = f"{type(self).__name__} needs a finite numeric response, got {response!r}"
+            raise ValueError(msg)
 
     @abstractmethod
     def train(self, observations: Sequence[Observation]) -> None:

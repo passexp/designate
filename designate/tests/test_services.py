@@ -13,6 +13,8 @@ from designate.config.schema import (
     FeatureConfig,
     ModelConfig,
     NumericCovariate,
+    OutcomeConfig,
+    OutcomeType,
     UpdatesConfig,
 )
 from designate.db.base import Predicate, VersionKind
@@ -303,6 +305,47 @@ class TestModelUpdateService:
 
 
 # ── MonitorService ──
+
+
+class TestResponseValidation:
+    def _svc(self, config, db, storage) -> AssignmentService:
+        _seed_model(config, db, storage)
+        svc = AssignmentService(config, db, storage)
+        svc.load_model()
+        svc.assign("p1", {"age": 30})
+        return svc
+
+    @pytest.mark.parametrize("bad", ["yes", float("nan"), [1], {"r": 1}])
+    def test_outcome_model_needs_a_number(self, ts_config, db, storage, bad):
+        svc = self._svc(ts_config, db, storage)
+        with pytest.raises(ValueError, match="finite numeric"):
+            svc.record_response("p1", bad)
+        assert db.get_participant("p1", ["response"])["response"] is None
+
+    def test_numbers_and_booleans_accepted(self, ts_config, db, storage):
+        svc = self._svc(ts_config, db, storage)
+        svc.record_response("p1", True)
+        assert db.get_participant("p1", ["response"])["response"] is True
+
+    def test_outcome_block_is_enforced(self, db, storage):
+        config = _config(ModelType.THOMPSON_SAMPLING).model_copy(
+            update={"outcome": OutcomeConfig(type=OutcomeType.BINARY)}
+        )
+        svc = self._svc(config, db, storage)
+        with pytest.raises(ValueError, match="0 or 1"):
+            svc.record_response("p1", 0.5)
+        svc.record_response("p1", 1)
+
+    def test_static_model_accepts_any_non_null_value(self, config, db, storage):
+        svc = self._svc(config, db, storage)
+        with pytest.raises(ValueError, match="null"):
+            svc.record_response("p1", None)
+        svc.record_response("p1", {"clicked": True})
+
+    def test_unassigned_participant(self, config, db, storage):
+        svc = self._svc(config, db, storage)
+        with pytest.raises(KeyError):
+            svc.record_response("nobody", 1)
 
 
 class TestExperimentSeed:

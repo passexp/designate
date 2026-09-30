@@ -13,6 +13,7 @@ An experiment config has three layers:
 
 from __future__ import annotations
 
+import math
 from enum import StrEnum
 from typing import Annotated, Any, Literal
 
@@ -369,6 +370,20 @@ class OutcomeConfig(BaseModel):
             msg = f"min ({self.min}) must be < max ({self.max})"
             raise ValueError(msg)
         return self
+
+    def validate_response(self, response: Any) -> None:
+        """Raise ``ValueError`` unless *response* is a numeric outcome of this type."""
+        if not isinstance(response, int | float) or not math.isfinite(response):
+            msg = f"A {self.type} outcome must be a finite number, got {response!r}"
+            raise ValueError(msg)
+        if self.type == OutcomeType.BINARY and response not in (0, 1):
+            msg = f"A binary outcome must be 0 or 1, got {response!r}"
+            raise ValueError(msg)
+        if (self.min is not None and response < self.min) or (
+            self.max is not None and response > self.max
+        ):
+            msg = f"Outcome {response!r} is outside [{self.min}, {self.max}]"
+            raise ValueError(msg)
 
 
 class ModelConfig(BaseModel):

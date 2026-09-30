@@ -14,7 +14,7 @@ from typing import Any
 
 import pandas as pd
 from designate.config.schema import ExperimentConfig
-from designate.db.base import DatabaseBackend, ModelVersion
+from designate.db.base import DatabaseBackend, ModelVersion, Predicate
 from designate.models.base import BaseModel
 from designate.models.serialization import deserialize_model
 from designate.preprocessing import Preprocessor
@@ -28,14 +28,13 @@ logger = logging.getLogger(__name__)
 class ParticipantData:
     """Structured participant data from a designate experiment.
 
-    The canonical data container for participant records.  Returned
-    directly by ``load_participants()`` and accepted by the replay
-    engine.  Carries covariates, outcomes, and timestamps so downstream
-    consumers (replay, analysis) can handle ordering concerns based on
-    model update semantics without the caller needing to reason about it.
+    The canonical data container for participant records, in assignment
+    order.  Returned by ``load_participants()`` and accepted by the replay
+    engine, which needs the logged model inputs (``processed``), the
+    version that assigned each participant (``model_version``) and the
+    version that first learned from its response (``trained_version``).
 
-    Additional database columns (e.g. ``processed_data``,
-    ``assignment_probs``) can be included via the ``extra`` dict when
+    Additional database columns can be included via the ``extra`` dict when
     loading with ``load_participants(db, extra_columns=[...])``.
     """
 
@@ -45,6 +44,10 @@ class ParticipantData:
     responses: list[Any]
     created_at: list[datetime | None]
     response_time: list[datetime | None]
+    processed: list[dict[str, float] | None]
+    assignment_probs: list[dict[str, float] | None]
+    model_version: list[str | None]
+    trained_version: list[str | None]
     extra: dict[str, list[Any]]
     """Additional columns keyed by column name.  Empty by default."""
 
@@ -61,6 +64,10 @@ class ParticipantData:
                 "response": self.responses,
                 "created_at": self.created_at,
                 "response_time": self.response_time,
+                "processed_data": self.processed,
+                "assignment_probs": self.assignment_probs,
+                "model_version": self.model_version,
+                "trained_version": self.trained_version,
             }
         )
         for col, values in self.extra.items():
@@ -79,6 +86,10 @@ class ParticipantData:
             responses=[r["response"] for r in rows],
             created_at=[r["created_at"] for r in rows],
             response_time=[r["response_time"] for r in rows],
+            processed=[r.get("processed_data") for r in rows],
+            assignment_probs=[r.get("assignment_probs") for r in rows],
+            model_version=[r.get("model_version") for r in rows],
+            trained_version=[r.get("trained_version") for r in rows],
             extra={col: [r[col] for r in rows] for col in extra_columns or []},
         )
 
@@ -90,7 +101,9 @@ class ParticipantData:
     ) -> ParticipantData:
         """Construct from plain covariate dicts (testing / simulation).
 
-        Ordering is taken as-is from the input list.
+        Ordering is taken as-is from the input list.  Nothing is logged, so
+        replay fits a fresh preprocessor and uses
+        :meth:`analysis.replay.Schedule.from_updates`.
         """
         n = len(covariates)
         return cls(
@@ -100,6 +113,10 @@ class ParticipantData:
             responses=list(responses) if responses is not None else [None] * n,
             created_at=[None] * n,
             response_time=[None] * n,
+            processed=[None] * n,
+            assignment_probs=[None] * n,
+            model_version=[None] * n,
+            trained_version=[None] * n,
             extra={},
         )
 
@@ -130,6 +147,10 @@ BASE_COLUMNS = [
     "response",
     "created_at",
     "response_time",
+    "processed_data",
+    "assignment_probs",
+    "model_version",
+    "trained_version",
 ]
 
 
@@ -137,16 +158,15 @@ def load_participants(
     db: DatabaseBackend,
     extra_columns: list[str] | None = None,
 ) -> ParticipantData:
-    """Load participant data from the experiment database, in assignment order.
+    """Load the assigned participants from the experiment database, in assignment order.
 
     Args:
         db: Connected database backend.
-        extra_columns: Additional columns to include (e.g.
-            ``["processed_data", "assignment_probs", "model_version"]``),
-            stored in ``ParticipantData.extra``.
+        extra_columns: Additional columns to include, stored in
+            ``ParticipantData.extra``.
     """
     columns = BASE_COLUMNS + list(extra_columns or [])
-    rows = db.query_participants(fields=columns, order_by="created_at")
+    rows = db.query_participants(fields=columns, where=[Predicate.ASSIGNED], order_by="created_at")
     return ParticipantData.from_rows(rows, extra_columns)
 
 

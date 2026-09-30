@@ -1,272 +1,414 @@
-"""Replay engine for estimating treatment assignment probabilities.
+"""Replay an experiment's assignment process.
 
-Provides two levels of API:
+One simulator, :func:`simulate`, re-runs the production pipeline over the
+participants in assignment order: the same processed covariates, the same
+update schedule (which responses each model version learned from) and
+assignments keyed by ``(seed, participant_id)``.  Responses follow the
+**sharp null**: each participant's logged response is reused whatever
+treatment the simulation assigns.
 
-- ``run_replication``: runs a single assignment sequence through the full
-  pipeline (preprocess → normalize → compute_probs → assign).  Returns
-  per-participant probabilities for that run.  Useful for interactive
-  exploration and custom accumulation patterns.
+It has two uses:
 
-- ``replay``: runs many replications with optional shuffling, accumulating
-  only marginal probabilities in O(n_participants × n_treatments) memory.
+- :func:`replicate` — exact replication.  With the production seed nothing
+  differs from production, so every simulated treatment and probability
+  must equal the logged one; the report lists any that do not.
+- :func:`replay` — the randomization distribution under the sharp null:
+  the same simulation with other seeds, accumulating marginal assignment
+  probabilities and, optionally, a test statistic per replication.
 
-The engine handles model update semantics transparently:
-
-- **Assignment-time models** (BWD): state updates inside
-  ``assign_treatment()`` — no extra action needed.
-- **Incremental outcome models** (Thompson Sampling, DTS, Tsallis-INF): the
-  engine calls ``partial_fit()`` with each participant's outcome and the
-  probability it was assigned with, using the "immediate outcome" model.
-- **Static models** (Fixed Probability): no state updates.
+Pairwise models (DTS) log the winner of the pair shown, which has no
+meaning for a different pair, so they support exact replication only.
 """
 
 from __future__ import annotations
 
-import copy
+from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
 from designate.config.schema import ExperimentConfig
-from designate.models import IncrementalModel, OutcomeModel, build_model
-from designate.preprocessing import Preprocessor
-from designate.types import Observation
+from designate.db.base import DatabaseBackend, VersionKind
+from designate.models import (
+    AssignmentTimeModel,
+    BaseModel,
+    IncrementalModel,
+    StaticModel,
+    build_model,
+    deserialize_model,
+    get_model_class,
+    serialize_model,
+)
+from designate.preprocessing import Preprocessor, features_to_array
+from designate.services.model_update import fold, rebuild
+from designate.types import Observation, PairAssignment
 
 from analysis.data import ParticipantData
 
-# Re-export so ``from analysis.replay import ParticipantData`` keeps working.
 __all__ = [
     "ParticipantData",
     "ReplayResult",
+    "ReplicationReport",
     "ReplicationResult",
+    "Schedule",
     "replay",
-    "run_replication",
+    "replicate",
+    "simulate",
 ]
+
+Statistic = Callable[["ReplicationResult", ParticipantData], float]
+
+
+# ── Update schedule ──────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class Schedule:
+    """When each model version was built and what it learned from.
+
+    Attributes:
+        kinds: Kind of each version, oldest first.
+        assigned_with: For each participant, the index of the version that
+            assigned it.
+        trained_by: For each participant, the index of the first version
+            that learned from its response (``None`` if none did).
+    """
+
+    kinds: list[VersionKind]
+    assigned_with: list[int]
+    trained_by: list[int | None]
+
+    @classmethod
+    def from_db(cls, db: DatabaseBackend, data: ParticipantData) -> Schedule:
+        """The schedule production actually followed (versions and stamps in *db*)."""
+        versions = db.list_versions()
+        index = {v.version: i for i, v in enumerate(versions)}
+        unknown = {str(v) for v in data.model_version if v not in index}
+        if unknown:
+            msg = (
+                f"Participants without a known model version: {sorted(unknown)} "
+                "(load assigned participants only)"
+            )
+            raise ValueError(msg)
+        return cls(
+            kinds=[v.kind for v in versions],
+            assigned_with=[index[v] for v in data.model_version if v is not None],
+            trained_by=[None if v is None else index[v] for v in data.trained_version],
+        )
+
+    @classmethod
+    def from_updates(cls, config: ExperimentConfig, data: ParticipantData) -> Schedule:
+        """The schedule the config's ``updates`` rule gives if every response
+        arrives right after its assignment (for data without a logged schedule)."""
+        model_cls = get_model_class(config.model.type)
+        every, retrain = config.updates.incremental_every, config.updates.retrain_every
+        kinds = [VersionKind.INITIAL]
+        assigned_with: list[int] = []
+        trained_by: list[int | None] = [None] * len(data)
+        untrained: list[int] = []
+        responses = at_last_full = 0
+
+        def commit(kind: VersionKind) -> None:
+            kinds.append(kind)
+            for i in untrained:
+                trained_by[i] = len(kinds) - 1
+            untrained.clear()
+
+        for i, response in enumerate(data.responses):
+            assigned_with.append(len(kinds) - 1)
+            if response is None or issubclass(model_cls, StaticModel):
+                continue
+            responses += 1
+            untrained.append(i)
+            if responses - at_last_full >= retrain:
+                commit(VersionKind.FULL)
+                at_last_full = responses
+            elif len(untrained) >= every:
+                incremental = issubclass(model_cls, IncrementalModel)
+                commit(VersionKind.INCREMENTAL if incremental else VersionKind.FULL)
+                if not incremental:
+                    at_last_full = responses
+        return cls(kinds=kinds, assigned_with=assigned_with, trained_by=trained_by)
+
+
+# ── Results ──────────────────────────────────────────────────────────
 
 
 @dataclass
 class ReplicationResult:
-    """Result of a single assignment replication.
+    """One simulated run, in participant (assignment) order.
 
     Attributes:
-        order: Participant indices in the processing order used.
-        probs: Treatment probabilities at the moment of assignment,
-            shape ``(n_participants, n_treatments)``.  Rows are in the
-            *original* participant order (not processing order).
-        assignments: Treatment label assigned to each participant,
-            in original order.
-        treatment_labels: Assignment labels for the columns of ``probs``
-            (arm labels, or ``"A,B"`` pair labels for pairwise models).
+        probs: Assignment probabilities, shape ``(n_participants, n_labels)``.
+        assignments: Assigned label per participant.
+        treatment_labels: Labels for the columns of ``probs`` (arm labels,
+            or ``"A,B"`` pair labels for pairwise models).
     """
 
-    order: list[int]
     probs: np.ndarray
     assignments: list[str]
     treatment_labels: list[str]
 
 
 @dataclass
-class ReplayResult:
-    """Aggregated result from many replications.
+class ReplicationReport:
+    """Comparison of an exact replication with the logged assignments.
 
     Attributes:
-        treatment_labels: Assignment labels for the columns of
-            ``marginal_probs`` (arm labels, or ``"A,B"`` pair labels for
-            pairwise models).
-        marginal_probs: Mean treatment probabilities averaged over
-            replications, shape ``(n_participants, n_treatments)``.
-        assignment_counts: Number of times each treatment was assigned
-            per participant, shape ``(n_participants, n_treatments)``.
-        n_replications: Total number of replications executed.
+        result: The simulated run.
+        treatment_mismatches: Participant indices whose treatment differs.
+        probability_mismatches: Participant indices whose logged
+            probabilities differ from the simulated ones.
+    """
+
+    result: ReplicationResult
+    treatment_mismatches: list[int] = field(default_factory=list)
+    probability_mismatches: list[int] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        """``True`` if every logged treatment and probability was reproduced."""
+        return not self.treatment_mismatches and not self.probability_mismatches
+
+
+@dataclass
+class ReplayResult:
+    """The randomization distribution over many seeds.
+
+    Attributes:
+        treatment_labels: Labels for the columns of the arrays.
+        marginal_probs: Mean assignment probabilities, shape
+            ``(n_participants, n_labels)``.
+        assignment_counts: Times each label was assigned per participant.
+        n_replications: Number of replications.
+        statistics: The statistic's value per replication (empty without one).
     """
 
     treatment_labels: list[str]
     marginal_probs: np.ndarray
     assignment_counts: np.ndarray
     n_replications: int
+    statistics: np.ndarray
 
 
-def run_replication(
+# ── Simulation ───────────────────────────────────────────────────────
+
+
+def _features(config: ExperimentConfig, data: ParticipantData) -> list[np.ndarray]:
+    """Logged model inputs, or (for data without them) a fresh preprocessor's output."""
+    preprocessor = Preprocessor(config)
+    logged = [p for p in data.processed if p is not None]
+    if len(logged) == len(data):
+        return [features_to_array(p, preprocessor.feature_names) for p in logged]
+    return [preprocessor.partial_fit_transform(c) for c in data.covariates]
+
+
+def _group(versions: list[int] | list[int | None]) -> dict[int, list[int]]:
+    """Participant indices (in order) per version index."""
+    groups: dict[int, list[int]] = {}
+    for i, k in enumerate(versions):
+        if k is not None:
+            groups.setdefault(k, []).append(i)
+    return groups
+
+
+def _copy(model: BaseModel) -> BaseModel:
+    """A copy exactly as production reloads it (through the stored blob)."""
+    return deserialize_model(serialize_model(model))
+
+
+class _Run:
+    """State of one simulation: the features and what has been assigned so far."""
+
+    def __init__(self, config: ExperimentConfig, data: ParticipantData, seed: int) -> None:
+        self.config, self.data, self.seed = config, data, seed
+        self.features = _features(config, data)
+        self.prior = build_model(config, seed=seed)
+        self.labels = self.prior.assignment_labels()
+        n = len(data)
+        self.probs = np.zeros((n, len(self.labels)))
+        self.assignments: list[str] = [""] * n
+        self.propensity: list[float | None] = [None] * n
+
+    def assign(self, model: BaseModel, i: int) -> None:
+        result = model.assign(self.features[i], key=self.data.participant_id[i])
+        label = result.to_label()
+        p = model.last_assignment_probs or {}
+        self.probs[i] = [p.get(t, 0.0) for t in self.labels]
+        self.assignments[i] = label
+        self.propensity[i] = p.get(label)
+
+    def observation(self, i: int) -> Observation:
+        """Participant *i*'s logged response under its simulated treatment (sharp null)."""
+        logged = self.data.treatments[i]
+        if self.prior.result_type is PairAssignment and self.assignments[i] != logged:
+            msg = (
+                "Sharp-null replay is not defined for pairwise (DTS) responses: participant "
+                f"{self.data.participant_id[i]!r} was shown {self.assignments[i]!r}, not the "
+                f"logged {logged!r}; use replicate()"
+            )
+            raise ValueError(msg)
+        return Observation(
+            self.features[i], self.assignments[i], self.data.responses[i], self.propensity[i]
+        )
+
+    def version(
+        self, k: int, kind: VersionKind, model: BaseModel, trained: dict[int, list[int]]
+    ) -> BaseModel:
+        """The model of version *k*, built from the previous one as production did.
+
+        *trained* maps a version index to the participants whose responses
+        it used first, in assignment order.
+        """
+        if kind is VersionKind.FULL:
+            used = sorted(i for j, rows in trained.items() if j <= k for i in rows)
+            return rebuild(self.config, [self.observation(i) for i in used], seed=self.seed)
+        if kind is VersionKind.INCREMENTAL:
+            if k == 0 or not isinstance(model, IncrementalModel):
+                msg = f"Version {k} is incremental but there is no incremental model to update"
+                raise ValueError(msg)
+            model = _copy(model)
+            assert isinstance(model, IncrementalModel)
+            fold(model, [self.observation(i) for i in trained.get(k, [])])
+            return model
+        return self.prior if k == 0 else build_model(self.config, seed=self.seed)
+
+    def result(self) -> ReplicationResult:
+        return ReplicationResult(self.probs, self.assignments, self.labels)
+
+
+def simulate(
     config: ExperimentConfig,
-    participants: ParticipantData,
-    seed: int = 42,
-    order: list[int] | None = None,
+    data: ParticipantData,
+    schedule: Schedule,
+    *,
+    seed: int,
 ) -> ReplicationResult:
-    """Run one full assignment sequence and return per-participant probabilities.
-
-    Faithfully reproduces the production pipeline from
-    ``AssignmentService.assign``: preprocess → normalize → compute_probs →
-    assign.  For outcome-time models, also calls ``partial_fit`` with the
-    participant's response after each assignment (immediate outcome model).
+    """Re-run the assignment process under the sharp null.
 
     Args:
-        config: Experiment configuration driving model and normalizer setup.
-        participants: Structured participant data (covariates + responses).
-        seed: Random seed passed to the model constructor.
-        order: Processing order as a list of participant indices.
-            ``None`` uses the original order ``[0, 1, ..., n-1]``.
+        config: Experiment configuration.
+        data: Participants in assignment order.
+        schedule: Update schedule (:meth:`Schedule.from_db` for production's).
+        seed: Experiment seed keying every assignment.
 
-    Returns:
-        A ``ReplicationResult`` with per-participant probabilities and
-        assignments in original participant order.
+    Raises:
+        ValueError: If a pairwise model is assigned a pair other than the
+            logged one for a participant whose response it learns from.
     """
-    n = len(participants)
-    if order is None:
-        order = list(range(n))
+    n = len(data)
+    if len(schedule.assigned_with) != n or len(schedule.trained_by) != n:
+        msg = "schedule does not match the participants"
+        raise ValueError(msg)
+    run = _Run(config, data, seed)
+    if isinstance(run.prior, AssignmentTimeModel):
+        # Learns from each assignment; production's replay + catch-up is the same walk.
+        for i in range(n):
+            run.assign(run.prior, i)
+        return run.result()
 
-    model = build_model(config, seed=seed)
-    if isinstance(model, OutcomeModel) and not isinstance(model, IncrementalModel):
-        msg = f"Replay needs an IncrementalModel; {type(model).__name__} only trains in batch"
-        raise TypeError(msg)
-    preprocessor = Preprocessor(config)
-    treatment_labels = model.assignment_labels()
-
-    n_treatments = len(treatment_labels)
-    probs = np.zeros((n, n_treatments))
-    assignments: list[str | None] = [None] * n
-
-    for idx in order:
-        covariates_array = preprocessor.partial_fit_transform(participants.covariates[idx])
-
-        # Record probabilities BEFORE assignment mutates model state
-        prob_dict = model.compute_treatment_probs(covariates_array)
-        for t, label in enumerate(treatment_labels):
-            probs[idx, t] = prob_dict.get(label, 0.0)
-
-        # Assign and advance model state
-        result = model.assign_treatment(covariates_array)
-        label = result.to_label()
-        assignments[idx] = label
-
-        # Outcome models learn from the response immediately.
-        response = participants.responses[idx]
-        if isinstance(model, IncrementalModel) and response is not None:
-            model.partial_fit(
-                Observation(
-                    covariates=covariates_array,
-                    treatment=label,
-                    response=response,
-                    propensity=(model.last_assignment_probs or {}).get(label),
-                )
-            )
-
-    return ReplicationResult(
-        order=order,
-        probs=probs,
-        assignments=[a or "" for a in assignments],
-        treatment_labels=treatment_labels,
-    )
+    assigned, trained = _group(schedule.assigned_with), _group(schedule.trained_by)
+    model = run.prior
+    for k, kind in enumerate(schedule.kinds):
+        model = run.version(k, kind, model, trained)
+        for i in assigned.get(k, []):
+            run.assign(model, i)
+    return run.result()
 
 
-def _run_single_replication_worker(
-    config_dict: dict[str, Any],
-    participants: ParticipantData,
+def replicate(
+    config: ExperimentConfig,
+    data: ParticipantData,
+    schedule: Schedule,
+    *,
     seed: int,
-    perm_indices: list[int],
-) -> tuple[np.ndarray, list[str]]:
-    """Worker function for parallel execution.
+    rtol: float = 1e-9,
+) -> ReplicationReport:
+    """Reproduce production exactly and report any participant that differs.
 
-    Accepts serializable arguments so it can be dispatched to a
-    ``ProcessPoolExecutor``.
-
-    Returns:
-        (probs, assignments) — the same arrays as ``ReplicationResult``.
+    Args:
+        seed: The production seed
+            (:func:`designate.services.experiment_seed`).
+        rtol: Relative tolerance for comparing logged probabilities.
     """
+    result = simulate(config, data, schedule, seed=seed)
+    report = ReplicationReport(result)
+    for i, logged in enumerate(data.treatments):
+        if result.assignments[i] != logged:
+            report.treatment_mismatches.append(i)
+        probs = data.assignment_probs[i]
+        if probs is not None:
+            expected = [probs.get(t, 0.0) for t in result.treatment_labels]
+            if not np.allclose(result.probs[i], expected, rtol=rtol, atol=0.0):
+                report.probability_mismatches.append(i)
+    return report
+
+
+def _replication(
+    config_dict: dict[str, Any],
+    data: ParticipantData,
+    schedule: Schedule,
+    seed: int,
+    statistic: Statistic | None,
+) -> tuple[np.ndarray, list[str], float | None]:
     config = ExperimentConfig.model_validate(config_dict)
-    result = run_replication(config, participants, seed=seed, order=perm_indices)
-    return result.probs, result.assignments
+    result = simulate(config, data, schedule, seed=seed)
+    return result.probs, result.assignments, None if statistic is None else statistic(result, data)
 
 
 def replay(
     config: ExperimentConfig,
-    participants: ParticipantData,
+    data: ParticipantData,
+    schedule: Schedule,
+    *,
     n_replications: int = 1000,
     seed: int = 42,
-    shuffle: bool = True,
+    statistic: Statistic | None = None,
     n_jobs: int = 1,
 ) -> ReplayResult:
-    """Estimate marginal treatment probabilities via Monte Carlo replications.
+    """The randomization distribution of the design under the sharp null.
 
-    Each replication initialises a fresh model (with seed ``master_seed +
-    replication_index``) and, optionally, a random participant ordering.
-    Only marginal probabilities are accumulated, so memory usage is
-    O(n_participants × n_treatments) regardless of ``n_replications``.
-
-    The engine handles model update semantics transparently:
-
-    - **Assignment-time models** (BWD): state updates inside
-      ``assign_treatment()``.
-    - **Incremental outcome models** (Thompson Sampling, DTS, Tsallis-INF):
-      the engine calls ``partial_fit()`` with each participant's outcome.
-    - **Static models** (Fixed Probability): no state updates.
+    Replication *r* runs :func:`simulate` with seed ``seed + r + 1``; the
+    participants, their order, their responses and the update schedule stay
+    fixed.  Memory is ``O(n_participants × n_labels)``.
 
     Args:
-        config: Experiment configuration.
-        participants: Structured participant data (covariates + responses).
-        n_replications: Number of Monte Carlo replications.
-        seed: Master random seed for reproducibility.
-        shuffle: If ``True``, permute participant order each replication.
-            If ``False``, keep original order and only vary the model seed.
-        n_jobs: Number of parallel workers.  ``1`` runs sequentially.
-
-    Returns:
-        A ``ReplayResult`` with averaged probabilities and assignment counts.
+        statistic: Optional ``f(result, data) -> float`` evaluated on each
+            replication (for example a difference in means), for
+            randomization inference.  Must be picklable when ``n_jobs > 1``.
+        n_jobs: Worker processes; ``1`` runs sequentially.
     """
-    n = len(participants)
-    treatment_labels = build_model(config).assignment_labels()
-    n_treatments = len(treatment_labels)
+    labels = build_model(config).assignment_labels()
+    index = {label: j for j, label in enumerate(labels)}
+    prob_sum = np.zeros((len(data), len(labels)))
+    counts = np.zeros((len(data), len(labels)), dtype=int)
+    stats: list[float] = []
+    args = [
+        (config.model_dump(), data, schedule, seed + r + 1, statistic)
+        for r in range(n_replications)
+    ]
 
-    prob_sum = np.zeros((n, n_treatments))
-    assignment_counts = np.zeros((n, n_treatments), dtype=int)
-    label_to_idx = {label: i for i, label in enumerate(treatment_labels)}
-
-    rng = np.random.default_rng(seed)
-    original_order = list(range(n))
-
-    def _accumulate(probs: np.ndarray, assignments: list[str]) -> None:
+    def accumulate(out: tuple[np.ndarray, list[str], float | None]) -> None:
+        probs, assignments, value = out
         prob_sum[:] += probs
         for i, label in enumerate(assignments):
-            t = label_to_idx.get(label)
-            if t is not None:
-                assignment_counts[i, t] += 1
+            counts[i, index[label]] += 1
+        if value is not None:
+            stats.append(value)
 
     if n_jobs == 1:
-        for rep in range(n_replications):
-            order = rng.permutation(n).tolist() if shuffle else original_order
-            rep_seed = seed + rep + 1
-            result = run_replication(config, participants, seed=rep_seed, order=order)
-            _accumulate(result.probs, result.assignments)
+        for a in args:
+            accumulate(_replication(*a))
     else:
-        config_dict = config.model_dump()
-
-        # Pre-generate all permutations so results are reproducible
-        orders = [
-            rng.permutation(n).tolist() if shuffle else copy.copy(original_order)
-            for _ in range(n_replications)
-        ]
-        seeds = [seed + rep + 1 for rep in range(n_replications)]
-
-        with ProcessPoolExecutor(max_workers=n_jobs) as executor:
-            futures = [
-                executor.submit(
-                    _run_single_replication_worker,
-                    config_dict,
-                    participants,
-                    seeds[rep],
-                    orders[rep],
-                )
-                for rep in range(n_replications)
-            ]
-            for future in futures:
-                probs, assignments = future.result()
-                _accumulate(probs, assignments)
-
-    marginal_probs = prob_sum / n_replications
+        with ProcessPoolExecutor(max_workers=n_jobs) as pool:
+            for out in pool.map(_replication, *zip(*args, strict=True)):
+                accumulate(out)
 
     return ReplayResult(
-        treatment_labels=treatment_labels,
-        marginal_probs=marginal_probs,
-        assignment_counts=assignment_counts,
+        treatment_labels=labels,
+        marginal_probs=prob_sum / max(n_replications, 1),
+        assignment_counts=counts,
         n_replications=n_replications,
+        statistics=np.array(stats),
     )
