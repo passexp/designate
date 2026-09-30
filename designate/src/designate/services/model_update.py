@@ -17,6 +17,7 @@ from designate.models import (
     StaticModel,
     build_model,
     deserialize_model,
+    get_model_class,
     serialize_model,
 )
 from designate.preprocessing import build_graph, features_to_array
@@ -73,11 +74,7 @@ class ModelUpdateService:
     def train(self, preprocessor: str | None = None) -> str:
         """Rebuild the model from the database and record it as a new version.
 
-        What is replayed depends on the model's base type:
-
-        - :class:`StaticModel`: nothing.
-        - :class:`AssignmentTimeModel`: every assigned unit, in assignment order.
-        - :class:`OutcomeModel`: every responded unit, in assignment order.
+        The rebuild (see :func:`rebuild`) keeps the experiment's seed.
 
         Args:
             preprocessor: Preprocessor state to store with the version.
@@ -88,26 +85,10 @@ class ModelUpdateService:
         Raises:
             RuntimeError: If an outcome model has no responses to learn from.
         """
-        model = build_model(self._config)
-        match model:
-            case StaticModel():
-                rows: list[dict[str, Any]] = []
-            case AssignmentTimeModel():
-                rows = self._query(Predicate.ASSIGNED)
-                model.replay([self._observation(r) for r in rows])
-            case OutcomeModel():
-                rows = self._query(Predicate.RESPONDED)
-                if not rows:
-                    msg = "No training data available"
-                    raise RuntimeError(msg)
-                model.train([self._observation(r) for r in rows])
-            case _:
-                msg = (
-                    f"{type(model).__name__} must subclass StaticModel, "
-                    "AssignmentTimeModel or OutcomeModel"
-                )
-                raise TypeError(msg)
-
+        static = issubclass(get_model_class(self._config.model.type), StaticModel)
+        rows = [] if static else self._query(Predicate.ASSIGNED)
+        seed = experiment_seed(self._db, self._storage)
+        model = rebuild(self._config, [self._observation(r) for r in rows], seed=seed)
         responded = [r for r in rows if r["response"] is not None]
         new = [r["participant_id"] for r in responded if r["trained_version"] is None]
         return self._commit(model, VersionKind.FULL, len(responded), new, preprocessor)
@@ -137,8 +118,7 @@ class ModelUpdateService:
         if not rows:
             msg = "No new responses since the last version"
             raise RuntimeError(msg)
-        for row in rows:
-            model.partial_fit(self._observation(row))
+        fold(model, [self._observation(r) for r in rows])
         return self._commit(
             model,
             VersionKind.INCREMENTAL,
@@ -181,6 +161,59 @@ class ModelUpdateService:
             response=row["response"],
             propensity=_factual_propensity(row["assignment_probs"], treatment),
         )
+
+
+def experiment_seed(db: DatabaseBackend, storage: StorageBackend) -> int | None:
+    """The seed of the experiment's latest model, or ``None`` before the first version.
+
+    Every version keeps the seed of the initial model, so this is the seed
+    that keyed every assignment.
+    """
+    latest = db.latest_version()
+    if latest is None:
+        return None
+    return deserialize_model(storage.load_model(latest.version)).seed
+
+
+def rebuild(
+    config: ExperimentConfig, assigned: Sequence[Observation], *, seed: int | None = None
+) -> BaseModel:
+    """Build the model from scratch over *assigned* units (in assignment order).
+
+    What is used depends on the model's base type:
+
+    - :class:`StaticModel`: nothing.
+    - :class:`AssignmentTimeModel`: every unit, via ``replay``.
+    - :class:`OutcomeModel`: the units with a response, via ``train``.
+
+    Raises:
+        RuntimeError: If an outcome model has no responses to learn from.
+    """
+    model = build_model(config, seed=seed)
+    match model:
+        case StaticModel():
+            pass
+        case AssignmentTimeModel():
+            model.replay(assigned)
+        case OutcomeModel():
+            responded = [o for o in assigned if o.response is not None]
+            if not responded:
+                msg = "No training data available"
+                raise RuntimeError(msg)
+            model.train(responded)
+        case _:
+            msg = (
+                f"{type(model).__name__} must subclass StaticModel, "
+                "AssignmentTimeModel or OutcomeModel"
+            )
+            raise TypeError(msg)
+    return model
+
+
+def fold(model: IncrementalModel, observations: Sequence[Observation]) -> None:
+    """Fold *observations* (in order) into an incremental model."""
+    for observation in observations:
+        model.partial_fit(observation)
 
 
 def _version_string(version_time: datetime) -> str:

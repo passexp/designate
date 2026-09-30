@@ -32,11 +32,11 @@ from .base import AssignmentTimeModel, CovariateModel, ModelParams
 class _Walker:
     """A single binary BWD walker with target probability *q* for "right".
 
-    Walkers draw from the owning model's generator, so a model has exactly
-    one random stream to serialize.
+    Walkers are deterministic: the model samples each direction and passes
+    it to :meth:`step`.
     """
 
-    __slots__ = ("N", "D", "delta", "q", "intercept", "phi", "_rng", "w", "iterations", "alpha")
+    __slots__ = ("N", "D", "delta", "q", "intercept", "phi", "w", "iterations", "alpha")
 
     def __init__(
         self,
@@ -47,7 +47,6 @@ class _Walker:
         q: float,
         intercept: bool,
         phi: float,
-        rng: np.random.Generator,
     ) -> None:
         self.N = N
         self.D = D + int(intercept)
@@ -55,7 +54,6 @@ class _Walker:
         self.q = q
         self.intercept = intercept
         self.phi = phi
-        self._rng = rng
         self.w = np.zeros(self.D)
         self.iterations = 0
         self.alpha = self._compute_alpha(N)
@@ -94,17 +92,17 @@ class _Walker:
         """P(right | x) for the next unit (read-only)."""
         return self._next_step(self._expand_x(x))[3]
 
-    def step(self, x: np.ndarray, go_right: bool | None = None) -> bool:
+    def step(self, x: np.ndarray, u: float | None = None, *, right: bool | None = None) -> bool:
         """Advance the walk by one unit and return the direction taken.
 
-        With ``go_right=None`` the direction is sampled; otherwise it is
-        forced (history replay).  One uniform draw is consumed either way,
-        so replay leaves the random stream where live assignment would.
+        Pass a uniform draw *u* to sample the direction (``u < P(right)``),
+        or force it with *right* (history replay).
         """
         xf = self._expand_x(x)
         self.N, self.alpha, self.w, p = self._next_step(xf)
-        u = self._rng.random()
-        right = u < p if go_right is None else go_right
+        if right is None:
+            assert u is not None
+            right = u < p
         self.w = self.w + (2.0 * (1.0 - self.q) if right else -2.0 * self.q) * xf
         self.iterations += 1
         return right
@@ -203,7 +201,6 @@ class BWDModel(CovariateModel, AssignmentTimeModel):
             q=q,
             intercept=p.intercept,
             phi=p.phi,
-            rng=self._rng,
         )
 
     def _reset(self) -> None:
@@ -270,7 +267,7 @@ class BWDModel(CovariateModel, AssignmentTimeModel):
         cur = 0
         node = self._nodes[cur]
         while isinstance(node, _Walker):
-            cur = _right(cur) if node.step(covariates) else _left(cur)
+            cur = _right(cur) if node.step(covariates, self._rng.random()) else _left(cur)
             node = self._nodes[cur]
         self.metadata.n_training_samples += 1
         return DiscreteAssignment(label=self.treatment_labels[node])
@@ -320,7 +317,7 @@ class BWDModel(CovariateModel, AssignmentTimeModel):
             return node == target
         for child, right in ((_left(idx), False), (_right(idx), True)):
             if self._subtree_contains(child, target):
-                node.step(x, go_right=right)
+                node.step(x, right=right)
                 return self._walk_path(child, x, target)
         return False
 

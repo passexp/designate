@@ -164,6 +164,39 @@ class TestBaseContract:
         ]
 
     @pytest.mark.parametrize(("cls", "kwargs"), MODELS, ids=IDS)
+    def test_keyed_assignment_is_independent_of_history(self, cls, kwargs):
+        """Same state, covariates and key → same assignment and probabilities,
+        whatever was assigned before and across a save/load."""
+        x = np.ones(kwargs.get("D", 0))
+        a = cls(["A", "B", "C"], seed=5, **kwargs)
+        b = deserialize_model(serialize_model(a))
+        for i in range(7):
+            a.compute_treatment_probs(x)  # advance a's own generator
+            if not isinstance(a, AssignmentTimeModel):  # BWD assignments change state
+                a.assign(x, key=f"other{i}")
+        ra, rb = a.assign(x, key="p1"), b.assign(x, key="p1")
+        if not isinstance(a, AssignmentTimeModel):
+            assert ra == rb
+            assert a.last_assignment_probs == b.last_assignment_probs
+
+    @pytest.mark.parametrize(("cls", "kwargs"), MODELS, ids=IDS)
+    def test_keyed_assignment_leaves_model_generator(self, cls, kwargs):
+        m = cls(["A", "B", "C"], seed=5, **kwargs)
+        before = m.to_dict()["rng_state"]
+        m.assign(np.ones(kwargs.get("D", 0)), key="p1")
+        assert m.to_dict()["rng_state"] == before
+
+    def test_keys_give_different_draws(self):
+        m = FixedProbabilityModel(["A", "B"], seed=0)
+        labels = {m.assign(np.zeros(0), key=f"p{i}").to_label() for i in range(50)}
+        assert labels == {"A", "B"}
+
+    def test_seed_is_always_fixed(self):
+        m = ThompsonSamplingModel(["A", "B"])
+        assert isinstance(m.seed, int)
+        assert deserialize_model(serialize_model(m)).seed == m.seed
+
+    @pytest.mark.parametrize(("cls", "kwargs"), MODELS, ids=IDS)
     def test_labels_are_copied(self, cls, kwargs):
         labels = ["A", "B"]
         m = cls(labels, **kwargs)
@@ -755,21 +788,20 @@ class TestBWDPaperConformance:
         q = 0.3
         walker = self._root(BWDModel(treatment_labels=["A", "B"], D=2, q=q, seed=0))
         x = np.array([1.0, 2.0])
-        walker.step(x, go_right=True)
+        walker.step(x, right=True)
         np.testing.assert_allclose(walker.w, 2.0 * (1.0 - q) * np.array([1.0, 1.0, 2.0]))
-        walker.step(x, go_right=False)
+        walker.step(x, right=False)
         np.testing.assert_allclose(walker.w, 2.0 * (1.0 - 2 * q) * np.array([1.0, 1.0, 2.0]))
 
-    def test_retrain_preserves_rng_stream(self):
-        """Replaying a history restores both the walk state and the RNG
-        position, so a retrained model does not reuse draws already spent
-        during live assignment."""
+    def test_replay_reproduces_live_walk(self):
+        """Replaying a history rebuilds the walk state exactly; keyed
+        assignments leave the model's own generator untouched."""
         d = 4
         xs = np.random.default_rng(1).standard_normal((200, d))
         labels = ["A", "B", "C"]
         qs = [0.5, 0.25, 0.25]
         live = BWDModel(treatment_labels=labels, D=d, q=qs, seed=42, initial_N=200)
-        history = [_label(live.assign_treatment(xs[i])) for i in range(200)]
+        history = [_label(live.assign(xs[i], key=f"p{i}")) for i in range(200)]
 
         retrained = BWDModel(treatment_labels=labels, D=d, q=qs, seed=42, initial_N=200)
         retrained.replay([_obs(t, x=xs[i]) for i, t in enumerate(history)])

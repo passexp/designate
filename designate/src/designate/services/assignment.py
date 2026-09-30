@@ -126,7 +126,7 @@ class AssignmentService:
                 return self._model.result_type.from_label(existing["treatment"])
 
             features = self._preprocessor.graph.partial_fit_transform(encoded)
-            result = self._model.assign_treatment(features)
+            result = self._model.assign(features, key=participant_id)
             fields: dict[str, Any] = {
                 "raw_data": covariates,
                 "processed_data": self._preprocessor.as_dict(features),
