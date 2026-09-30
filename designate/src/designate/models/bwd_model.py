@@ -133,10 +133,6 @@ def _right(i: int) -> int:
     return 2 * (i + 1)
 
 
-def _parent(i: int) -> int:
-    return (i - 1) // 2
-
-
 # ── BWDModel ─────────────────────────────────────────────────────────
 
 
@@ -209,47 +205,19 @@ class BWDModel(CovariateModel, AssignmentTimeModel):
         K = len(qs)
         self._nodes: dict[int, _Walker | int] = {}
 
-        if K == 2:
-            self._nodes = {0: self._walker(qs[1]), 1: 0, 2: 1}
-            return
+        def build(idx: int, start: int, stop: int) -> float:
+            if stop - start == 1:
+                self._nodes[idx] = start
+                return qs[start]
+            # Each arm has exactly one leaf: its label then identifies every
+            # walker updated by an assignment, including during history replay.
+            middle = (start + stop) // 2
+            lw = build(_left(idx), start, middle)
+            rw = build(_right(idx), middle, stop)
+            self._nodes[idx] = self._walker(rw / (lw + rw))
+            return lw + rw
 
-        num_levels = int(np.ceil(np.log2(K)))
-        num_leaves = int(2**num_levels)
-        extra_leaves = num_leaves - K
-        num_nodes = int(2 ** (num_levels + 1) - 1)
-        weights: dict[int, float] = {}
-
-        # Assign treatments to leaves, duplicating some when K is not a power of 2.
-        trt_by_leaf: list[int] = []
-        num_leaves_by_trt: list[int] = []
-        for trt in range(K):
-            if len(trt_by_leaf) % 2 == 0 and extra_leaves > 0:
-                num_trt = 2 * (int(np.floor((extra_leaves - 1) / 2)) + 1)
-                extra_leaves -= num_trt - 1
-            else:
-                num_trt = 1
-            trt_by_leaf += [trt] * num_trt
-            num_leaves_by_trt.append(num_trt)
-
-        for leaf, trt in enumerate(trt_by_leaf):
-            node_idx = num_nodes - num_leaves + leaf
-            self._nodes[node_idx] = trt
-            weights[node_idx] = qs[trt] / num_leaves_by_trt[trt]
-
-        # Build internal nodes bottom-up.
-        for cur_node in range(num_nodes - 1, 0, -1):
-            par = _parent(cur_node)
-            left_idx, right_idx = _left(par), _right(par)
-            if left_idx not in self._nodes or right_idx not in self._nodes:
-                continue
-            left_node, right_node = self._nodes[left_idx], self._nodes[right_idx]
-            if left_node == right_node and isinstance(left_node, int):
-                self._nodes[par] = left_node
-                weights[par] = weights[left_idx] + weights[right_idx]
-            elif par not in self._nodes:
-                lw, rw = weights[left_idx], weights[right_idx]
-                self._nodes[par] = self._walker(rw / (lw + rw))
-                weights[par] = lw + rw
+        build(0, 0, K)
 
     # ── Model interface ──────────────────────────────────────────
 
@@ -282,13 +250,19 @@ class BWDModel(CovariateModel, AssignmentTimeModel):
 
     def _get_state(self) -> dict[str, Any]:
         return {
-            str(idx): node.to_dict()
-            for idx, node in self._nodes.items()
-            if isinstance(node, _Walker)
+            "tree_layout": "unique_leaves_v1",
+            "walkers": {
+                str(idx): node.to_dict()
+                for idx, node in self._nodes.items()
+                if isinstance(node, _Walker)
+            },
         }
 
     def _set_state(self, state: dict[str, Any]) -> None:
-        for idx_str, walker_state in state.items():
+        if state.get("tree_layout") != "unique_leaves_v1":
+            msg = "Unsupported BWD tree layout; rebuild the model from its assignment history"
+            raise ValueError(msg)
+        for idx_str, walker_state in state["walkers"].items():
             node = self._nodes[int(idx_str)]
             assert isinstance(node, _Walker)
             node.restore_state(walker_state)
