@@ -6,6 +6,7 @@ import threading
 
 import pytest
 from conftest import make_config, running_app
+from designate.models import ModelType
 
 CONFIG = make_config()
 
@@ -214,3 +215,14 @@ class TestRunnerRegressions:
         self._assign()
         self.client.post("/train")
         assert self.client.get("/metrics").json()["training_runs_total"] == 1
+
+
+def test_invalid_response_for_outcome_model_is_422(tmp_path):
+    config = make_config(model_type=ModelType.THOMPSON_SAMPLING)
+    with running_app(tmp_path, config) as (client, _orch, db, _storage):
+        client.post("/assign", json={"participant_id": "p1", "covariates": {"age": 30}})
+        body = {"participant_id": "p1", "response": "clicked"}
+        resp = client.post("/submit-response", json=body)
+        assert resp.status_code == 422
+        assert "finite numeric" in resp.json()["detail"]
+        assert db.get_participant("p1", ["response"])["response"] is None

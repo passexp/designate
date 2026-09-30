@@ -230,9 +230,11 @@ class Experiment:
 
         Raises:
             KeyError: If the participant has not been assigned.
+            ValueError: If the outcome is invalid for the model or the
+                ``outcome`` config.
             ResponseAlreadyRecordedError: If an outcome was already recorded.
         """
-        self._db.record_response(participant_id, outcome)
+        self._assignment_svc.record_response(participant_id, outcome)
 
     def train(self) -> str:
         """Rebuild the model from all recorded outcomes and switch to it.
@@ -295,6 +297,16 @@ class Experiment:
     def config(self) -> ExperimentConfig:
         """The underlying experiment configuration."""
         return self._config
+
+    @property
+    def db(self) -> DatabaseBackend:
+        """The experiment database (for analysis, e.g. ``analysis.replay``)."""
+        return self._db
+
+    @property
+    def storage(self) -> StorageBackend:
+        """The model blob storage."""
+        return self._storage
 
     @property
     def n_participants(self) -> int:

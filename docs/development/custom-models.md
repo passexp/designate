@@ -37,8 +37,9 @@ feature graph's output width.
 
 A model that is neither a `StaticModel`, an `AssignmentTimeModel` nor an
 `OutcomeModel` makes `ModelUpdateService.train` raise `TypeError`. The replay
-engine (`analysis.replay`) rejects an `OutcomeModel` that is not an
-`IncrementalModel`, because it feeds outcomes one at a time.
+engine (`analysis.replay`) rebuilds versions with the same functions as the
+update service (`designate.services.rebuild` and `fold`), so every base type
+can be replayed.
 
 ## The Model Contract
 
@@ -409,7 +410,9 @@ OutcomeModel → BaseModel`, so `super().compute_treatment_probs` reaches the
 epsilon-greedy policy.
 
 Because it is not an `IncrementalModel`, every update of this model is a full
-rebuild from all responses, and the replay engine rejects it.
+rebuild from all responses. Exact replication (`analysis.replay.replicate`)
+needs that rebuild to be deterministic given the model's seed, which is why the
+forest's `random_state` is drawn from `self._rng`.
 
 ## Example: Permuted Blocks
 
@@ -494,9 +497,15 @@ and the replay engine dispatch on it with `isinstance`:
 | Base type | `ModelUpdateService.train` | `ModelUpdateService.incremental_update` | `analysis.replay` |
 |-----------|---------------------------|----------------------------------------|-------------------|
 | `StaticModel` | Records a fresh model | Returns the current version unchanged | Assigns only |
-| `AssignmentTimeModel` | `replay` over assigned participants (`treatment IS NOT NULL`), ordered by `created_at` | Delegates to `train` | Assigns; state advances inside `assign_treatment` |
-| `OutcomeModel` | `train` over responded participants, ordered by `created_at`; `RuntimeError` if there are none | Delegates to `train` | Rejected with `TypeError` |
-| `IncrementalModel` | As `OutcomeModel` | Loads the latest version and calls `partial_fit` for each response with `trained_version IS NULL`, ordered by `created_at`; `RuntimeError` if there are none | `partial_fit` right after each assignment with the participant's response |
+| `AssignmentTimeModel` | `replay` over assigned participants (`treatment IS NOT NULL`), ordered by `created_at` | Delegates to `train` | Assigns every participant in order; state advances inside `assign_treatment` |
+| `OutcomeModel` | `train` over responded participants, ordered by `created_at`; `RuntimeError` if there are none | Delegates to `train` | Rebuilds each full version from the responses it used |
+| `IncrementalModel` | As `OutcomeModel` | Loads the latest version and calls `partial_fit` for each response with `trained_version IS NULL`, ordered by `created_at`; `RuntimeError` if there are none | As `OutcomeModel`, plus `partial_fit` at each incremental version with the responses it consumed |
+
+Every version keeps the experiment's seed (a full rebuild uses the seed of the
+initial model), and services assign through `BaseModel.assign(x, key=participant_id)`,
+which draws from a generator keyed by `(seed, participant_id)` and leaves the
+model's own generator to training. Keep all randomness in `self._rng` so both
+hold for a custom model.
 
 `MonitorService` never schedules an update for a `StaticModel`. See
 [Internals](internals.md#update-flow) for how versions and `trained_version`
@@ -507,7 +516,7 @@ are recorded.
 | Method | Contract |
 |--------|----------|
 | `compute_treatment_probs` | **Pure query.** Must not change learned state. Advancing `self._rng` (Monte Carlo estimates) is allowed. `AssignmentService.predict`, `Experiment.predict` and the replay engine call it without assigning. |
-| `assign_treatment` | Mutates only in an `AssignmentTimeModel`. Other base types use the default, which changes only the RNG and `last_assignment_probs`. |
+| `assign_treatment` | Mutates only in an `AssignmentTimeModel`. Other base types use the default, which changes only `last_assignment_probs`. Services call it through `assign(x, key=...)`, which swaps in the keyed generator for the call. |
 | `partial_fit` / `_update` | Mutates learned state (`IncrementalModel`). |
 | `train` / `replay` | Reset to the prior, then rebuild; the result must not depend on state from before the call. |
 | `absorb` | Mutates like the equivalent sequence of `assign_treatment` calls, minus the sampling. |

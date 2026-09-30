@@ -177,7 +177,7 @@ own UTC clock; the request cannot set it.
 |--------|-----------|
 | `404` | The participant does not exist or has no treatment |
 | `409` | A response is already recorded for the participant; the first one is kept |
-| `422` | `response` or `participant_id` is missing, or `response` is `null` |
+| `422` | `response` or `participant_id` is missing; `response` is `null`; or it is not valid for the model (a finite number for outcome models, one of the pair or `"tie"` for `double_thompson_sampling`) or the config's [`outcome`](config-schema.md#outcome) block |
 
 Recording a response does not update the model; see
 [`updates`](config-schema.md#updates) for when updates run.

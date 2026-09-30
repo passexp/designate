@@ -253,10 +253,10 @@ treatments:
 Write out a factorial design as discrete labels (`low_morning`,
 `low_evening`, ...) and discretize a continuous treatment into arms.
 
-`outcome` and `balancer` are validated but not read by any service, model or
-runner code path; they have no effect on assignment or training. Response
-bounds that a model uses are set in its hyperparameters (for example
-`outcome_min` / `outcome_max`).
+`balancer` is validated but not read by any service, model or runner code
+path. `outcome` only checks responses as they are submitted (below); the
+response bounds a model rescales with are set in its hyperparameters (for
+example `outcome_min` / `outcome_max`).
 
 ## `outcome`
 
@@ -273,13 +273,21 @@ outcome:
   max: 100
 ```
 
+When `outcome` is set, every submitted response must be a finite number of that
+type: `0` or `1` (or `true`/`false`) for `binary`, and within `min`/`max` when
+they are given. An invalid response is rejected (`422` on the runner,
+`ValueError` from `Experiment.submit_outcome`) and nothing is stored.
+Independently of `outcome`, the model checks the response: outcome models need a
+finite number, and `double_thompson_sampling` needs one of the two arms shown or
+`"tie"` — so leave `outcome` out for it.
+
 ## `model`
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `type` | string | required | A name in the model registry: a built-in below, or one added with [`register_model`](../development/custom-models.md#registration) |
 | `hyperparameters` | mapping | `{}` | Validated against the model's `Params` class; unknown keys are rejected |
-| `seed` | int | `null` | Seed for the model's random generator |
+| `seed` | int | `null` | Experiment seed. It keys every assignment (with the participant id) and seeds training; `null` draws one when the initial model is recorded, and every later version keeps it |
 
 Treatment labels, the covariate dimension and the seed are derived from the
 rest of the config. The keys `treatment_labels`, `treatments`, `D` and `seed`

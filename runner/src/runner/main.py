@@ -176,12 +176,13 @@ def get_treatment(participant_id: str, request: Request) -> TreatmentResponse:
 def submit_response(request: SubmitResponseRequest, raw: Request) -> None:
     """Record a participant's response; the server stamps ``response_time``.
 
-    Returns 422 for a null response, 404 for a participant without a
-    treatment and 409 if a response was already recorded.
+    Returns 422 for an invalid response (null, or not valid for the model or
+    the ``outcome`` config), 404 for a participant without a treatment and
+    409 if a response was already recorded.
     """
     orch = _orchestrator(raw)
     try:
-        orch.db.record_response(request.participant_id, request.response)
+        orch.record_response(request.participant_id, request.response)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=exc.args[0]) from exc
     except ResponseAlreadyRecordedError as exc:

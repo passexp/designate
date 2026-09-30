@@ -68,6 +68,10 @@ class TestParticipantData:
             "response",
             "created_at",
             "response_time",
+            "processed_data",
+            "assignment_probs",
+            "model_version",
+            "trained_version",
         ]
         assert len(df) == 2
         assert df["response"].tolist() == [1.0, 0.0]
