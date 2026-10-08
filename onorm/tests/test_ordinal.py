@@ -100,7 +100,7 @@ def test_ordinal_non_ndarray_raises():
     """Test that non-ndarray input raises TypeError."""
     encoder = OrdinalEncoder(n_categories=3)
     with pytest.raises(TypeError, match="Expected numpy ndarray"):
-        encoder.transform([1.0])  # type: ignore[arg-type]
+        encoder.transform([1.0])  # ty: ignore[invalid-argument-type]  (tested)
 
 
 def test_ordinal_rounds_to_nearest_int():
@@ -181,7 +181,7 @@ def test_ordinal_serialization_structure():
     encoder = OrdinalEncoder(n_categories=6, scale=True)
     data = encoder.to_dict()
 
-    assert data["version"] == "1.0"
+    assert data["version"] == "2"
     assert data["class"] == "OrdinalEncoder"
     assert data["config"]["n_categories"] == 6
     assert data["config"]["scale"] is True

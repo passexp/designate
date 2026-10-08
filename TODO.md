@@ -21,72 +21,17 @@ draw logs degenerate 0/1 propensities that violate IPW positivity — choose a r
 to expected units per model version with a floor for inference resolution) and document the trade-off
 on the model page.
 
-## Fix BWD/Linear TS covariate dimension in the `Experiment` API
-
-`_model_to_config` (`experiment.py:399-412`, `440-455`) sets `D = len(numeric_names)`, counting only
-`Numeric`/`Integer` covariates, but `AssignmentService` passes the full processed feature vector from
-`get_feature_order`, which expands one-hot categoricals into one column per level. Any `Experiment`
-using BWD or Linear TS with a categorical covariate raises `ValueError: matmul: Input operand 1 has a
-mismatch in its core dimension` on the first `assign()`. Use `len(get_feature_order(config))` instead.
-
-## Derive treatment labels and feature dimensions from experiment config
-
-`ModelUpdateService` builds models with `model_cls(**config.model.hyperparameters)`
-(`model_update.py:87`, `124`) and injects nothing else, so YAML configs must repeat
-`treatment_labels` and `D` even though they appear under `treatments` and `covariates`. Omitting them
-is silent for `fixed_probability`, which falls back to `["Control", "Treatment1", "Treatment2"]`.
-`analysis/replay.py:_build_model` already does this injection — lift that logic into the service.
-Until then `docs/guides/configuration.md` documents the duplication as required.
-
-## Give batch update and full retrain independent counters
-
-`MonitorService.check_thresholds` compares one count — responses since the latest checkpoint — to
-both `batch_size` and `retrain_threshold`, and `ModelUpdateService.batch_update` inserts a checkpoint
-(`model_update.py:244`). With the defaults the counter resets at 50 and never reaches 500, so
-automatic full retrains cannot occur. Track retrain eligibility against the last *full retrain*
-rather than the last checkpoint, then remove the warning in
-`docs/reference/environment-variables.md`.
-
-## Decide whether DTS gets a real pairwise API
-
-`DoubleThompsonSamplingModel` takes no `treatment_labels`, so a config-built model has an empty arm
-set; `train` pairs adjacent rows of the training data as synthetic duels (`dts.py:72`); and
-`partial_fit` wants `"A,B"` / `±1` while `batch_update` passes a single label and a raw outcome, so
-every incremental update raises and silently falls back to full retrain. Either add pair-valued
-assignment and duel feedback, or remove DTS from `ModelType`. It is currently documented as
-experimental and unusable.
-
-## Fix or remove the IPW path in `analysis/replay.py`
-
-`run_replication` (`replay.py:196-217`) assigns a counterfactual treatment and then calls
-`partial_fit` with the participant's factual response under that treatment, which is invalid without
-a sharp null or an outcome model. The docs no longer recommend replay output as IPW propensities;
-decide whether to add an explicit potential-outcome model or to scope replay permanently to
-design diagnostics.
-
 ## Implement or delete the unused schema surface
 
-`treatments.structure: factorial` and `continuous` validate but are rejected by `_discrete_labels`
-(`experiment.py:462`); the `balancer` block is validated and never read by any service; and
-`register_model` cannot extend the closed `ModelType` enum, so custom models are not selectable via
-`model.type`. All three are currently marked reserved in `docs/reference/config-schema.md`.
+`treatments.structure: factorial` and `continuous` parse but are rejected when the config is
+loaded (`config/schema.py`, `ExperimentConfig._check`), and the `balancer` and `outcome` blocks are
+validated and never read by any service. Both are currently marked reserved in `docs/reference/config-schema.md`.
 
 ## Add a security boundary to the runner
 
 `runner/src/runner/main.py` adds only `RequestLoggingMiddleware` — no authentication, authorization,
-or rate limiting on any endpoint, including `POST /train` and `GET /schema`. `/health` (line 340)
-checks the database but returns `healthy` with `model_version: null` when no model has loaded.
-`docs/guides/deployment.md` now warns about all of this; the runner should offer at least optional
-API-key auth and a model-readiness check.
-
-## Fix `DATABASE_URL` precedence in the Compose files
-
-`runner/docker-compose.yml` and `analysis/docker-compose.yml` both set `DATABASE_URL` under
-`environment:`, which Compose gives precedence over `env_file: .env`. Users following the managed-
-PostgreSQL instructions set it in `.env` and are silently ignored. Also, `DOLT_PASSWORD` is only
-interpolated into the runner's URL — the `doltgresql` service never requires a password. Move
-`DATABASE_URL` to a default in `.env.example` and configure DoltgreSQL auth when `DOLT_PASSWORD` is
-set.
+or rate limiting on any endpoint, including `POST /train` and `GET /schema`.
+`docs/guides/deployment.md` warns about this; the runner should offer at least optional API-key auth.
 
 ## Restructure the docs site around the experiment lifecycle
 
@@ -164,3 +109,18 @@ examples against a real runner lifecycle, compare endpoint examples with OpenAPI
 environment precedence, and check links, anchors, and primary-paper URLs. Add a claim ledger mapping
 each algorithm claim to its paper, code path, and conformance test — `TestBWDPaperConformance` and
 `TestTsallisInfPaperConformance` are the model for the rest.
+
+## Make assignment concurrency finer than one lock
+
+`AssignmentService.assign` (`designate/src/designate/services/assignment.py`) holds one lock
+around the duplicate check, the feature-graph update, the model call and the database write, so
+assignments are serialized and `MAX_WORKERS` adds no assignment throughput. Measure the lock's
+share of latency under the runner, then split it (e.g. a per-participant guard for duplicates plus
+a short critical section for preprocessor and model state) only if it matters.
+
+## Bound the cost of loading an assignment-time model
+
+`AssignmentService._catch_up` re-queries every assigned participant each time a BWD version is
+loaded, to absorb assignments made after it; this is O(assigned units) per refresh. Query only
+rows beyond the version's `n_training_samples` (e.g. an `OFFSET`, or an assignment sequence
+number stored on each row) once experiments are large enough for this to show up.

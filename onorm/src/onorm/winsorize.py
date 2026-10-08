@@ -1,4 +1,3 @@
-import json
 from typing import Any
 
 import numpy as np
@@ -29,8 +28,9 @@ class Winsorizer(Normalizer):
     ----------
     n_dim : int
         Number of dimensions/features to normalize
-    clip_q : tuple of float, default=(0, 1)
-        Lower and upper quantiles for clipping, in range [0, 1].
+    clip_q : tuple of float, default=(0.01, 0.99)
+        Lower and upper quantiles for clipping, in range [0, 1].  ``(0, 1)``
+        clips at the running minimum and maximum, which changes nothing.
         For example, (0.1, 0.9) clips values below the 10th quantile
         and above the 90th quantile.
     max_centroids : int, default=1000
@@ -66,10 +66,15 @@ class Winsorizer(Normalizer):
     - Clipping is applied independently to each feature
     """
 
+    _config_fields = ("n_dim", "clip_q", "max_centroids")
+
     def __init__(
-        self, n_dim: int, clip_q: tuple[float, float] = (0, 1), max_centroids: int = 1000
+        self, n_dim: int, clip_q: tuple[float, float] = (0.01, 0.99), max_centroids: int = 1000
     ) -> None:
-        self.clip_q = clip_q
+        lo, hi = clip_q
+        if not 0.0 <= lo <= hi <= 1.0:
+            raise ValueError(f"clip_q must satisfy 0 <= low <= high <= 1, got {clip_q}")
+        self.clip_q = (float(lo), float(hi))
         self.n_dim = n_dim
         self.max_centroids = max_centroids
         self.reset()
@@ -105,14 +110,11 @@ class Winsorizer(Normalizer):
         """
         self._validate_input(x)
         result = x.copy()
-        for i in range(self.n_dim):
-            if self.digests[i].n_values == 0:
+        lo, hi = self.clip_q
+        for i, digest in enumerate(self.digests):
+            if digest.n_values == 0:
                 continue  # No data yet — return input unchanged
-            result[i] = np.clip(
-                result[i],
-                self.digests[i].quantile(self.clip_q[0]),
-                self.digests[i].quantile(self.clip_q[1]),
-            )
+            result[i] = np.clip(result[i], digest.quantile(lo), digest.quantile(hi))
         return result
 
     def reset(self) -> None:
@@ -125,67 +127,8 @@ class Winsorizer(Normalizer):
             TDigest(max_centroids=self.max_centroids) for _ in range(self.n_dim)
         ]
 
-    def to_dict(self) -> dict[str, Any]:
-        """
-        Serialize the winsorizer state to a dictionary.
+    def _get_state(self) -> dict[str, Any]:
+        return {"digests": [digest.to_dict() for digest in self.digests]}
 
-        Returns
-        -------
-        dict
-            Dictionary with JSON-serializable metadata and TDigest states.
-
-        Notes
-        -----
-        TDigest objects are serialized using their native to_dict() method,
-        which returns a JSON-serializable dictionary containing centroids,
-        min/max values, and max_centroids configuration.
-        """
-        return {
-            "version": "1.0",
-            "class": "Winsorizer",
-            "config": {
-                "n_dim": self.n_dim,
-                "clip_q": list(self.clip_q),
-                "max_centroids": self.max_centroids,
-            },
-            "state": {"digests": [digest.to_dict() for digest in self.digests]},
-        }
-
-    @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "Winsorizer":
-        """
-        Deserialize a winsorizer from a dictionary.
-
-        Parameters
-        ----------
-        data : dict
-            Dictionary created by to_dict().
-
-        Returns
-        -------
-        Winsorizer
-            Deserialized winsorizer instance.
-        """
-        if data.get("class") != "Winsorizer":
-            raise ValueError(f"Cannot deserialize {data.get('class')} as Winsorizer")
-
-        config = data["config"]
-        instance = cls(
-            n_dim=config["n_dim"],
-            clip_q=tuple(config["clip_q"]),
-            max_centroids=config["max_centroids"],
-        )
-
-        state = data["state"]
-        instance.digests = [TDigest.from_dict(digest_dict) for digest_dict in state["digests"]]
-
-        return instance
-
-    def to_json(self) -> str:
-        """Serialize the winsorizer to a JSON string."""
-        return json.dumps(self.to_dict(), indent=2)
-
-    @classmethod
-    def from_json(cls, json_str: str) -> "Winsorizer":
-        """Deserialize a winsorizer from a JSON string."""
-        return cls.from_dict(json.loads(json_str))
+    def _set_state(self, state: dict[str, Any]) -> None:
+        self.digests = [TDigest.from_dict(d) for d in state["digests"]]

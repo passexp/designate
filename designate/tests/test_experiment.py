@@ -3,76 +3,55 @@
 from __future__ import annotations
 
 import pytest
+from designate.models import CovariateModel
+from designate.types import PairAssignment
 
 from designate import (
     BWD,
+    BinaryOutcome,
     Boolean,
     Categorical,
     ContinuousOutcome,
     DiscreteAssignment,
     DiscreteTreatments,
     DoubleThompsonSampling,
-    Encoding,
     Experiment,
+    Feature,
     FixedProbability,
-    Integer,
-    Normalization,
+    LinearThompsonSampling,
     Numeric,
     ThompsonSampling,
     TsallisInf,
+    Vector,
 )
 
 # ── Covariate constructors ──
 
 
 class TestCovariateConstructors:
-    def test_numeric_defaults(self):
-        n = Numeric()
-        assert n.min is None
-        assert n.max is None
-        assert n.normalize == Normalization.STANDARD
-        assert n.required is False
+    def test_constructors_are_the_config_schema(self):
+        from designate.config.schema import CategoricalCovariate, NumericCovariate
 
-    def test_numeric_custom(self):
-        n = Numeric(min=0, max=100, normalize=Normalization.MINMAX, required=True)
-        assert n.min == 0
-        assert n.max == 100
-        assert n.normalize == Normalization.MINMAX
-        assert n.required is True
+        assert Numeric is NumericCovariate
+        assert Categorical is CategoricalCovariate
 
-    def test_numeric_no_normalization(self):
-        n = Numeric(normalize=None)
-        assert n.normalize is None
+    def test_numeric(self):
+        n = Numeric(min=0, max=100, default=5.0)
+        assert (n.min, n.max, n.default) == (0, 100, 5.0)
 
-    def test_integer_defaults(self):
-        i = Integer()
-        assert i.normalize == Normalization.STANDARD
+    def test_categorical_values(self):
+        c = Categorical(values=("A", "B", "C"))
+        assert c.values == ["A", "B", "C"]
+        assert Categorical().values is None
 
-    def test_categorical_defaults(self):
-        c = Categorical()
-        assert c.values is None
-        assert c.encoding == Encoding.ONEHOT
+    def test_vector(self):
+        assert Vector(dim=3).width == 3
+        with pytest.raises(ValueError):
+            Vector(dim=0)
 
-    def test_categorical_with_values(self):
-        c = Categorical(values=("A", "B", "C"), encoding=Encoding.ORDINAL)
-        assert c.values == ("A", "B", "C")
-        assert c.encoding == Encoding.ORDINAL
-
-    def test_categorical_n_features_out_zero_raises(self):
-        with pytest.raises(ValueError, match="n_features_out must be >= 1"):
-            Categorical(encoding=Encoding.HASHING, n_features_out=0)
-
-    def test_categorical_n_features_out_negative_raises(self):
-        with pytest.raises(ValueError, match="n_features_out must be >= 1"):
-            Categorical(encoding=Encoding.HASHING, n_features_out=-1)
-
-    def test_categorical_hashing_valid(self):
-        c = Categorical(encoding=Encoding.HASHING, n_features_out=16)
-        assert c.n_features_out == 16
-
-    def test_boolean_defaults(self):
-        b = Boolean()
-        assert b.required is False
+    def test_old_normalize_argument_is_rejected(self):
+        with pytest.raises(ValueError, match="Extra inputs"):
+            Numeric(normalize="standard")  # ty: ignore[unknown-argument]  (tested)
 
 
 # ── Model constructors ──
@@ -87,7 +66,7 @@ class TestModelConstructors:
     def test_bwd_defaults(self):
         bwd = BWD()
         assert bwd.delta == 0.05
-        assert bwd.q == 0.5
+        assert bwd.q is None
         assert bwd.intercept is True
         assert bwd.phi == 1.0
 
@@ -144,7 +123,7 @@ class TestExperimentThompsonSampling:
             treatments=DiscreteTreatments(labels=("A", "B")),
             covariates={"x": Numeric()},
         )
-        with pytest.raises(KeyError, match="not found"):
+        with pytest.raises(KeyError, match="not been assigned"):
             exp.get_treatment("nonexistent")
 
     def test_submit_outcome(self):
@@ -161,7 +140,7 @@ class TestExperimentThompsonSampling:
             treatments=DiscreteTreatments(labels=("A", "B")),
             covariates={"x": Numeric()},
         )
-        with pytest.raises(KeyError, match="not found"):
+        with pytest.raises(KeyError, match="not been assigned"):
             exp.submit_outcome("nonexistent", 1)
 
     def test_train_and_reload(self):
@@ -204,13 +183,38 @@ class TestExperimentThompsonSampling:
         )
         assert exp.config.experiment.name == "my-experiment"
 
-    def test_binary_outcome_default(self):
+    def test_no_outcome_block_by_default(self):
+        """Any finite number is accepted unless an outcome type is given."""
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("A", "B")),
             covariates={"x": Numeric()},
         )
-        assert exp.config.outcome is not None
-        assert exp.config.outcome.type == "binary"
+        assert exp.config.outcome is None
+        exp.assign("u1", {"x": 1.0})
+        exp.submit_outcome("u1", 0.25)
+
+    def test_binary_outcome_is_enforced(self):
+        exp = Experiment(
+            treatments=DiscreteTreatments(labels=("A", "B")),
+            covariates={"x": Numeric()},
+            outcome=BinaryOutcome(),
+        )
+        exp.assign("u1", {"x": 1.0})
+        with pytest.raises(ValueError, match="0 or 1"):
+            exp.submit_outcome("u1", 0.25)
+
+    def test_double_thompson_sampling_end_to_end(self):
+        exp = Experiment(
+            treatments=DiscreteTreatments(labels=("A", "B", "C")),
+            covariates={"x": Numeric()},
+            model=DoubleThompsonSampling(n_mc=50),
+        )
+        pair = exp.assign("u1", {"x": 1.0})
+        assert isinstance(pair, PairAssignment)
+        with pytest.raises(ValueError, match="DTS response"):
+            exp.submit_outcome("u1", 1)
+        exp.submit_outcome("u1", pair.first)
+        exp.train()
 
     def test_continuous_outcome(self):
         exp = Experiment(
@@ -249,14 +253,35 @@ class TestExperimentBWD:
         assert isinstance(result, DiscreteAssignment)
         assert result.label in ("control", "treatment")
 
-    def test_bwd_infers_dimension(self):
+    def test_bwd_dimension_is_the_feature_width(self):
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("A", "B")),
-            covariates={"x": Numeric(), "y": Numeric(), "cat": Categorical()},
+            covariates={"x": Numeric(), "y": Numeric(), "cat": Categorical(values=("a", "b", "c"))},
             model=BWD(),
         )
-        # D should be 2 (only numeric covariates)
-        assert exp.config.model.hyperparameters["D"] == 2
+        assert "D" not in exp.config.model.hyperparameters
+        model = exp._assignment_svc.model
+        assert isinstance(model, CovariateModel)
+        assert model.D == len(exp._assignment_svc.feature_names) == 5
+
+    @pytest.mark.parametrize("model", [BWD(), LinearThompsonSampling(n_mc=50)])
+    def test_covariate_models_with_categorical_and_boolean(self, model):
+        """Regression: D used to count numeric covariates only, so assign() crashed."""
+        exp = Experiment(
+            treatments=DiscreteTreatments(labels=("A", "B")),
+            covariates={
+                "x": Numeric(),
+                "flag": Boolean(),
+                "cat": Categorical(values=("a", "b", "c")),
+            },
+            model=model,
+            seed=0,
+        )
+        for i in range(6):
+            exp.assign(f"p{i}", {"x": float(i), "flag": i % 2 == 0, "cat": "abc"[i % 3]})
+            exp.submit_outcome(f"p{i}", i % 2)
+        exp.train()
+        exp.assign("p-next", {"x": 1.0, "flag": True, "cat": "a"})
 
     def test_bwd_no_feature_names_in_hyperparams(self):
         exp = Experiment(
@@ -296,69 +321,53 @@ class TestExperimentFixedProbability:
 
 
 class TestConfigGeneration:
-    def test_numeric_normalization_in_config(self):
+    def test_covariates_are_stored_as_given(self):
+        covs = {"x": Numeric(min=0, max=100), "cat": Categorical(values=("a", "b"))}
+        exp = Experiment(treatments=DiscreteTreatments(labels=("A", "B")), covariates=covs)
+        assert exp.config.covariates == covs
+
+    def test_features_and_output(self):
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("A", "B")),
-            covariates={"x": Numeric(normalize=Normalization.MINMAX)},
+            covariates={"x": Numeric(), "y": Numeric(), "flag": Boolean()},
+            features={"xy": Feature(inputs=["x", "y"], steps=["standard"])},
+            output=["xy", "flag"],
         )
-        cov = exp.config.covariates["x"]
-        assert cov.normalization is not None
-        assert cov.normalization.method == "minmax"
+        assert exp.config.output == ["xy", "flag"]
+        assert exp._assignment_svc.feature_names == ["x", "y", "flag"]
 
-    def test_numeric_no_normalization_in_config(self):
+    def test_invalid_graph_rejected_at_construction(self):
+        with pytest.raises(ValueError, match="cycle"):
+            Experiment(
+                treatments=DiscreteTreatments(labels=("A", "B")),
+                covariates={"x": Numeric()},
+                features={"a": Feature(inputs=["b"]), "b": Feature(inputs=["a"])},
+                output="a",
+            )
+
+    def test_seed_goes_to_model_config(self):
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("A", "B")),
-            covariates={"x": Numeric(normalize=None)},
+            covariates={"x": Numeric()},
+            seed=11,
         )
-        cov = exp.config.covariates["x"]
-        assert cov.normalization is None
+        assert exp.config.model.seed == 11
 
-    def test_numeric_validation_in_config(self):
-        from designate.config.schema import NumericValidation
-
+    def test_train_keeps_normalizer_statistics(self):
+        """Regression: Experiment.train() used to reset the feature-graph statistics."""
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("A", "B")),
-            covariates={"x": Numeric(min=0, max=100)},
+            covariates={"x": Numeric()},
+            features={"s": Feature(inputs=["x"], steps=["standard"])},
+            output="s",
+            seed=0,
         )
-        cov = exp.config.covariates["x"]
-        assert isinstance(cov.validation, NumericValidation)
-        assert cov.validation.min == 0
-        assert cov.validation.max == 100
-
-    def test_categorical_encoding_in_config(self):
-        exp = Experiment(
-            treatments=DiscreteTreatments(labels=("A", "B")),
-            covariates={"cat": Categorical(encoding=Encoding.ORDINAL)},
-        )
-        cov = exp.config.covariates["cat"]
-        assert cov.encoding == "ordinal"
-
-    def test_categorical_validation_in_config(self):
-        from designate.config.schema import CategoricalValidation
-
-        exp = Experiment(
-            treatments=DiscreteTreatments(labels=("A", "B")),
-            covariates={"cat": Categorical(values=("a", "b"))},
-        )
-        cov = exp.config.covariates["cat"]
-        assert isinstance(cov.validation, CategoricalValidation)
-        assert cov.validation.allowed_values == ["a", "b"]
-
-    def test_integer_type_in_config(self):
-        exp = Experiment(
-            treatments=DiscreteTreatments(labels=("A", "B")),
-            covariates={"count": Integer(min=0)},
-        )
-        cov = exp.config.covariates["count"]
-        assert cov.type == "integer"
-
-    def test_boolean_type_in_config(self):
-        exp = Experiment(
-            treatments=DiscreteTreatments(labels=("A", "B")),
-            covariates={"flag": Boolean()},
-        )
-        cov = exp.config.covariates["flag"]
-        assert cov.type == "boolean"
+        for i in range(10):
+            exp.assign(f"p{i}", {"x": float(i)})
+            exp.submit_outcome(f"p{i}", i % 2)
+        before = exp._assignment_svc._preprocessor.to_json()
+        exp.train()
+        assert exp._assignment_svc._preprocessor.to_json() == before
 
 
 # ── Notebook helpers ──
@@ -532,3 +541,13 @@ class TestExperimentTsallisInf:
         assert exp.config.model.hyperparameters["outcome_mode"] == "loss"
         assert exp.config.model.hyperparameters["outcome_min"] == 0.0
         assert exp.config.model.hyperparameters["outcome_max"] == 10.0
+
+
+def test_experiment_without_covariates():
+    """Regression: an empty covariate schema crashed at the first assignment."""
+    exp = Experiment(
+        treatments=DiscreteTreatments(labels=["a", "b"]), covariates={}, model=ThompsonSampling()
+    )
+    assert exp.assign("u1", {}).to_label() in {"a", "b"}
+    exp.submit_outcome("u1", 1)
+    exp.train()

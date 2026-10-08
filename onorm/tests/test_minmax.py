@@ -86,15 +86,15 @@ def test_minmax_serialization_to_dict(fitted_scaler):
     assert "state" in data
 
     # Check values
-    assert data["version"] == "1.0"
+    assert data["version"] == "2"
     assert data["class"] == "MinMaxScaler"
     assert data["config"]["n_dim"] == fitted_scaler.n_dim
     assert "min" in data["state"]
     assert "max" in data["state"]
 
     # Check that state arrays are base64 encoded strings
-    assert isinstance(data["state"]["min"], str)
-    assert isinstance(data["state"]["max"], str)
+    assert isinstance(data["state"]["min"]["ndarray"], str)
+    assert isinstance(data["state"]["max"]["ndarray"], str)
 
 
 def test_minmax_serialization_roundtrip(fitted_scaler, sample_data):

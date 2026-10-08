@@ -2,9 +2,10 @@
 
 The `analysis.data` module provides data extraction utilities for connecting to
 designate's database and storage backends, loading participant data, and
-accessing model state. The `analysis.replay` module then takes that data and
-estimates marginal treatment probabilities by replaying the assignment pipeline.
-This page covers the full workflow: connect, load, replay.
+accessing model state. The `analysis.replay` module then re-runs the assignment
+process on that data: exactly, to check that production can be reproduced, or
+with other seeds, to get the design's randomization distribution under the
+sharp null. This page covers the full workflow: connect, load, replay.
 
 ## Connecting
 
@@ -22,11 +23,13 @@ db = connect_db("dolt://designate:secret@localhost:5432/designate")
 # PostgreSQL (typical when connecting to a running experiment)
 db = connect_db("postgresql://designate:secret@localhost:5432/designate")
 
-# SQLite (local files or in-memory)
-db = connect_db("sqlite:///path/to/experiment.db")
+# SQLite: three slashes for a relative path, four for an absolute one
+db = connect_db("sqlite:///experiment.db")           # ./experiment.db
+db = connect_db("sqlite:////data/experiment.db")     # /data/experiment.db
 ```
 
-Returns a `DatabaseBackend` instance.
+Returns a `DatabaseBackend` instance. A database created by an older release of Designate is
+rejected with a `RuntimeError`.
 
 ### Storage
 
@@ -42,7 +45,7 @@ Returns a `FilesystemStorage` instance.
 
 ## Loading Participants
 
-`load_participants` queries the participant table and returns a `ParticipantData`
+`load_participants` queries the assigned participants and returns a `ParticipantData`
 instance sorted by assignment time (`created_at`). This is the primary entry
 point for feeding data to the replay engine.
 
@@ -63,9 +66,15 @@ A structured dataclass carrying covariates, outcomes, and timestamps:
 | `covariates` | `list[dict[str, Any]]` | Raw covariate dicts |
 | `treatments` | `list[str \| None]` | Assigned treatment labels |
 | `responses` | `list[Any]` | Outcomes (`None` if not yet observed) |
-| `created_at` | `list[str \| None]` | Assignment timestamps (ISO 8601 UTC) |
-| `response_time` | `list[str \| None]` | Outcome timestamps (ISO 8601 UTC) |
+| `created_at` | `list[datetime \| None]` | Assignment times (timezone-aware, UTC) |
+| `response_time` | `list[datetime \| None]` | Times the responses were recorded (timezone-aware, UTC) |
+| `processed` | `list[dict[str, float] \| None]` | The logged model input (`processed_data`), keyed by feature name |
+| `assignment_probs` | `list[dict[str, float] \| None]` | The logged assignment probabilities |
+| `model_version` | `list[str \| None]` | The version that assigned the participant |
+| `trained_version` | `list[str \| None]` | The first version that learned from the response |
 | `extra` | `dict[str, list[Any]]` | Additional columns requested via `extra_columns` |
+
+Both timestamps are set by the server when the row is written; clients cannot supply them.
 
 For ad-hoc pandas analysis:
 
@@ -87,71 +96,79 @@ participants = ParticipantData.from_covariates(
 
 ### Extra Columns
 
-For analysis needing additional database columns (`processed_data`,
-`assignment_probs`, `model_version`), pass `extra_columns`:
+For analysis needing other database columns (for example `raw_data` variants a
+custom backend adds), pass `extra_columns`; they land in `participants.extra` and in
+`to_dataframe()`:
 
 ```python
-participants = load_participants(db, extra_columns=["processed_data", "assignment_probs"])
-
-# Access via the extra dict
-participants.extra["processed_data"]  # list of processed covariate dicts
-
-# Or convert to DataFrame (extra columns are included automatically)
-df = participants.to_dataframe()
-df["assignment_probs"]
+participants = load_participants(db, extra_columns=["my_column"])
+participants.extra["my_column"]
 ```
 
-## Loading Model State
+## Model Versions
 
-### Specific or Latest Version
+The database records every model version in the `model_versions` table, and storage holds one model
+blob per version. Each participant row carries two version columns:
 
-`load_model` deserializes a model snapshot from storage.
-
-```python
-from analysis.data import load_model
-
-# Latest version
-model = load_model(storage)
-
-# Specific version
-model = load_model(storage, version="v20260215T120000")
-```
-
-Returns a `BaseModel` instance with the full internal state restored.
+- `model_version` — the version that assigned the participant.
+- `trained_version` — the first version whose training used the participant's response, or `None`
+  if no version has used it yet. Incremental updates consume exactly the responses with no
+  `trained_version`, so each response enters incremental updates once.
 
 ### Listing Versions
 
-`list_versions` returns all available version strings in chronological order.
+`list_versions` returns the `ModelVersion` rows, oldest first:
 
 ```python
 from analysis.data import list_versions
 
-versions = list_versions(storage)
-# ["v20260215T120000", "v20260216T080000", ...]
+for v in list_versions(db):
+    print(v.version, v.version_time, v.kind, v.n_responses)
+# v20260215T120000000000  2026-02-15 12:00:00+00:00  initial      0
+# v20260215T180000000000  2026-02-15 18:00:00+00:00  incremental  50
 ```
 
-## Loading Normalizer State
+| Field | Type | Description |
+|-------|------|-------------|
+| `version` | `str` | Version identifier, also the model blob's storage key |
+| `version_time` | `datetime` | When the version was recorded (UTC) |
+| `kind` | `VersionKind` | `initial` (the prior), `full` (rebuilt from all data) or `incremental` (previous version plus new responses) |
+| `n_responses` | `int` | Total responses the model had learned from |
+| `preprocessor` | `str \| None` | JSON of the feature graph state saved with the version |
 
-`load_normalizer` deserializes normalizer state from storage.
+### Loading a Model
+
+`load_model` reads a version's blob from storage and deserializes it. Which versions exist is read
+from the database.
 
 ```python
-from analysis.data import load_normalizer
+from analysis.data import load_model
 
-normalizer = load_normalizer(storage)
+model = load_model(db, storage)                                 # latest version
+model = load_model(db, storage, version="v20260215T120000000000")
 ```
 
-The return type depends on how normalization was configured for the experiment:
+Returns a `BaseModel` instance with its full internal state restored.
 
-- **Pipeline** — returned when the experiment uses a shared normalizer pipeline
-  across all covariates.
-- **dict[str, Normalizer]** — returned when the experiment uses per-covariate
-  normalizers. Keys are covariate names.
+### Loading the Preprocessor
 
-Pass `version` to load a specific snapshot:
+`load_preprocessor` rebuilds the experiment's feature graph from its config and restores the state
+stored with a version:
 
 ```python
-normalizer = load_normalizer(storage, version="v20260215T120000")
+from analysis.data import load_preprocessor
+from designate.config import load_config
+
+config = load_config("experiment.yaml")
+pre = load_preprocessor(config, db)                              # latest version
+pre = load_preprocessor(config, db, version="v20260215T120000000000")
+
+pre.feature_names                        # model-input column names
+pre.transform({"age": 32, "score": 0.8}) # feature vector, without updating state
 ```
+
+It raises `RuntimeError` if no state was stored with the version, and `ValueError` if the stored
+state belongs to a different feature graph than `config` describes.
 
 ## Logged assignments and factual propensities
 
@@ -172,17 +189,19 @@ probs = participants.extra["assignment_probs"]
 e = [p[t] for p, t in zip(probs, participants.treatments)]   # factual propensity per participant
 ```
 
-For BWD these values are exact. `_compute_tree_probs` reads each node's pre-update state, and only
-nodes on the assignment path advance, so the recorded probability is the true conditional assignment
-probability rather than an approximation. For Thompson Sampling and Linear Thompson Sampling the
-vector is a Monte Carlo estimate over `n_mc` posterior draws, so propensities are quantized to
-multiples of `1/n_mc`; check for zero or near-zero values before inverting them.
+For BWD these values are exact. `compute_treatment_probs` reads each walker's pre-update state, and
+only walkers on the assignment path advance, so the recorded probability is the true conditional
+assignment probability rather than an approximation. For Thompson Sampling, Linear Thompson
+Sampling and Double Thompson Sampling the vector is a Monte Carlo estimate (1000 draws for Thompson
+Sampling, `n_mc` for the others), so propensities are quantized to multiples of the inverse draw
+count; check for zero or near-zero values before inverting them. For Double Thompson Sampling the
+keys are pair labels such as `"A,B"`, matching the stored treatment.
 
 !!! warning "Check positivity before weighting"
 
-    Adaptive models can drive an arm's probability arbitrarily close to zero. `_factual_propensity`
-    in the service layer rejects values outside $(0, 1]$ and returns `None`; your analysis should
-    apply a comparable rule. Inverting a propensity of $10^{-4}$ gives one participant a weight of
+    Adaptive models can drive an arm's probability arbitrarily close to zero. When the model update
+    service reads logged propensities for training, it treats values outside $(0, 1]$ as missing;
+    your analysis should apply a comparable rule. Inverting a propensity of $10^{-4}$ gives one participant a weight of
     10,000 and will dominate any estimate.
 
 ### A worked estimator
@@ -218,158 +237,150 @@ adaptively-weighted constructions of Hadad et al. or Zhan et al. for confidence 
 
 ## What replay is for
 
-Replay re-runs the assignment mechanism under fresh random draws and, optionally, permuted arrival
-orders. It answers questions about the **design**:
+Replay re-runs the assignment process over the recorded participants, in the order they
+arrived. It reuses what production logged: each participant's model input
+(`processed_data`), the version that assigned them and the version that first learned from
+their response. Two things make this reproducible:
 
-- How much does a participant's assignment probability depend on when they arrived?
-- How much covariate imbalance would BWD have produced across orderings?
-- How would a different configuration have behaved on this covariate stream?
+- **Keyed randomness.** Every assignment draws from a generator keyed by
+  `(experiment seed, participant_id)`, so it depends only on the model version's state, the
+  covariates and the participant — not on restarts, reloads or which process served it. The
+  experiment seed is stored in every model blob (`experiment_seed(db, storage)`).
+- **The logged update schedule.** `Schedule.from_db` reads which responses each version
+  learned from (`trained_version`), so the simulation rebuilds every version exactly as the
+  update service did.
 
-!!! danger "Do not use replay output as propensities for IPW"
+Replay has two uses:
 
-    Earlier versions of this page recommended replay's marginal probabilities as the weights for IPW.
-    That guidance was wrong and has been removed.
+- **Exact replication** (`replicate`): with the production seed, nothing differs from
+  production, so every simulated treatment and probability must equal the logged one. Use
+  it to audit an experiment.
+- **The randomization distribution under the sharp null** (`replay`): the same simulation
+  with other seeds. Responses are held fixed — each participant's logged response is reused
+  whatever treatment the simulation assigns, which is exactly the sharp null
+  $Y_i(a) = Y_i$ for all $a$. Evaluate a test statistic on each replication for
+  randomization inference, or read the marginal assignment probabilities of the design.
 
-    Within a replication, `run_replication` samples a **counterfactual** treatment
-    (`model.assign_treatment(...)`) and then feeds the participant's **factual** observed response to
-    `partial_fit` under that counterfactual treatment. The model is therefore updated with an
-    outcome that was never observed under the arm it is being attributed to. Doing this is only
-    justified under a sharp null ($Y_i(a) = Y_i$ for all $a$) or an explicit potential-outcome model,
-    and Designate assumes neither.
+!!! danger "Replay probabilities are not IPW propensities"
 
-    The averaged `marginal_probs` are consequently not the propensities any adaptive-inference result
-    is stated for. Hadad et al. and Zhan et al. both condition on the realized history; averaging
-    over counterfactual histories targets a different quantity, and one whose relationship to
-    $E[Y(a)]$ is undefined without further assumptions.
+    The marginal probabilities from `replay` average over counterfactual histories
+    generated under the sharp null. Adaptive-inference results (Hadad et al., Zhan et al.)
+    condition on the realized history; use the logged `assignment_probs` for weighting.
 
-    Use the logged `assignment_probs` described above instead.
+Double Thompson Sampling logs the winner of the pair actually shown, which means nothing for a
+different pair, so it supports exact replication only: `replay` raises `ValueError` as soon as a
+simulated pair differs from the logged one for a participant whose response is learned from.
 
-The workflow for loading data and running replications:
+## Exact Replication
 
 ```python
-from analysis.data import connect_db, load_participants
-from analysis.replay import replay
+from analysis.data import connect_db, connect_storage, load_participants
+from analysis.replay import Schedule, replicate
 from designate.config import load_config
+from designate.services import experiment_seed
 
 db = connect_db("postgresql://...")
+storage = connect_storage("/data/model_storage")
 config = load_config("experiment.yaml")
-participants = load_participants(db)
 
-result = replay(config, participants, n_replications=1000)
+data = load_participants(db)
+schedule = Schedule.from_db(db, data)
+report = replicate(config, data, schedule, seed=experiment_seed(db, storage))
+
+report.ok                       # True if every treatment and probability was reproduced
+report.treatment_mismatches     # participant indices whose treatment differs
+report.probability_mismatches   # ... whose logged probabilities differ (rtol=1e-9)
 ```
 
-## Update Semantics and Replay
+A mismatch means production did something the simulation does not: a config that differs from
+the one the experiment ran with, a custom model whose training is not deterministic given its
+seed, or rows edited in the database.
 
-The replay engine handles different model types automatically based on their
-[update semantics](../../development/custom-models.md#update-semantics):
-
-- **Assignment-time models** (BWD) update state during each assignment call.
-  Shuffling arrival order produces different walk states, which is exactly
-  what's needed to integrate out order dependence.
-- **Outcome-time models** (Thompson Sampling, Tsallis-INF, Linear Thompson Sampling) receive outcome
-  feedback after each assignment within the replication ("immediate outcome"
-  model). Note that the response fed back is the participant's factual response paired with a
-  counterfactual treatment — see the warning above. It also assumes outcomes arrive immediately,
-  which no real experiment with delayed feedback satisfies.
-- **Static models** (Fixed Probability) never update. Probabilities are constant
-  across all orderings.
-
-You don't need to configure this — the engine reads `update_semantics` from
-the model automatically.
-
-## Single Replication
-
-`run_replication` runs one full assignment sequence through the production
-pipeline: preprocess → normalize → compute probabilities → assign. For
-outcome-time models, it also feeds each participant's response to the model
-after assignment.
+## Sharp-Null Randomization Distribution
 
 ```python
-from analysis.data import ParticipantData
-from analysis.replay import run_replication
-from designate.config import load_config
+import numpy as np
+from analysis.replay import Schedule, replay
 
-config = load_config("experiment.yaml")
-participants = ParticipantData.from_covariates(
-    [{"age": 32, "score": 0.8}, {"age": 45, "score": 0.6}],
-    responses=[1.0, 0.0],
-)
+def difference_in_means(result, data):
+    y = np.array(data.responses, dtype=float)
+    treated = np.array([a == "treatment" for a in result.assignments])
+    responded = ~np.isnan(y)
+    return y[treated & responded].mean() - y[~treated & responded].mean()
 
-result = run_replication(config, participants, seed=42)
-```
-
-### Parameters
-
-| Parameter | Type | Default | Description |
-|-----------|------|---------|-------------|
-| `config` | `ExperimentConfig` | — | Experiment configuration |
-| `participants` | `ParticipantData` | — | Structured participant data (covariates + responses) |
-| `seed` | `int` | `42` | Random seed for the model |
-| `order` | `list[int] \| None` | `None` | Processing order as participant indices. `None` uses original order `[0, 1, ..., n-1]` |
-
-### `ReplicationResult`
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `order` | `list[int]` | Participant indices in the processing order used |
-| `probs` | `ndarray` | Treatment probabilities at the moment of assignment, shape `(n_participants, n_treatments)`. Rows are in original participant order |
-| `assignments` | `list[str]` | Treatment label assigned to each participant, in original order |
-| `treatment_labels` | `list[str]` | Ordered treatment label names corresponding to columns of `probs` |
-
-## Monte Carlo Replay
-
-`replay` runs many replications, accumulating only marginal probabilities in
-O(n_participants × n_treatments) memory regardless of how many replications
-you run.
-
-```python
-from analysis.data import load_participants
-from analysis.replay import replay
-
-participants = load_participants(db)
 result = replay(
-    config=config,
-    participants=participants,
+    config,
+    data,
+    Schedule.from_db(db, data),
     n_replications=1000,
-    shuffle=True,
     seed=42,
+    statistic=difference_in_means,
 )
 
-print(result.treatment_labels)
-# ["control", "treatment"]
-
-print(result.marginal_probs.shape)
-# (n_participants, n_treatments)
+observed = difference_in_means(replicate(config, data, schedule, seed=...).result, data)
+p_value = np.mean(np.abs(result.statistics) >= abs(observed))
 ```
+
+Replication *r* uses seed `seed + r + 1`; participants, their order, their responses and the
+update schedule stay fixed. Memory is O(n_participants × n_labels) plus one float per
+replication for the statistic.
 
 ### Parameters
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `config` | `ExperimentConfig` | — | Experiment configuration |
-| `participants` | `ParticipantData` | — | Structured participant data |
-| `n_replications` | `int` | `1000` | Number of Monte Carlo replications |
-| `seed` | `int` | `42` | Master random seed for reproducibility |
-| `shuffle` | `bool` | `True` | Permute participant order each replication. `False` keeps original order and varies only the model seed |
-| `n_jobs` | `int` | `1` | Parallel workers. `1` runs sequentially; `> 1` uses `ProcessPoolExecutor` |
+| `data` | `ParticipantData` | — | Participants in assignment order |
+| `schedule` | `Schedule` | — | `Schedule.from_db(db, data)`, or `Schedule.from_updates(config, data)` for data without a logged schedule |
+| `n_replications` | `int` | `1000` | Number of replications |
+| `seed` | `int` | `42` | Base seed; replication *r* uses `seed + r + 1` |
+| `statistic` | `Callable[[ReplicationResult, ParticipantData], float] \| None` | `None` | Evaluated on each replication; must be picklable when `n_jobs > 1` |
+| `n_jobs` | `int` | `1` | Worker processes. `1` runs sequentially; `> 1` uses `ProcessPoolExecutor` |
+
+Custom models registered in the calling process are also available to parallel
+replay workers: replay serializes the selected model class with cloudpickle and
+registers it when each worker starts. This includes classes defined in a notebook.
+Any external libraries used by a custom model must also be installed in the
+worker environment. The `statistic` callable must still be picklable when
+`n_jobs > 1`.
 
 ### `ReplayResult`
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `treatment_labels` | `list[str]` | Ordered treatment label names corresponding to columns of `marginal_probs` |
-| `marginal_probs` | `ndarray` | Mean treatment probabilities averaged over replications, shape `(n_participants, n_treatments)` |
-| `assignment_counts` | `ndarray` | Number of times each treatment was assigned per participant, shape `(n_participants, n_treatments)` |
-| `n_replications` | `int` | Total replications executed |
+| `treatment_labels` | `list[str]` | Labels for the columns: arm labels, or every `"A,B"` pair for Double Thompson Sampling |
+| `marginal_probs` | `ndarray` | Mean assignment probabilities over replications, shape `(n_participants, n_labels)` |
+| `assignment_counts` | `ndarray` | Times each label was assigned per participant |
+| `n_replications` | `int` | Replications executed |
+| `statistics` | `ndarray` | The statistic per replication (empty without one) |
 
-### Shuffle Modes
+## Single Simulation and Synthetic Data
 
-- **`shuffle=True`** (default): varies both participant order and model seed
-  each replication. Produces order-averaged marginal probabilities, for
-  characterizing how order-sensitive the design is. Not propensities for IPW.
-- **`shuffle=False`**: fixed original order, varies only the model seed.
-  Useful for analyzing the assignment mechanism itself (e.g., how BWD
-  probabilities evolve along a fixed sequence).
+`simulate(config, data, schedule, seed=...)` runs one replication and returns a
+`ReplicationResult` (`probs`, `assignments`, `treatment_labels`, rows in participant order).
+
+For data that was never served — a planned covariate stream, say — build `ParticipantData`
+with `from_covariates`. Nothing was logged, so replay fits a fresh preprocessor on the raw
+covariates, and `Schedule.from_updates(config, data)` applies the config's `updates` rule as if
+every response arrived right after its assignment:
+
+```python
+from analysis.data import ParticipantData
+from analysis.replay import Schedule, simulate
+
+data = ParticipantData.from_covariates(
+    [{"age": 32, "score": 0.8}, {"age": 45, "score": 0.6}],
+    responses=[1.0, 0.0],
+)
+result = simulate(config, data, Schedule.from_updates(config, data), seed=0)
+```
+
+How each base type is simulated follows production:
+
+- **Static models** (Fixed Probability) never change.
+- **Assignment-time models** (BWD) learn from every assignment, in order.
+- **Outcome models** are rebuilt at each full version from every response it used and
+  updated at each incremental version with the responses it consumed, in assignment order.
 
 ## Visualization Example
 
@@ -378,7 +389,7 @@ Plot per-participant marginal probabilities with matplotlib:
 ```python
 import matplotlib.pyplot as plt
 
-result = replay(config, participants, n_replications=1000)
+result = replay(config, data, schedule, n_replications=1000)
 
 fig, ax = plt.subplots()
 for t, label in enumerate(result.treatment_labels):
@@ -387,7 +398,7 @@ for t, label in enumerate(result.treatment_labels):
 ax.set_xlabel("Participant index")
 ax.set_ylabel("Marginal probability")
 ax.legend()
-ax.set_title("Order-averaged assignment probabilities (1000 replications)")
+ax.set_title("Marginal assignment probabilities under the sharp null (1000 replications)")
 plt.show()
 ```
 

@@ -1,640 +1,573 @@
 # Custom Models
 
-Custom assignment models are built by composing mixins. You write the core ML logic; mixins handle serialization and exploration policy.
+A model maps a processed covariate vector to treatment probabilities, learns
+at the point in time its base type fixes, and serializes its learned state to
+JSON. A custom model is a subclass of one of the base types in
+`designate.models`, registered under a name with `register_model`; configs then
+select it with `model.type: <name>`.
 
-## Mixins
+Source files:
 
-| Mixin | What it provides | What you implement |
-|-------|------------------|--------------------|
-| `EpsGreedyMixin` | `compute_treatment_probs` (epsilon-greedy exploration) | `score_treatments(covariates) → dict[str, float]`, `self.epsilon` |
-| `BootstrapTSMixin` | `compute_treatment_probs`, `partial_fit`, `train` (Bootstrap Thompson Sampling) | `score_replica(covariates, idx)`, `update_replica(idx, covariates, treatment, response, weight)`, `init_replicas()` |
-| `JoblibMixin` | `to_dict` / `from_dict` (joblib serialization) | `get_config() → dict`, `_joblib_state_attributes` class var |
+- `designate/src/designate/models/base.py` — base types, `ModelParams`, `ModelMetadata`
+- `designate/src/designate/models/mixins.py` — `EpsGreedyMixin`, `BootstrapTSMixin`, `JoblibMixin`
+- `designate/src/designate/models/registry.py` — `ModelType`, `register_model`, `build_model`, `model_from_dict`
+- `designate/src/designate/models/serialization.py` — `serialize_model` / `deserialize_model`
+- `designate/src/designate/types.py` — `Observation`, assignment result types
 
-You can use one or combine them. Combine via multiple inheritance with `BaseModel` always last:
+For choosing between the built-in models, see
+[Choosing a Model](../guides/models/index.md).
 
-```python
-class MyModel(JoblibMixin, EpsGreedyMixin, BaseModel):
-    ...
+## Choose a Base Type
+
+Every model subclasses exactly one of these. The base type decides what
+`ModelUpdateService` feeds the model and what the [replay
+engine](../guides/analysis/data-and-replay.md) does with it.
+
+| Base type | State changes | You implement | Full rebuild (`train`) | Incremental update |
+|-----------|---------------|---------------|------------------------|--------------------|
+| `StaticModel` | Never | `_reset`, `compute_treatment_probs` | Fresh model at its prior | Keeps the current version |
+| `AssignmentTimeModel` | Inside `assign_treatment` | `_reset`, `compute_treatment_probs`, `assign_treatment`, `absorb(observations)` | Inherited `replay`: `_reset`, then `absorb` over every assigned participant, in assignment order | Falls back to a full rebuild |
+| `OutcomeModel` | When outcomes are observed, in batch | `_reset`, `compute_treatment_probs`, `train(observations)` | `train` over every responded participant, in assignment order | Falls back to a full rebuild |
+| `IncrementalModel` (an `OutcomeModel`) | One outcome at a time | `_reset`, `compute_treatment_probs`, `_update(observation)` | Inherited `train`: `_reset`, then `partial_fit` per observation | `partial_fit` for each response not yet used by any version |
+
+Add the `CovariateModel` mixin (listed before the base type) when the model
+reads the covariate vector and needs its dimension: the constructor then takes
+a keyword-only `D`, stored as `self.D`, which `build_model` fills in from the
+feature graph's output width.
+
+A model that is neither a `StaticModel`, an `AssignmentTimeModel` nor an
+`OutcomeModel` makes `ModelUpdateService.train` raise `TypeError`. The replay
+engine (`analysis.replay`) rebuilds versions with the same functions as the
+update service (`designate.services.rebuild` and `fold`), so every base type
+can be replayed.
+
+## The Model Contract
+
+### Construction
+
+```text
+Model(treatment_labels, *, seed=None, **params)          # BaseModel
+Model(treatment_labels, *, D, seed=None, **params)       # with CovariateModel
 ```
 
-## Example: Random Forest with Epsilon-Greedy
+`BaseModel.__init__` copies and checks the labels (non-empty, unique), stores
+`seed`, validates `params` against the class's `Params`, creates
+`self._rng = numpy.random.default_rng(seed)`, a fresh `self.metadata`
+(`ModelMetadata(trained_at, n_training_samples)`) and
+`self.last_assignment_probs = None`, and finally calls `self._reset()`.
+Subclasses do not override `__init__`; everything a model needs is available
+in `_reset` as `self.treatment_labels`, `self.params`, `self._rng` and (with
+`CovariateModel`) `self.D`.
 
-This model predicts the expected outcome under each treatment using a random forest, then applies epsilon-greedy exploration.
+### Hyperparameters
 
-```python
-from typing import Any, ClassVar
+Hyperparameters are a nested pydantic class named `Params` that subclasses
+`ModelParams` (unknown keys rejected, instances frozen). The values in
+`model.hyperparameters` are validated against it when the config is loaded,
+and `self.params` holds the validated instance. Fields must be
+JSON-serializable, because `to_dict` stores `params.model_dump(mode="json")`.
 
-import numpy as np
-from sklearn.ensemble import RandomForestRegressor
+The names `treatment_labels`, `treatments`, `D` and `seed` are rejected in
+`model.hyperparameters`: labels come from `treatments`, `D` from the feature
+graph and the seed from `model.seed`. Do not declare them as `Params` fields.
 
-from designate.models import register_model
-from designate.models.base import BaseModel
-from designate.models.mixins import EpsGreedyMixin, JoblibMixin
+### Methods
 
+| Method | Contract |
+|--------|----------|
+| `_reset()` | Set learned state to the prior. Called by `__init__` and by `IncrementalModel.train`. |
+| `compute_treatment_probs(x) → dict[str, float]` | Probabilities for one participant, keyed by assignment label. Pure query (see [Mutation Contracts](#mutation-contracts)). |
+| `assign_treatment(x) → AssignmentResult` | Default: sample from `compute_treatment_probs` with `self._rng`, store the probabilities in `last_assignment_probs`, return `result_type.from_label(label)`. `AssignmentTimeModel` subclasses must override it. |
+| `_update(observation)` | `IncrementalModel` only: fold one observation into the state. `partial_fit` wraps it, rejects `response is None` and increments `metadata.n_training_samples`. |
+| `train(observations)` | `OutcomeModel` only: reset to the prior and learn from the given observations. |
+| `absorb(observations)` | `AssignmentTimeModel` only: advance the state by recorded assignments, in order, as if they had been made live, and add `len(observations)` to `metadata.n_training_samples`. The inherited `replay(observations)` is `_reset()`, fresh metadata, then `absorb`. |
+| `assignment_labels() → list[str]` | Every key `compute_treatment_probs` can return. Default: `treatment_labels`. Override it when assignments are not single arms (Double Thompson Sampling returns every `"A,B"` pair); the replay engine uses it for its probability columns. |
+| `_get_state() → dict` / `_set_state(state)` | Learned state as JSON-compatible data, and its inverse. The defaults store nothing, which is correct only for models whose whole state is rebuilt by `_reset`. |
 
-class RFEpsGreedy(JoblibMixin, EpsGreedyMixin, BaseModel):
-    """Random-forest model with epsilon-greedy exploration.
+`x` is the processed covariate vector: a 1-D `numpy.ndarray` of shape `(D,)`
+in the order of `AssignmentService.feature_names`. Models never see raw
+covariates or feature names.
 
-    Predicts the expected outcome under each treatment, then
-    assigns the best treatment with probability 1-epsilon and
-    a random treatment with probability epsilon.
-    """
+`self._label_index(label)` returns a label's position in `treatment_labels`
+and raises `ValueError` for an unknown label.
+`designate.models.validate_probabilities(probs)` raises unless the values lie
+in `[0, 1]` and sum to 1 within 0.01; the assignment path does not call it.
 
-    # Attributes that need joblib serialization (sklearn can't go to JSON)
-    _joblib_state_attributes: ClassVar[tuple[str, ...]] = ("_model",)
+### Observations
 
-    def __init__(
-        self,
-        treatment_labels: list[str] | None = None,
-        epsilon: float = 0.1,
-        n_estimators: int = 100,
-        seed: int | None = None,
-    ):
-        super().__init__()
-        self.epsilon = epsilon
-        self._n_estimators = n_estimators
-        self._seed = seed
-        self._treatment_labels = list(treatment_labels or [])
-        self.metadata.treatment_labels = self._treatment_labels
-        self._model = RandomForestRegressor(
-            n_estimators=n_estimators, random_state=seed
-        )
+Updates receive `designate.types.Observation` instances:
 
-    def train(self, covariates, treatments, responses=None, **kwargs):
-        """Train on historical data with treatment indicators as features."""
-        if responses is None:
-            raise ValueError("RFEpsGreedy requires response data")
+| Field | Content |
+|-------|---------|
+| `covariates` | The processed vector stored in `processed_data` at assignment time |
+| `treatment` | The stored treatment label |
+| `response` | The recorded response, or `None` (assignment-time replay of unresponded participants) |
+| `propensity` | The logged probability of `treatment` from `assignment_probs`, or `None` if it was not recorded or lies outside `(0, 1]` |
 
-        n = len(treatments)
-        feature_names = sorted(covariates.keys())
-        K = len(self._treatment_labels)
+## Example: Epsilon-Greedy Running Means
 
-        # Build feature matrix: covariates + one-hot treatment indicators
-        X = np.zeros((n, len(feature_names) + K))
-        for j, name in enumerate(feature_names):
-            X[:, j] = covariates[name]
-        for i, t in enumerate(treatments):
-            col = self._treatment_labels.index(t)
-            X[i, len(feature_names) + col] = 1.0
-
-        self._model.fit(X, responses)
-        self._is_trained = True
-        self.metadata.n_training_samples = n
-
-    def score_treatments(self, processed_covariates: dict[str, Any]) -> dict[str, float]:
-        """Predict expected outcome under each treatment."""
-        feature_names = sorted(processed_covariates.keys())
-        K = len(self._treatment_labels)
-        base = [processed_covariates[name] for name in feature_names]
-
-        scores = {}
-        for idx, t in enumerate(self._treatment_labels):
-            row = base + [0.0] * K
-            row[len(feature_names) + idx] = 1.0
-            scores[t] = float(self._model.predict([row])[0])
-        return scores
-
-    def get_config(self) -> dict[str, Any]:
-        """JSON-serializable constructor kwargs."""
-        return {
-            "treatment_labels": self._treatment_labels,
-            "epsilon": self.epsilon,
-            "n_estimators": self._n_estimators,
-            "seed": self._seed,
-        }
-
-
-# Register so it can be used in config files and deserialized from storage
-register_model("rf_eps_greedy", RFEpsGreedy)  # type: ignore[arg-type]
-```
-
-### What you get for free
-
-- **Exploration**: `EpsGreedyMixin` wraps your `score_treatments` into a valid `compute_treatment_probs` — no manual probability bookkeeping.
-- **Serialization**: `JoblibMixin` handles `to_dict` / `from_dict` using joblib for the sklearn model and JSON for config — no manual base64 encoding.
-- **Assignment**: `BaseModel.assign_treatment` samples from the probability distribution.
-- **Envelope support**: `serialize_model` / `deserialize_model` work automatically once registered.
-
-### What you implement
-
-| Method / attribute | Purpose |
-|--------------------|---------|
-| `_joblib_state_attributes` | Tuple of attribute names that need binary serialization (e.g. `("_model",)`) |
-| `__init__` | Set `self.epsilon`, call `super().__init__()`, store hyperparameters |
-| `train` | Fit the underlying model on historical data |
-| `score_treatments` | Return `dict[str, float]` of predicted outcomes per treatment (higher = better) |
-| `get_config` | Return JSON dict of constructor kwargs for skeleton reconstruction |
-
-If your model updates state inside `assign_treatment()` rather than `partial_fit()`, set `update_semantics = UpdateSemantics.ASSIGNMENT_TIME`. If it never updates, set `STATIC`. The default `OUTCOME_TIME` is correct for models that learn from responses via `partial_fit()`.
-
-Regardless of update semantics, `compute_treatment_probs` must remain a **pure query** — it must not mutate learned parameters or counters. State changes should only happen in `assign_treatment` (for `ASSIGNMENT_TIME` models) or `partial_fit` (for `OUTCOME_TIME` models). See [Update Semantics](#update-semantics) and [Mutation Contracts](#mutation-contracts) for details.
-
-## Example: Beta-Bernoulli with Bootstrap Thompson Sampling
-
-This model maintains *B* bootstrap replicas of Beta posteriors per arm. Each replica receives Gamma-reweighted updates, creating diversity without storing historical data. The mixin handles exploration, online updates, and batch training.
+An `IncrementalModel` that tracks the mean response of each arm and exploits
+the best one with probability `1 - epsilon`. `EpsGreedyMixin` supplies
+`compute_treatment_probs`; the model supplies `score_treatments`.
 
 ```python
 from typing import Any
 
+from designate.models import EpsGreedyMixin, EpsGreedyParams, IncrementalModel
+from designate.types import Covariates, Observation
+
+
+class RunningMeans(EpsGreedyMixin, IncrementalModel):
+    """Epsilon-greedy over each arm's running mean response."""
+
+    class Params(EpsGreedyParams):  # inherits epsilon (default 0.1)
+        prior_mean: float = 0.0
+
+    params: Params
+
+    def _reset(self) -> None:
+        self.n = {t: 0 for t in self.treatment_labels}
+        self.mean = {t: self.params.prior_mean for t in self.treatment_labels}
+
+    def _update(self, observation: Observation) -> None:
+        t = self.treatment_labels[self._label_index(observation.treatment)]
+        self.n[t] += 1
+        self.mean[t] += (float(observation.response) - self.mean[t]) / self.n[t]
+
+    def score_treatments(self, processed_covariates: Covariates) -> dict[str, float]:
+        return dict(self.mean)
+
+    def _get_state(self) -> dict[str, Any]:
+        return {"n": self.n, "mean": self.mean}
+
+    def _set_state(self, state: dict[str, Any]) -> None:
+        self.n = dict(state["n"])
+        self.mean = dict(state["mean"])
+```
+
+Driving it directly:
+
+```python
 import numpy as np
 
-from designate.models import register_model
-from designate.models.base import BaseModel
-from designate.models.mixins import BootstrapTSMixin
-from designate.models.rng import restore_rng_state, serialize_rng_state
+model = RunningMeans(["control", "treatment"], seed=1, epsilon=0.2)
+x = np.empty(0)  # this model ignores covariates
+for response in (1.0, 0.0, 1.0):
+    model.partial_fit(Observation(covariates=x, treatment="treatment", response=response))
 
-
-class BootstrapBeta(BootstrapTSMixin, BaseModel):
-    """Beta-Bernoulli model with Bootstrap Thompson Sampling."""
-
-    def __init__(
-        self,
-        treatment_labels: list[str] | None = None,
-        n_replicas: int = 100,
-        prior_alpha: float = 1.0,
-        prior_beta: float = 1.0,
-        outcome_min: float = 0.0,
-        outcome_max: float = 1.0,
-        seed: int | None = None,
-    ):
-        super().__init__()
-        self.treatment_labels = list(treatment_labels or [])
-        self.n_replicas = n_replicas
-        self.prior_alpha = prior_alpha
-        self.prior_beta = prior_beta
-        self.outcome_min = outcome_min
-        self.outcome_max = outcome_max
-        self.seed = seed
-        self._rng = np.random.default_rng(seed)
-        self.metadata.treatment_labels = self.treatment_labels
-        self._alphas: list[dict[str, float]] = []
-        self._betas: list[dict[str, float]] = []
-        self.init_replicas()
-
-    def init_replicas(self) -> None:
-        self._alphas = [
-            {t: self.prior_alpha for t in self.treatment_labels}
-            for _ in range(self.n_replicas)
-        ]
-        self._betas = [
-            {t: self.prior_beta for t in self.treatment_labels}
-            for _ in range(self.n_replicas)
-        ]
-
-    def score_replica(
-        self, processed_covariates: dict[str, Any], replica_idx: int
-    ) -> dict[str, float]:
-        a = self._alphas[replica_idx]
-        b = self._betas[replica_idx]
-        return {t: a[t] / (a[t] + b[t]) for t in self.treatment_labels}
-
-    def update_replica(
-        self, replica_idx: int, covariates: dict[str, Any],
-        treatment: str, response: Any, weight: float,
-    ) -> None:
-        r = (float(response) - self.outcome_min) / (self.outcome_max - self.outcome_min)
-        r = max(0.0, min(1.0, r))
-        self._alphas[replica_idx][treatment] += weight * r
-        self._betas[replica_idx][treatment] += weight * (1.0 - r)
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "version": "1.0",
-            "class": "BootstrapBeta",
-            "config": {
-                "treatment_labels": self.treatment_labels,
-                "n_replicas": self.n_replicas,
-                "prior_alpha": self.prior_alpha,
-                "prior_beta": self.prior_beta,
-                "outcome_min": self.outcome_min,
-                "outcome_max": self.outcome_max,
-                "seed": self.seed,
-            },
-            "state": {
-                "alphas": self._alphas,
-                "betas": self._betas,
-                "is_trained": self._is_trained,
-                "n_training_samples": self.metadata.n_training_samples,
-                "rng_state": serialize_rng_state(self._rng),
-            },
-        }
-
-    @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "BootstrapBeta":
-        instance = cls(**data["config"])
-        state = data["state"]
-        instance._alphas = state["alphas"]
-        instance._betas = state["betas"]
-        instance._is_trained = state["is_trained"]
-        instance.metadata.n_training_samples = state["n_training_samples"]
-        if "rng_state" in state:
-            restore_rng_state(instance._rng, state["rng_state"])
-        return instance
-
-
-register_model("bootstrap_beta", BootstrapBeta)  # type: ignore[arg-type]
+print(model.compute_treatment_probs(x))
+# {'control': 0.1, 'treatment': 0.9}
+print(model.assign_treatment(x).to_label(), model.last_assignment_probs)
 ```
 
-### What you get for free
-
-- **Exploration**: `BootstrapTSMixin` generates Gamma-reweighted replicas and computes assignment probabilities from replica wins.
-- **Online updates**: `partial_fit` works immediately — no need to store history or retrain.
-- **Batch training**: `train` resets replicas and replays observations through `partial_fit`.
-- **Assignment**: `BaseModel.assign_treatment` samples from the probability distribution.
-- **Constant memory**: Each replica holds only sufficient statistics (alpha, beta per arm), not historical data.
-
-### What you implement
-
-| Method / attribute | Purpose |
-|--------------------|---------|
-| `__init__` | Set `self.n_replicas`, `self._rng`, call `super().__init__()`, store hyperparameters |
-| `init_replicas` | Allocate or reset all replica state to priors |
-| `score_replica` | Return `dict[str, float]` of point estimates from a single replica (higher = better) |
-| `update_replica` | Update one replica's sufficient statistics with a weighted observation |
-| `to_dict` / `from_dict` | Serialize and restore replica state (JSON-serializable by design) |
-
-## How the Mixins Work
-
-### EpsGreedyMixin
-
-Given your `score_treatments` output, `compute_treatment_probs` returns:
-
-- **Best treatment**: probability `(1 - epsilon) + epsilon / K`
-- **All other treatments**: probability `epsilon / K`
-
-where K is the number of treatments. When `epsilon=0` the policy is purely greedy; when `epsilon=1` it is uniform random.
-
-### BootstrapTSMixin
-
-Implements the online bootstrap procedure from [Eckles & Kaptein (2014)](https://arxiv.org/abs/1410.4009). Maintains *B* bootstrap replicas of the model state. On each observation, every replica receives the data point reweighted by an independent $\text{Gamma}(1, 1) = \text{Exponential}(1)$ draw.
-
-**`compute_treatment_probs(covariates)`** calls `score_replica` on every replica, finds each replica's best arm, and returns the fraction of replicas won by each arm as probabilities.
-
-**`partial_fit(covariates, treatment, response)`** draws *B* independent $\text{Gamma}(1, 1)$ weights and calls `update_replica(b, covariates, treatment, response, weight)` for each replica *b*.
-
-**`train(covariates, treatments, responses)`** resets all replicas via `init_replicas()`, then replays every observation through `partial_fit`.
-
-Uses a single shared replica for all arms per assignment (rather than independent per-arm draws), keeping comparisons coherent for S-learners, X-learners, and other shared-parameter models. T-learners and classic per-arm bandits also work correctly under this scheme.
-
-### JoblibMixin
-
-**`to_dict()`** collects `_joblib_state_attributes` into a dict, serializes with `joblib.dump`, and base64-encodes the result. Config from `get_config()` and metadata (`is_trained`, `n_training_samples`) are stored as JSON alongside the payload.
-
-**`from_dict(data)`** calls `cls(**config)` to create a skeleton instance, then restores the joblib state and metadata.
-
-You can override `get_state()` / `set_state(state)` for custom serialization logic beyond the simple attribute collection.
-
-### Method Resolution Order
-
-```
-RFEpsGreedy → JoblibMixin → EpsGreedyMixin → BaseModel → ABC
-```
-
-Python's MRO ensures:
-
-- `compute_treatment_probs` → resolved from `EpsGreedyMixin`
-- `to_dict` / `from_dict` → resolved from `JoblibMixin`
-- `train`, `score_treatments`, `get_config` → your implementations
-
-## Using Only One Mixin
-
-### JoblibMixin without exploration
-
-If your model computes probabilities directly (not via `score_treatments`), use `JoblibMixin` alone and implement `compute_treatment_probs` yourself:
-
-```python
-class MyDirectModel(JoblibMixin, BaseModel):
-    _joblib_state_attributes: ClassVar[tuple[str, ...]] = ("_model",)
-
-    def compute_treatment_probs(self, processed_covariates):
-        return self._model.predict_proba(processed_covariates)
-
-    def get_config(self):
-        return {"treatment_labels": self._treatment_labels}
-
-    def train(self, covariates, treatments, responses=None, **kwargs):
-        ...
-```
-
-### EpsGreedyMixin without joblib
-
-If your model state is JSON-serializable, use `EpsGreedyMixin` alone and implement `to_dict` / `from_dict` yourself:
-
-```python
-class MyJsonModel(EpsGreedyMixin, BaseModel):
-    def score_treatments(self, processed_covariates):
-        return {t: self._weights[t] for t in self._treatment_labels}
-
-    def to_dict(self):
-        return {"version": "1.0", "class": "MyJsonModel", "config": {...}, "state": {...}}
-
-    @classmethod
-    def from_dict(cls, data):
-        ...
-```
+`EpsGreedyMixin` gives the best-scoring arm probability
+`1 - epsilon + epsilon / K` and every other arm `epsilon / K`; ties go to the
+first label in `treatment_labels`.
 
 ## Registration
 
-Register a custom model so that saved artifacts can be restored from storage:
+`register_model(name, cls)` adds the class to the model registry under
+`name`. The registry serves three lookups:
+
+- `get_model_class(name)`, used when a config is validated and by
+  `build_model` — this is what makes `model.type: <name>` valid;
+- `model_type_for_params(params)`, used by the `Experiment` API to find the
+  model whose `Params` class is exactly `type(params)`;
+- `model_from_dict(data)`, used by `deserialize_model`, which matches the
+  stored `"class"` against the registered classes' `__name__`.
+
+Every process that validates a config naming the model or loads one of its
+stored versions (runner, analysis notebooks, scripts) must import the module
+that calls `register_model` first; an unregistered name fails config
+validation with `Unknown model type ...`, and an unregistered stored class
+fails `deserialize_model` with `KeyError`.
 
 ```python
 from designate.models import register_model
 
-register_model("my_model", MyModel)
+register_model("running_means", RunningMeans)
 ```
 
-`register_model` writes two entries: the name into the model-type registry, and `MyModel.__name__`
-into the class registry that `model_from_dict` uses when deserializing. The second is what makes
-round-tripping a custom model through `StorageBackend` work.
+### From a config
 
-!!! warning "Custom types cannot be named in a config file"
+```yaml
+experiment:
+  name: running-means-demo
+covariates:
+  age: {type: numeric}
+treatments:
+  labels: [control, treatment]
+outcome:
+  type: binary
+model:
+  type: running_means
+  hyperparameters:
+    epsilon: 0.2
+  seed: 7
+```
 
-    `ModelConfig.type` is typed as the `ModelType` enum, which is closed over the six built-in
-    models. `register_model` does not extend it — the call succeeds at runtime, but loading a config
-    with `type: my_model` fails Pydantic validation:
-
-    ```
-    Input should be 'fixed_probability', 'double_thompson_sampling', 'thompson_sampling',
-    'bwd', 'tsallis_inf' or 'linear_thompson_sampling'
-    ```
-
-    So the YAML below does **not** work, and neither does running a custom model under the FastAPI
-    runner, which builds its model from `config.model.type`:
-
-    ```yaml
-    # Not supported — fails config validation
-    model:
-      type: my_model
-      hyperparameters:
-        epsilon: 0.1
-        n_estimators: 200
-    ```
-
-    What does work today: constructing your model directly in Python, driving it through the service
-    layer yourself, and persisting/restoring it via `serialize_model` / `deserialize_model` after
-    calling `register_model`. Adding a genuinely config-selectable model requires editing the
-    `ModelType` enum in `designate/src/designate/models/__init__.py` — that is,
-    [adding a built-in](#adding-a-built-in-model), not registering an external one.
-
-## Covariate Data Format
-
-Models receive covariates as `np.ndarray`:
-
-- **`train(covariates, ...)`** — 2-D array of shape `(N, D)` where N is the number of observations and D is the covariate dimension.
-- **`partial_fit(covariates, ...)`** — 1-D array of shape `(D,)` for a single observation.
-- **`compute_treatment_probs(processed_covariates)`** — 1-D array of shape `(D,)`.
-
-The service layer converts user-provided `dict[str, float]` covariates into arrays using a canonical feature ordering derived from the experiment config. Models should never store or depend on feature names — use the `D` constructor parameter to know the covariate dimension.
-
-Covariate-free models (e.g., Thompson Sampling, Tsallis-INF) receive the covariates parameter but can ignore it.
-
-## Experiment API Integration
-
-If your model is a **built-in** shipped with designate-core, you must also add a high-level constructor in `designate/src/designate/experiment.py` so it works with the interactive `Experiment()` API. See [Adding a Built-in Model](#adding-a-built-in-model) below for details.
-
-Third-party models registered via `register_model()` work with config files and the runner but do not need an Experiment API entry.
-
-## The Model Interface in Depth
-
-Everything above builds on the `BaseModel` interface. This section documents that interface in full — what every model must implement, the registries, and the serialization format.
-
-Source files:
-
-- `designate/src/designate/models/base.py` — `BaseModel` abstract base class, `ModelMetadata`
-- `designate/src/designate/models/__init__.py` — registries, `ModelType` enum, `register_model`
-- `designate/src/designate/models/serialization.py` — envelope serialization
-
-For choosing between the built-in models from a user perspective, see [Choosing a Model](../guides/models/index.md).
-
-### BaseModel Interface
-
-Every model must implement four abstract methods:
+`build_model(config)` constructs the model at its prior with the labels from
+`treatments`, the seed from `model.seed` and the hyperparameters from
+`model.hyperparameters`:
 
 ```python
-class BaseModel(ABC):
-    supported_structures: ClassVar[frozenset[str]] = frozenset({"discrete"})
+from designate.config import ExperimentConfig
+from designate.models import build_model, deserialize_model, serialize_model
 
-    @abstractmethod
-    def train(self, covariates, treatments, responses=None, **kwargs) -> None: ...
+config = ExperimentConfig.model_validate(
+    {
+        "experiment": {"name": "running-means-demo"},
+        "covariates": {"age": {"type": "numeric"}},
+        "treatments": {"labels": ["control", "treatment"]},
+        "outcome": {"type": "binary"},
+        "model": {"type": "running_means", "hyperparameters": {"epsilon": 0.2}, "seed": 7},
+    }
+)
+model = build_model(config)
+print(type(model).__name__, model.treatment_labels, model.params)
+# RunningMeans ['control', 'treatment'] epsilon=0.2 prior_mean=0.0
 
-    @abstractmethod
-    def compute_treatment_probs(self, processed_covariates) -> dict[str, float]: ...
-
-    @abstractmethod
-    def to_dict(self) -> dict[str, Any]: ...
-
-    @classmethod
-    @abstractmethod
-    def from_dict(cls, data) -> "BaseModel": ...
+restored = deserialize_model(serialize_model(model))
+assert restored.to_dict()["state"] == model.to_dict()["state"]
 ```
 
-| Method | Purpose |
-|--------|---------|
-| `train` | Batch training on historical data. Receives covariates as a 2-D `np.ndarray` of shape `(N, D)`, treatments as `list[str]`, and optional responses. |
-| `compute_treatment_probs` | Return a `dict[str, float]` mapping treatment labels to probabilities (must sum to 1.0) for a single participant. Receives covariates as a 1-D `np.ndarray` of shape `(D,)`. |
-| `to_dict` | Serialize to a JSON-compatible dict with keys `version`, `class`, `config` (hyperparameters), and `state` (learned parameters). |
-| `from_dict` | Classmethod to reconstruct a model from the dict produced by `to_dict`. |
+### From the Experiment API
 
-#### Optional Methods
-
-**`partial_fit(covariates, treatment, response=None)`** — Online learning entry point for a single observation. Covariates are a 1-D `np.ndarray`. The default raises `NotImplementedError`. Models that are naturally online (Thompson Sampling, BWD) should override this. `ModelUpdateService` catches `NotImplementedError` and falls back to full retrain automatically.
-
-A model that needs the propensity under which the treatment was assigned (e.g. `TsallisInfModel`, which importance-weights by it) sets the class variable `uses_logged_propensity = True` and accepts a fourth argument, `propensity: float | None = None`. `ModelUpdateService` then selects the persisted `assignment_probs` column, replays in `created_at` order, and passes the factual probability of the assigned arm as `propensity=` (`None` for rows with no recorded probability). Models that leave `uses_logged_propensity = False` are never called with that argument.
-
-**`assign_treatment(covariates) → AssignmentResult`** — The default implementation calls `compute_treatment_probs` and samples from the distribution. Models where assignment is inseparable from state update (e.g., BWD's random walk) should override `assign_treatment` to combine sampling with state update. BWD also provides a read-only `compute_treatment_probs` for inspection without mutating walk state.
-
-#### Class Variables
-
-**`supported_structures`** — A `frozenset[str]` declaring which treatment structures the model supports (e.g., `{"discrete"}`, `{"discrete", "factorial"}`). Defaults to `{"discrete"}`.
-
-#### Update Semantics
-
-**`update_semantics`** — A `ClassVar[UpdateSemantics]` declaring when the model's internal state is updated with new information:
-
-| Value | Meaning | Training order | Includes unresponded? |
-|-------|---------|---------------|----------------------|
-| `STATIC` | Never updates | N/A | N/A |
-| `ASSIGNMENT_TIME` | Updates in `assign_treatment()` | `created_at` | Yes |
-| `OUTCOME_TIME` | Updates in `partial_fit()` | `response_time` (`created_at` when `uses_logged_propensity`) | No |
-
-Defaults to `OUTCOME_TIME`. Models that update state during assignment (like BWD) must override to `ASSIGNMENT_TIME`. Static models (like FixedProbability) should set `STATIC`.
-
-The `ModelUpdateService` uses this to determine query ordering, filtering, and update strategy. The replay engine uses it to decide whether to feed outcomes during replication.
-
-#### Mutation Contracts
-
-Each method group has a specific purity contract that subclasses must respect:
-
-| Method | Contract | Details |
-|--------|----------|---------|
-| `compute_treatment_probs` | **Pure query** | Must not mutate learned parameters, counters, or walk states. Advancing a `numpy.random.Generator` for Monte Carlo sampling is acceptable since it does not alter the model's statistical state. |
-| `assign_treatment` | **May mutate** (ASSIGNMENT_TIME only) | `ASSIGNMENT_TIME` models (e.g. `BWDModel`) update internal state as an inseparable part of the assignment step. `STATIC` and `OUTCOME_TIME` models use the default implementation, which only sets `last_assignment_probs`. |
-| `partial_fit` | **Mutates** (OUTCOME_TIME only) | `OUTCOME_TIME` models update posteriors or loss accumulators when an outcome is observed. `ASSIGNMENT_TIME` models should no-op here. `STATIC` models raise `NotImplementedError`. |
-
-These contracts ensure that read-only operations (probability inspection, monitoring) never have side effects, while state-changing operations happen through the correct method for each model type.
-
-#### Metadata
-
-Every model carries a `ModelMetadata` dataclass:
+`Experiment(model=...)` takes a `Params` instance and looks up the registered
+model that uses that class:
 
 ```python
-@dataclass
-class ModelMetadata:
-    version: str
-    trained_at: datetime
-    n_training_samples: int
-    n_features: int | None = None
-    treatment_labels: list[str] | None = None
-    model_type: str | None = None
-    hyperparameters: dict[str, Any] | None = None
-    training_metrics: dict[str, float] | None = None
-    additional_info: dict[str, Any] | None = None
+from designate import DiscreteTreatments, Experiment, Numeric
+
+exp = Experiment(
+    treatments=DiscreteTreatments(labels=["control", "treatment"]),
+    covariates={"age": Numeric()},
+    model=RunningMeans.Params(epsilon=0.2),
+    seed=0,
+)
+for i in range(20):
+    exp.assign(f"u{i}", {"age": 30 + i})
+    exp.submit_outcome(f"u{i}", 1 if exp.get_treatment(f"u{i}").to_label() == "treatment" else 0)
+exp.train()
+print(exp.predict({"age": 40}))
+# {'control': 0.1, 'treatment': 0.9}
 ```
 
-Metadata is initialized with defaults in `BaseModel.__init__` and should be updated by the model during `train` or `partial_fit`.
+### Under the runner
 
-### Model Registry
+The runner imports the modules listed in `DESIGNATE_PLUGINS` (comma-separated)
+before it loads `DESIGNATE_CONFIG`, so a module that calls `register_model` at
+import time makes its models available to `model.type`:
 
-Two registries dispatch model lookup:
+```bash
+DESIGNATE_PLUGINS=my_models uvicorn runner.main:app --host 0.0.0.0 --port 8000
+```
 
-- **`_MODEL_REGISTRY`** — maps `ModelType` enum values to classes. Used by `get_model_class()` when creating models from config.
-- **`_CLASS_REGISTRY`** — maps class name strings to classes. Used by `model_from_dict()` during deserialization.
+The module must be importable by the runner (installed in its environment, or
+on `PYTHONPATH`).
+
+## Example: Bootstrap Thompson Sampling
+
+`BootstrapTSMixin` is an `IncrementalModel` that keeps `n_replicas` copies of
+the model state. Each observation reaches every replica with an independent
+Exponential(1) weight (Eckles & Kaptein, 2014,
+[arXiv:1410.4009](https://arxiv.org/abs/1410.4009)); an arm's assignment
+probability is the fraction of replicas under which it scores best, with ties
+split uniformly at random. The mixin implements `_reset` (it calls
+`init_replicas`), `_update` and `compute_treatment_probs`; `n_replicas`
+(default 100) comes from `BootstrapTSParams`.
 
 ```python
-class ModelType(StrEnum):
-    FIXED_PROBABILITY = "fixed_probability"
-    THOMPSON_SAMPLING = "thompson_sampling"
-    DOUBLE_THOMPSON_SAMPLING = "double_thompson_sampling"
-    BWD = "bwd"
-    TSALLIS_INF = "tsallis_inf"
-    LINEAR_THOMPSON_SAMPLING = "linear_thompson_sampling"
+from designate.models import BootstrapTSMixin, BootstrapTSParams
+
+
+class BootstrapBeta(BootstrapTSMixin):
+    """Beta-Bernoulli posterior means per replica, updated with bootstrap weights."""
+
+    class Params(BootstrapTSParams):  # inherits n_replicas
+        prior_alpha: float = 1.0
+        prior_beta: float = 1.0
+
+    params: Params
+
+    def init_replicas(self) -> None:
+        shape = (self.n_replicas, len(self.treatment_labels))
+        self.a = np.full(shape, self.params.prior_alpha)
+        self.b = np.full(shape, self.params.prior_beta)
+
+    def update_replica(self, replica_idx: int, observation: Observation, weight: float) -> None:
+        j = self._label_index(observation.treatment)
+        r = float(observation.response)
+        self.a[replica_idx, j] += weight * r
+        self.b[replica_idx, j] += weight * (1.0 - r)
+
+    def score_replica(self, processed_covariates: Covariates, replica_idx: int) -> dict[str, float]:
+        means = self.a[replica_idx] / (self.a[replica_idx] + self.b[replica_idx])
+        return dict(zip(self.treatment_labels, means.tolist(), strict=True))
+
+    def _get_state(self) -> dict[str, Any]:
+        return {"a": self.a.tolist(), "b": self.b.tolist()}
+
+    def _set_state(self, state: dict[str, Any]) -> None:
+        self.a = np.array(state["a"])
+        self.b = np.array(state["b"])
+
+
+register_model("bootstrap_beta", BootstrapBeta)
+
+model = BootstrapBeta(["A", "B"], seed=0, n_replicas=200)
+model.train([Observation(x, "A", 1), Observation(x, "B", 0)] * 10)
+print(model.compute_treatment_probs(x))  # most mass on "A"
 ```
 
-`register_model` (shown in [Registration](#registration) above) adds a class to both registries, so it can be instantiated from config (`model.type: my_model`) and deserialized from storage.
+`init_replicas`, `update_replica` and `score_replica` are the three abstract
+methods; `update_replica` receives the whole `Observation`, so contextual
+replicas can read `observation.covariates`.
 
-### Serialization
+## Example: Random Forest with Joblib State
 
-Models are serialized through a two-layer process:
-
-1. **Model layer**: `model.to_dict()` produces a dict with `version`, `class`, `config`, and `state` keys.
-2. **Envelope layer**: `serialize_model(model)` wraps the dict in a versioned envelope (see [Serialization Envelope](internals.md#serialization-envelope)).
-
-Deserialization reverses this:
-
-1. `deserialize_model(data)` parses the envelope, identifies the `format` and `class`.
-2. For JSON payloads, it calls `model_from_dict(payload)`.
-3. `model_from_dict` looks up the class in `_CLASS_REGISTRY` and calls `cls.from_dict(data)`.
-
-The `peek_envelope(data)` function reads envelope metadata (`format_version`, `format`, `class`) without deserializing the payload — useful for inspecting stored models.
-
-### Built-in Models
-
-| Model | Updates at | Online | Assignment | Key Idea |
-|-------|-----------|--------|------------|----------|
-| `FixedProbabilityModel` | Never | No | Probability sampling | Static probabilities, no learning |
-| `ThompsonSamplingModel` | Outcome time | Yes (`partial_fit`) | Probability sampling | Beta-Bernoulli posteriors, adapts to outcomes |
-| `DoubleThompsonSamplingModel` | Outcome time | Yes (`partial_fit`) | Probability sampling | Pairwise Beta posteriors for dueling bandits |
-| `BWDModel` | Assignment time | Via `assign_treatment` (`partial_fit` is no-op) | Custom `assign_treatment` | Covariate-adaptive balance via random walk |
-| `TsallisInfModel` | Outcome time | Yes (`partial_fit`) | Probability sampling | Tsallis-INF for adversarial bandits |
-| `LinearThompsonSamplingModel` | Outcome time | Yes (`partial_fit`) | Probability sampling | Per-arm Bayesian linear regression, contextual bandits |
-
-### Adding a Built-in Model
-
-The mixin approach above is recommended for third-party models. For models with fully JSON-serializable state — especially built-ins shipped with designate-core — implement `BaseModel` directly:
-
-#### 1. Create the module
-
-Add a new file in `designate/src/designate/models/` (e.g., `my_model.py`).
-
-If your model updates state inside `assign_treatment()` rather than `partial_fit()`, set `update_semantics = UpdateSemantics.ASSIGNMENT_TIME`. If it never updates, set `STATIC`. The default `OUTCOME_TIME` is correct for models that learn from responses via `partial_fit()`.
+An `OutcomeModel` that fits a scikit-learn random forest on covariates plus a
+one-hot treatment indicator, then acts epsilon-greedily on the predicted
+outcomes. `CovariateModel` supplies `D`; `JoblibMixin` stores the forest,
+which is not JSON-serializable. This example needs `scikit-learn` and
+`joblib` (`pip install "designate-core[joblib]" scikit-learn`).
 
 ```python
-from typing import Any, ClassVar
-from designate.models.base import BaseModel, UpdateSemantics
+from typing import ClassVar
 
-class MyModel(BaseModel):
-    supported_structures: ClassVar[frozenset[str]] = frozenset({"discrete"})
-    # update_semantics = UpdateSemantics.OUTCOME_TIME  # default; override if needed
+from designate.models import CovariateModel, JoblibMixin, OutcomeModel
+from sklearn.ensemble import RandomForestRegressor
 
-    def __init__(self, *, alpha: float = 1.0, seed: int | None = None) -> None:
-        super().__init__()
-        self._alpha = alpha
-        self.metadata.hyperparameters = {"alpha": alpha}
 
-    def train(self, covariates, treatments, responses=None, **kwargs) -> None:
-        self._is_trained = True
-        self.metadata.n_training_samples = len(treatments)
+class ForestEpsGreedy(JoblibMixin, EpsGreedyMixin, CovariateModel, OutcomeModel):
+    """Random-forest outcome predictions with epsilon-greedy exploration."""
 
-    def compute_treatment_probs(self, processed_covariates) -> dict[str, float]:
-        return {"Control": 0.5, "Treatment": 0.5}
+    class Params(EpsGreedyParams):
+        n_estimators: int = 100
 
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "version": "1.0",
-            "class": "MyModel",
-            "config": {"alpha": self._alpha},
-            "state": {},
-        }
+    params: Params
+    _joblib_state_attributes: ClassVar[tuple[str, ...]] = ("forest",)
 
-    @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "MyModel":
-        config = data.get("config", {})
-        model = cls(alpha=config.get("alpha", 1.0))
-        model._is_trained = True
-        return model
+    def _reset(self) -> None:
+        self.forest: RandomForestRegressor | None = None
+
+    def _design(self, x: np.ndarray, treatment: str) -> np.ndarray:
+        onehot = np.zeros(len(self.treatment_labels))
+        onehot[self._label_index(treatment)] = 1.0
+        return np.concatenate([x, onehot])
+
+    def train(self, observations) -> None:
+        self._reset()
+        X = np.array([self._design(o.covariates, o.treatment) for o in observations])
+        y = np.array([float(o.response) for o in observations])
+        seed = int(self._rng.integers(2**31))
+        self.forest = RandomForestRegressor(n_estimators=self.params.n_estimators, random_state=seed)
+        self.forest.fit(X, y)
+        self.metadata.n_training_samples = len(observations)
+
+    def compute_treatment_probs(self, processed_covariates: Covariates) -> dict[str, float]:
+        if self.forest is None:  # the prior: uniform until the first training run
+            return {t: 1.0 / len(self.treatment_labels) for t in self.treatment_labels}
+        return super().compute_treatment_probs(processed_covariates)
+
+    def score_treatments(self, processed_covariates: Covariates) -> dict[str, float]:
+        assert self.forest is not None
+        rows = np.array([self._design(processed_covariates, t) for t in self.treatment_labels])
+        return dict(zip(self.treatment_labels, self.forest.predict(rows).tolist(), strict=True))
+
+
+register_model("forest_eps_greedy", ForestEpsGreedy)
+
+rng = np.random.default_rng(0)
+data = []
+for t in ("A", "B") * 50:
+    xi = rng.normal(size=2)
+    data.append(Observation(covariates=xi, treatment=t, response=float(t == "B" and xi[0] > 0)))
+model = ForestEpsGreedy(["A", "B"], D=2, seed=0, n_estimators=20)
+model.train(data)
+probs = model.compute_treatment_probs(np.array([1.0, 0.0]))
+print({t: round(p, 3) for t, p in probs.items()})
+# {'A': 0.05, 'B': 0.95}
+
+restored = deserialize_model(serialize_model(model))  # warns: joblib state is pickle
+assert restored.compute_treatment_probs(np.array([1.0, 0.0])) == probs
 ```
 
-#### 2. Register in `__init__.py`
+`JoblibMixin` implements `_get_state` / `_set_state`: it `joblib.dump`s the
+attributes named in `_joblib_state_attributes` and stores the base64 payload as
+`{"joblib": "<base64>"}` in the model's `state`, so the stored model is still
+one JSON document. `_set_state` emits a `UserWarning` on every load, because
+joblib uses pickle; load only model versions from sources you trust.
 
-Add the import and register in both registries:
+The class order matters: `JoblibMixin` and `EpsGreedyMixin` first (they
+override `_get_state`/`_set_state` and `compute_treatment_probs`), then
+`CovariateModel`, then the base type. The resolved order here is
+`ForestEpsGreedy → JoblibMixin → EpsGreedyMixin → CovariateModel →
+OutcomeModel → BaseModel`, so `super().compute_treatment_probs` reaches the
+epsilon-greedy policy.
+
+Because it is not an `IncrementalModel`, every update of this model is a full
+rebuild from all responses. Exact replication (`analysis.replay.replicate`)
+needs that rebuild to be deterministic given the model's seed, which is why the
+forest's `random_state` is drawn from `self._rng`.
+
+## Example: Permuted Blocks
+
+An `AssignmentTimeModel` whose state changes as treatments are assigned. Each
+block contains every arm `block_size` times in random order; the probability
+of an arm is its share of the slots left in the current block.
 
 ```python
-from designate.models.my_model import MyModel
+from pydantic import Field
 
-class ModelType(StrEnum):
-    # ... existing entries ...
-    MY_MODEL = "my_model"
+from designate.models import AssignmentTimeModel, ModelParams
+from designate.types import DiscreteAssignment
 
-_MODEL_REGISTRY[ModelType.MY_MODEL] = MyModel
-_CLASS_REGISTRY["MyModel"] = MyModel
+
+class PermutedBlocks(AssignmentTimeModel):
+    """Randomize in blocks that contain every arm ``block_size`` times."""
+
+    class Params(ModelParams):
+        block_size: int = Field(default=1, ge=1)
+
+    params: Params
+
+    def _reset(self) -> None:
+        self.remaining = {t: self.params.block_size for t in self.treatment_labels}
+
+    def compute_treatment_probs(self, processed_covariates: Covariates) -> dict[str, float]:
+        total = sum(self.remaining.values())
+        return {t: n / total for t, n in self.remaining.items()}
+
+    def _consume(self, label: str) -> None:
+        self.remaining[label] -= 1
+        if not any(self.remaining.values()):
+            self._reset()  # start the next block
+
+    def assign_treatment(self, covariates: Covariates) -> DiscreteAssignment:
+        probs = self.compute_treatment_probs(covariates)
+        self.last_assignment_probs = probs  # logged as assignment_probs
+        label = str(self._rng.choice(list(probs), p=list(probs.values())))
+        self._consume(label)
+        self.metadata.n_training_samples += 1
+        return DiscreteAssignment(label)
+
+    def absorb(self, observations) -> None:
+        for observation in observations:
+            self._consume(self.treatment_labels[self._label_index(observation.treatment)])
+        self.metadata.n_training_samples += len(observations)
+
+    def _get_state(self) -> dict[str, Any]:
+        return {"remaining": self.remaining}
+
+    def _set_state(self, state: dict[str, Any]) -> None:
+        self.remaining = dict(state["remaining"])
+
+
+register_model("permuted_blocks", PermutedBlocks)
+
+model = PermutedBlocks(["A", "B", "C"], seed=3, block_size=2)
+labels = [model.assign_treatment(x).to_label() for _ in range(6)]
+assert sorted(labels) == ["A", "A", "B", "B", "C", "C"]
+
+twin = PermutedBlocks(["A", "B", "C"], block_size=2)
+twin.replay([Observation(x, label) for label in labels[:4]])
+assert twin.remaining == {t: 2 - labels[:4].count(t) for t in "ABC"}
 ```
 
-Add `MyModel` to the `__all__` list.
+An overriding `assign_treatment` sets `last_assignment_probs` itself; the
+assignment service stores whatever it holds as the participant's
+`assignment_probs`, which later becomes `Observation.propensity`.
 
-#### 3. Add tests
+`metadata.n_training_samples` must count the assignments the state reflects:
+`assign_treatment` adds one, `absorb` adds `len(observations)`. When
+`AssignmentService.load_model` loads an `AssignmentTimeModel` version, it
+passes the assigned participants beyond that count (in `created_at` order) to
+`absorb`, so a version built before a retrain finished, or before a restart,
+is brought up to date with the assignments made since.
 
-Create `designate/tests/test_my_model.py` covering:
+## Update Semantics
 
-- Construction with default and custom hyperparameters
-- `train` on sample data, verify `is_trained()` is `True`
-- `compute_treatment_probs` returns valid probabilities (non-negative, sum to 1.0)
-- Round-trip serialization: `from_dict(model.to_dict())` produces equivalent state
-- `partial_fit` if supported (or verify it raises `NotImplementedError`)
+The base type is the only declaration of when a model learns. The services
+and the replay engine dispatch on it with `isinstance`:
 
-#### 4. Add an Experiment API entry (built-in models only)
+| Base type | `ModelUpdateService.train` | `ModelUpdateService.incremental_update` | `analysis.replay` |
+|-----------|---------------------------|----------------------------------------|-------------------|
+| `StaticModel` | Records a fresh model | Returns the current version unchanged | Assigns only |
+| `AssignmentTimeModel` | `replay` over assigned participants (`treatment IS NOT NULL`), ordered by `created_at` | Delegates to `train` | Assigns every participant in order; state advances inside `assign_treatment` |
+| `OutcomeModel` | `train` over responded participants, ordered by `created_at`; `RuntimeError` if there are none | Delegates to `train` | Rebuilds each full version from the responses it used |
+| `IncrementalModel` | As `OutcomeModel` | Loads the latest version and calls `partial_fit` for each response with `trained_version IS NULL`, ordered by `created_at`; `RuntimeError` if there are none | As `OutcomeModel`, plus `partial_fit` at each incremental version with the responses it consumed |
 
-If your model is a built-in (shipped with designate-core), you must also register it in the high-level `Experiment()` API so users can use it interactively:
+Every version keeps the experiment's seed (a full rebuild uses the seed of the
+initial model), and services assign through `BaseModel.assign(x, key=participant_id)`,
+which draws from a generator keyed by `(seed, participant_id)` and leaves the
+model's own generator to training. Keep all randomness in `self._rng` so both
+hold for a custom model.
 
-1. **Add a frozen dataclass** in `designate/src/designate/experiment.py` that exposes the model's user-facing hyperparameters:
+`MonitorService` never schedules an update for a `StaticModel`. See
+[Internals](internals.md#update-flow) for how versions and `trained_version`
+are recorded.
 
-    ```python
-    @dataclass(frozen=True)
-    class MyModel:
-        alpha: float = 1.0
-    ```
+## Mutation Contracts
 
-2. **Add it to the `ModelSpec` union type** so the `Experiment(model=...)` parameter accepts it.
+| Method | Contract |
+|--------|----------|
+| `compute_treatment_probs` | **Pure query.** Must not change learned state. Advancing `self._rng` (Monte Carlo estimates) is allowed. `AssignmentService.predict`, `Experiment.predict` and the replay engine call it without assigning. |
+| `assign_treatment` | Mutates only in an `AssignmentTimeModel`. Other base types use the default, which changes only `last_assignment_probs`. Services call it through `assign(x, key=...)`, which swaps in the keyed generator for the call. |
+| `partial_fit` / `_update` | Mutates learned state (`IncrementalModel`). |
+| `train` / `replay` | Reset to the prior, then rebuild; the result must not depend on state from before the call. |
+| `absorb` | Mutates like the equivalent sequence of `assign_treatment` calls, minus the sampling. |
+| `_get_state` | Must capture everything `_reset` does not rebuild, so `from_dict(to_dict())` gives a model that assigns identically. |
 
-3. **Add a case in `_model_to_config()`** to map the dataclass to a `ModelConfig` with the correct `type` and `hyperparameters`.
+## Serialization
 
-4. **Export** the dataclass from `designate/__init__.py`.
+`BaseModel.to_dict()` produces:
 
-Without this step, users can still use the model via config files and the runner, but not via the interactive `Experiment()` API.
+```json
+{
+  "format_version": 2,
+  "class": "RunningMeans",
+  "init": {"treatment_labels": ["control", "treatment"], "seed": 7, "epsilon": 0.2, "prior_mean": 0.0},
+  "state": {"n": {"control": 0, "treatment": 0}, "mean": {"control": 0.0, "treatment": 0.0}},
+  "rng_state": {"bit_generator": "PCG64", "state": {"...": "..."}, "has_uint32": 0, "uinteger": 0},
+  "trained_at": "2026-09-29T12:00:00+00:00",
+  "n_training_samples": 0
+}
+```
 
-### Design Constraints
+`init` holds the constructor arguments (labels, seed, every `Params` field and,
+for a `CovariateModel`, `D`). `from_dict` rejects any other `format_version`
+and a mismatched `class`, calls `cls(**init)` (which runs `_reset`), then
+`_set_state(state)`, restores the RNG and the metadata. A stored model version
+is the UTF-8 JSON of this dict (`serialize_model`); `deserialize_model`
+dispatches on `class` through the registry.
 
-- **Numeric covariate interface**: Models receive covariates as `np.ndarray`, never as dicts with feature names. The service layer handles the dict-to-array conversion using the canonical feature ordering from config. Models should accept a `D` parameter for covariate dimension and should not store feature names.
-- **JSON-serializable state**: `to_dict()` must return a dict that survives `json.dumps` / `json.loads`. Use `JoblibMixin` for non-serializable state (sklearn, XGBoost, etc.).
-- **Constant memory**: Models should not store raw participant data. Store only sufficient statistics.
-- **Deterministic from seed**: If the model uses randomness, accept a `seed` parameter and use `numpy.random.Generator` for reproducibility.
-- **`class` key must match**: The `"class"` value in `to_dict()` must exactly match the class name in `_CLASS_REGISTRY`.
+## Adding a Built-in Model
+
+Built-in models are selectable without `register_model` and have an
+`Experiment` API constructor.
+
+1. Add a module under `designate/src/designate/models/` with the model class
+   and its `Params` class.
+2. In `designate/src/designate/models/registry.py`, add a `ModelType` member
+   and an entry in `_MODEL_REGISTRY`.
+3. Export the class from `designate/src/designate/models/__init__.py`.
+4. In `designate/src/designate/experiment.py`, alias the `Params` class under
+   the user-facing name (as `ThompsonSampling = ThompsonSamplingParams`), add
+   it to `__all__`, and export it from `designate/src/designate/__init__.py`.
+5. Add tests under `designate/tests/`: default and custom hyperparameters,
+   valid probabilities, `train`/`replay`/`partial_fit` behaviour, and a
+   `to_dict` → `from_dict` round trip that assigns identically.
+6. Add a page under `docs/guides/models/` and list it in `mkdocs.yml`.
+
+## Design Constraints
+
+- **Array interface** — models receive `np.ndarray` covariates of width `D`
+  and never store feature names.
+- **JSON state** — `_get_state` returns data that survives `json.dumps` /
+  `json.loads`; use `JoblibMixin` for objects that do not.
+- **Constant memory** — store sufficient statistics, not participant
+  records. (`OutcomeModel.train` receives every response as a list, but the
+  model should not keep it.)
+- **Seeded randomness** — draw only from `self._rng`; its state is saved with
+  the model.

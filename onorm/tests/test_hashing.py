@@ -191,7 +191,7 @@ def test_hashing_serialization_structure():
     hasher = FeatureHasher(n_dim=3, n_features_out=16, categorical=[1], seed=5)
     data = hasher.to_dict()
 
-    assert data["version"] == "1.0"
+    assert data["version"] == "2"
     assert data["class"] == "FeatureHasher"
     assert data["config"]["n_dim"] == 3
     assert data["config"]["n_features_out"] == 16
@@ -215,7 +215,7 @@ def test_hashing_deserialization_wrong_class():
 def test_hashing_no_categorical_default():
     """Test that default has no categorical features."""
     hasher = FeatureHasher(n_dim=3, n_features_out=16)
-    assert hasher.categorical == set()
+    assert hasher.categorical == []
 
 
 def test_hashing_inner_product_preservation(rng):

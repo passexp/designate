@@ -1,4 +1,10 @@
-"""Abstract base class for model artifact storage."""
+"""Model artifact storage.
+
+Storage holds only serialized model blobs, keyed by version string.  Which
+versions exist, and which is current, is recorded in the database's
+``model_versions`` table; a blob without a version row is an orphan left
+by an interrupted update and is never loaded.
+"""
 
 from __future__ import annotations
 
@@ -6,63 +12,16 @@ from abc import ABC, abstractmethod
 
 
 class StorageBackend(ABC):
-    """Interface for storing and retrieving serialized model artifacts.
-
-    Backends must implement storage for both model blobs
-    (``save_model`` / ``load_model``) and normalizer pipelines
-    (``save_normalizer`` / ``load_normalizer``).
-    """
+    """Save and load serialized model blobs by version."""
 
     @abstractmethod
     def save_model(self, version: str, data: bytes) -> None:
-        """Save a serialized model artifact.
-
-        Args:
-            version: Version identifier for this model snapshot.
-            data: Serialized model bytes.
-        """
+        """Store *data* under *version* (atomically: readers never see a partial blob)."""
 
     @abstractmethod
     def load_model(self, version: str) -> bytes:
-        """Load a serialized model artifact.
-
-        Args:
-            version: Version identifier to load.
-
-        Returns:
-            Serialized model bytes.
+        """Return the blob stored under *version*.
 
         Raises:
-            KeyError: If the version does not exist.
-        """
-
-    @abstractmethod
-    def get_latest_version(self) -> str | None:
-        """Return the most recent version identifier, or None if empty."""
-
-    @abstractmethod
-    def list_versions(self) -> list[str]:
-        """Return all stored version identifiers, sorted oldest to newest."""
-
-    @abstractmethod
-    def save_normalizer(self, version: str, data: bytes) -> None:
-        """Save a serialized normalizer pipeline alongside a model version.
-
-        Args:
-            version: Version identifier (should match a model version).
-            data: Serialized normalizer bytes (typically JSON).
-        """
-
-    @abstractmethod
-    def load_normalizer(self, version: str) -> bytes:
-        """Load a serialized normalizer pipeline for a model version.
-
-        Args:
-            version: Version identifier to load.
-
-        Returns:
-            Serialized normalizer bytes.
-
-        Raises:
-            KeyError: If the version or normalizer does not exist.
+            KeyError: If no blob exists for *version*.
         """

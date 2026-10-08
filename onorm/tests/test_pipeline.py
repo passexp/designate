@@ -163,7 +163,7 @@ def test_pipeline_maintains_shape(rng):
 
 def test_pipeline_empty():
     """Test pipeline with no normalizers."""
-    pipeline = Pipeline([])
+    pipeline = Pipeline([], n_dim=3)
     x = np.array([1.0, 2.0, 3.0])
 
     pipeline.partial_fit(x)
@@ -257,7 +257,7 @@ def test_pipeline_winsorize_before_standardize(rng):
         inputs_to_scaler.append(x.copy())
         return original_partial_fit(x)
 
-    pipeline2.normalizers[1].partial_fit = tracked_partial_fit  # type: ignore[assignment]
+    setattr(pipeline2.normalizers[1], "partial_fit", tracked_partial_fit)  # noqa: B010
 
     for x in X_test:
         pipeline2.partial_fit(x)
@@ -296,7 +296,7 @@ def test_pipeline_serialization_to_dict(rng):
     assert "state" in data
 
     # Check values
-    assert data["version"] == "1.0"
+    assert data["version"] == "2"
     assert data["class"] == "Pipeline"
     assert "normalizers" in data["state"]
 

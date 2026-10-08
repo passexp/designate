@@ -1,7 +1,3 @@
-import base64
-import json
-from typing import Any
-
 import numpy as np
 
 from .normalization_base import Normalizer
@@ -73,10 +69,14 @@ class StandardScaler(Normalizer):
 
     Notes
     -----
-    - If fewer than (ddof + 1) observations have been seen, transform returns zeros
+    - With ``with_std=True``, transform returns zeros until more than ``ddof``
+      observations have been seen
     - For features with near-zero variance, only centering is applied to avoid
       division by zero
     """
+
+    _config_fields = ("n_dim", "with_mean", "with_std", "ddof")
+    _state_fields = ("n", "mean", "M")
 
     def __init__(
         self, n_dim: int, with_mean: bool = True, with_std: bool = True, ddof: int = 1
@@ -169,29 +169,20 @@ class StandardScaler(Normalizer):
 
         Notes
         -----
-        - Returns zeros if n <= ddof (insufficient observations)
+        - With ``with_std``, returns zeros if n <= ddof (no variance estimate)
         - For constant features (zero variance), only centering is applied
         """
         self._validate_input(x)
+        result = x - self.mean if self.with_mean else x.copy()
+        if not self.with_std:
+            return result
         if self.n <= self.ddof:
-            # Not enough observations for variance estimate
+            # No variance estimate yet.
             return np.zeros_like(x)
-
-        result = x.copy()
-
-        # Center the data
-        if self.with_mean:
-            result = result - self.mean
-
-        # Scale to unit variance
-        if self.with_std:
-            # Calculate standard deviation from variance
-            std = np.sqrt(self.variance)
-
-            # Avoid division by zero - only scale features with non-zero variance
-            mask = std > np.finfo(np.float64).eps
-            result[mask] = result[mask] / std[mask]
-
+        std = np.sqrt(self.variance)
+        # Only scale features with non-zero variance.
+        mask = std > np.finfo(np.float64).eps
+        result[mask] = result[mask] / std[mask]
         return result
 
     def reset(self) -> None:
@@ -204,70 +195,3 @@ class StandardScaler(Normalizer):
         self.n = 0
         self.mean = np.zeros(self.n_dim)
         self.M = np.zeros(self.n_dim)  # Welford's M for variance calculation
-
-    def to_dict(self) -> dict[str, Any]:
-        """
-        Serialize the scaler state to a dictionary.
-
-        Returns
-        -------
-        dict
-            Dictionary with JSON-serializable metadata and base64-encoded arrays.
-        """
-        return {
-            "version": "1.0",
-            "class": "StandardScaler",
-            "config": {
-                "n_dim": self.n_dim,
-                "with_mean": self.with_mean,
-                "with_std": self.with_std,
-                "ddof": self.ddof,
-            },
-            "state": {
-                "n": self.n,
-                "mean": base64.b64encode(self.mean.tobytes()).decode("ascii"),
-                "M": base64.b64encode(self.M.tobytes()).decode("ascii"),
-            },
-        }
-
-    @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "StandardScaler":
-        """
-        Deserialize a scaler from a dictionary.
-
-        Parameters
-        ----------
-        data : dict
-            Dictionary created by to_dict().
-
-        Returns
-        -------
-        StandardScaler
-            Deserialized scaler instance.
-        """
-        if data.get("class") != "StandardScaler":
-            raise ValueError(f"Cannot deserialize {data.get('class')} as StandardScaler")
-
-        config = data["config"]
-        instance = cls(
-            n_dim=config["n_dim"],
-            with_mean=config["with_mean"],
-            with_std=config["with_std"],
-            ddof=config["ddof"],
-        )
-
-        state = data["state"]
-        instance.n = state["n"]
-        instance.mean = np.frombuffer(base64.b64decode(state["mean"]), dtype=np.float64).copy()
-        instance.M = np.frombuffer(base64.b64decode(state["M"]), dtype=np.float64).copy()
-
-        return instance
-
-    def to_json(self) -> str:
-        """Serialize the scaler to a JSON string."""
-        return json.dumps(self.to_dict(), indent=2)
-
-    @classmethod
-    def from_json(cls, json_str: str) -> "StandardScaler":
-        """Deserialize a scaler from a JSON string."""
-        return cls.from_dict(json.loads(json_str))

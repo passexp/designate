@@ -14,7 +14,7 @@ services:
       dockerfile: analysis/Dockerfile
     restart: unless-stopped
     environment:
-      DATABASE_URL: dolt://postgres:${DOLT_PASSWORD:-}@doltgresql:5432/designate
+      DATABASE_URL: ${DATABASE_URL:-dolt://postgres:${DOLT_PASSWORD:-password}@doltgresql:5432/designate}
       STORAGE_PATH: /data/model_storage
       JUPYTER_TOKEN: ${JUPYTER_TOKEN:?Set JUPYTER_TOKEN in .env}
     volumes:

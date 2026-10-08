@@ -1,25 +1,29 @@
 # Choosing a Model
 
-Designate includes six assignment models, five of which are usable for a live experiment. Use this
-guide to pick the right one.
+Designate includes six assignment models. Use this guide to pick the right one.
 
 ## Comparison
 
-| Model | Updates at | Mutates in | Adapts to outcomes? | Uses covariates? | Best for |
+| Model | Base class | Mutates in | Adapts to outcomes? | Uses covariates? | Best for |
 |-------|-----------|-----------|:-------------------:|:----------------:|----------|
-| [Fixed Probability](fixed-probability.md) | Never | — | No | No | Standard A/B tests, straightforward inference |
-| [Thompson Sampling](thompson-sampling.md) | Outcome time | `partial_fit` | Yes | No | Minimizing regret, quickly finding the best arm |
-| [Balancing Walk Design](bwd.md) | Assignment time | `assign_treatment` | No | Yes | Covariate balance and improved precision (clinical trials) |
-| [Linear Thompson Sampling](linear-thompson-sampling.md) | Outcome time | `partial_fit` | Yes | Yes | Personalised treatment based on participant covariates |
-| [Tsallis-INF](tsallis-inf.md) | Outcome time | `partial_fit` | Yes | No | Non-stationary or adversarial environments |
+| [Fixed Probability](fixed-probability.md) | `StaticModel` | — | No | No | Standard A/B tests, straightforward inference |
+| [Thompson Sampling](thompson-sampling.md) | `IncrementalModel` | `partial_fit` | Yes | No | Minimizing regret, quickly finding the best arm |
+| [Double Thompson Sampling](double-thompson-sampling.md) | `IncrementalModel` | `partial_fit` | Yes | No | Pairwise preferences between arms |
+| [Balancing Walk Design](bwd.md) | `AssignmentTimeModel` | `assign_treatment` | No | Yes | Covariate balance and improved precision (clinical trials) |
+| [Linear Thompson Sampling](linear-thompson-sampling.md) | `IncrementalModel` | `partial_fit` | Yes | Yes | Personalised treatment based on participant covariates |
+| [Tsallis-INF](tsallis-inf.md) | `IncrementalModel` | `partial_fit` | Yes | No | Non-stationary or adversarial environments |
 
-[Double Thompson Sampling](double-thompson-sampling.md) is **experimental and not usable for a live
-experiment**: it needs pair-valued actions and observed duel feedback that Designate's assignment
-pipeline does not provide, and it cannot receive treatment labels from a config file. See its page
-for the full gap.
+The base class fixes how a model is rebuilt. A full retrain replays every assigned participant for an
+`AssignmentTimeModel` and every responded participant for an outcome model, both in assignment
+order; an incremental update folds the responses no version has used yet into an
+`IncrementalModel`. A `StaticModel` never changes.
 
 !!! note "Mutation semantics"
-    `compute_treatment_probs` is always a **pure query** — it never mutates model state. State changes happen exclusively through the method listed in the "Mutates in" column. This means you can safely call `compute_treatment_probs` for monitoring or inspection without side effects. See [Mutation Contracts](../../development/custom-models.md#mutation-contracts) for details.
+    `compute_treatment_probs` is a **pure query**: it may advance the random generator for Monte
+    Carlo estimates, but it never changes learned state. State changes happen only through the
+    method listed in the "Mutates in" column, so you can call `compute_treatment_probs` for
+    monitoring or inspection. See [Custom Models](../../development/custom-models.md) for the full
+    contract.
 
 ## How to Choose
 
@@ -29,10 +33,10 @@ Use [Fixed Probability](fixed-probability.md). Every participant is assigned ind
 **"I want to minimize participant exposure to worse treatments."**
 Use [Thompson Sampling](thompson-sampling.md). The model shifts probability toward better-performing arms as outcomes arrive. Good when reducing assignment to inferior treatments matters more than simplicity of inference (see [inference considerations](#inference-considerations) below).
 
-**"I'm comparing alternatives through pairwise preferences."**
-No supported model covers this. [Double Thompson Sampling](double-thompson-sampling.md) is the
-intended home for it but is not usable yet. Until it is, reduce each comparison to an absolute
-per-arm outcome and use [Thompson Sampling](thompson-sampling.md).
+**"Participants compare two alternatives side by side."**
+Use [Double Thompson Sampling](double-thompson-sampling.md). Each assignment is a pair of arms, and
+the response is the label of the preferred arm or `"tie"`. The model searches for the arm that beats
+the others in head-to-head comparisons.
 
 **"I need balanced groups and better precision for treatment effect estimation."**
 Use [Balancing Walk Design](bwd.md). BWD actively maintains multivariate covariate balance, which improves the precision of treatment effect estimates compared to pure randomization — important when covariates vary in scale and you need comparable groups (e.g., clinical trials).
@@ -49,7 +53,8 @@ The choice of assignment model affects what estimators are valid for treatment e
 
 **Fixed Probability and BWD** do not adapt to outcomes. Standard estimators (difference-in-means, OLS with covariate adjustment) are unbiased. BWD's covariate balance additionally improves precision compared to pure randomization.
 
-**Outcome-adaptive models** (Thompson Sampling, Linear Thompson Sampling, Tsallis-INF) create
+**Outcome-adaptive models** (Thompson Sampling, Double Thompson Sampling, Linear Thompson Sampling,
+Tsallis-INF) create
 dependence between assignment and potential outcomes. Naive difference-in-means estimates are biased
 under adaptive assignment. Valid inference requires inverse probability weighted (IPW) or augmented
 IPW (AIPW) estimators built on the **factual** assignment probabilities — the probability vector in
@@ -68,20 +73,27 @@ All models in Designate assume **no interference between participants** — one 
 
 ## Model Interface
 
-All models implement the `BaseModel` interface:
+Every model subclasses one of `StaticModel`, `AssignmentTimeModel` or `OutcomeModel` (usually its
+subclass `IncrementalModel`) and declares its hyperparameters as a nested pydantic `Params` class.
+Models are constructed as `Model(treatment_labels, *, seed=None, **params)`, plus `D=` for models
+that use covariates, and are updated with `designate.types.Observation` records:
 
 ```python
-class BaseModel(ABC):
-    def train(self, covariates, treatments, responses=None, **kw): ...
-    def compute_treatment_probs(self, processed_covariates) -> dict[str, float]: ...
-    def to_dict(self) -> dict: ...
-    @classmethod
-    def from_dict(cls, data) -> BaseModel: ...
+import numpy as np
+from designate.models import ThompsonSamplingModel
+from designate.types import Observation
+
+model = ThompsonSamplingModel(["control", "treatment"], seed=0, prior_alpha=1.0)
+probs = model.compute_treatment_probs(np.empty(0))   # pure query
+result = model.assign_treatment(np.empty(0))         # DiscreteAssignment(label=...)
+model.partial_fit(Observation(np.empty(0), result.to_label(), response=1))
+restored = type(model).from_dict(model.to_dict())    # JSON-compatible state
 ```
 
-Custom models can be registered via `register_model("name", MyModelClass)`, which makes them
-restorable from storage. It does **not** make them selectable by `model.type` in a config file — the
-`ModelType` enum is closed. See [Custom Models](../../development/custom-models.md#registration).
+Experiment configs and the `Experiment` API build models through `build_model(config)`, which
+supplies the labels, `D` and the seed. `register_model("name", MyModelClass)` makes a custom model
+selectable as `model.type: name` in any config validated after the call, in the same process. See
+[Custom Models](../../development/custom-models.md).
 
 **Need a model not listed here?** Designate's [mixin system](../../development/custom-models.md) lets you build custom models by composing serialization and exploration policy. For example, you can wrap an sklearn random forest with epsilon-greedy exploration in under 50 lines of code, or use `BootstrapTSMixin` to add Bootstrap Thompson Sampling ([Eckles & Kaptein, 2014](https://arxiv.org/abs/1410.4009)) to any model via Gamma(1,1) online reweighting.
 
@@ -91,5 +103,5 @@ Once you've chosen a model:
 
 - [End-to-End Experiment](../../examples/end-to-end.ipynb) — Walk through a complete experiment lifecycle from design to analysis
 - [Experiment Configuration](../configuration.md) — See annotated YAML config examples for each model type
-- [Normalization](../normalization.md) — Configure covariate preprocessing (especially important for BWD and Linear TS)
+- [Feature Graphs](../feature-graph.md) — Configure covariate preprocessing (especially important for BWD and Linear TS)
 - [Data Extraction & Replay](../analysis/data-and-replay.md) — Logged propensities, and what replay is and is not for

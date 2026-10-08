@@ -1,9 +1,8 @@
-import json
 from typing import Any
 
 import numpy as np
 
-from .normalization_base import Normalizer
+from .normalization_base import Normalizer, normalizer_from_dict
 
 
 class Pipeline(Normalizer):
@@ -21,7 +20,10 @@ class Pipeline(Normalizer):
     Parameters
     ----------
     normalizers : List[Normalizer]
-        List of normalizer instances to apply in sequence. Can be empty.
+        Normalizer instances to apply in sequence.  Each stage's ``n_dim``
+        must equal the previous stage's ``n_out``.
+    n_dim : int | None
+        Input width.  Required only for an empty (identity) pipeline.
 
     Attributes
     ----------
@@ -48,7 +50,7 @@ class Pipeline(Normalizer):
     x_normalized = pipeline.transform(x_new.copy())
 
     # Empty pipeline (identity transformation)
-    identity_pipeline = Pipeline([])
+    identity_pipeline = Pipeline([], n_dim=3)
     ```
 
     Notes
@@ -59,135 +61,58 @@ class Pipeline(Normalizer):
     - Empty pipeline returns input unchanged
     """
 
-    def __init__(self, normalizers: list[Normalizer]) -> None:
-        self.normalizers = normalizers
+    def __init__(self, normalizers: list[Normalizer], n_dim: int | None = None) -> None:
+        if normalizers:
+            n_dim = normalizers[0].n_dim if n_dim is None else n_dim
+            width = n_dim
+            for i, stage in enumerate(normalizers):
+                if stage.n_dim != width:
+                    raise ValueError(
+                        f"Pipeline stage {i} ({type(stage).__name__}) expects width "
+                        f"{stage.n_dim}, but receives {width}"
+                    )
+                width = stage.n_out
+        elif n_dim is None:
+            raise ValueError("An empty Pipeline needs an explicit n_dim")
+        self.normalizers = list(normalizers)
+        self.n_dim = n_dim
+
+    @property
+    def n_out(self) -> int:
+        return self.normalizers[-1].n_out if self.normalizers else self.n_dim
+
+    def output_names(self, input_names: list[str], prefix: str = "") -> list[str]:
+        for stage in self.normalizers:
+            input_names = stage.output_names(input_names, prefix)
+        return input_names
 
     def partial_fit(self, x: np.ndarray) -> None:
-        """
-        Update all normalizers sequentially with transformed observations.
-
-        Each normalizer is fitted with the transformed output from the previous
-        normalizer in the pipeline. This ensures each stage learns from the
-        distribution it will encounter during transformation.
-
-        Parameters
-        ----------
-        x : np.ndarray
-            A 1-D array representing a new observation. The shape should match
-            the n_dim parameter used by the normalizers.
-
-        Notes
-        -----
-        The data is transformed sequentially: normalizer 1 fits on x, normalizer 2
-        fits on transform_1(x), normalizer 3 fits on transform_2(transform_1(x)),
-        and so on.
-        """
-        x_transformed = x.copy()
-        for normalizer in self.normalizers:
-            normalizer.partial_fit(x_transformed)
-            x_transformed = normalizer.transform(x_transformed)
-
-    def transform(self, x: np.ndarray) -> np.ndarray:
-        """
-        Apply all normalizers sequentially to transform the data.
-
-        The output of each normalizer becomes the input to the next normalizer
-        in the pipeline.
-
-        Parameters
-        ----------
-        x : np.ndarray
-            A 1-D array to normalize.
-
-        Returns
-        -------
-        np.ndarray
-            The transformed array after applying all normalizers in sequence.
-            If the pipeline is empty, returns the input unchanged.
-
-        Notes
-        -----
-        This method modifies the input array in-place for efficiency. Pass a
-        copy if you need to preserve the original: transform(x.copy()).
-        """
-        for normalizer in self.normalizers:
-            x = normalizer.transform(x)
-        return x
+        """Fit each stage on the output of the previous (already updated) stage."""
+        self.partial_fit_transform(x)
 
     def partial_fit_transform(self, x: np.ndarray) -> np.ndarray:
-        """Fit and transform sequentially through each normalizer in one pass.
+        """Fit and transform stage by stage in one pass."""
+        for stage in self.normalizers:
+            x = stage.partial_fit_transform(x)
+        return x
 
-        Unlike the base class implementation (fit all, then transform all),
-        this processes each stage atomically so that downstream normalizers
-        see consistent intermediate values.
-        """
-        x_transformed = x.copy()
-        for normalizer in self.normalizers:
-            x_transformed = normalizer.partial_fit_transform(x_transformed)
-        return x_transformed
+    def transform(self, x: np.ndarray) -> np.ndarray:
+        """Apply every stage in order (returns a new array)."""
+        for stage in self.normalizers:
+            x = stage.transform(x)
+        return x
 
     def reset(self) -> None:
-        """
-        Reset all normalizers in the pipeline to their initial state.
+        """Reset every stage."""
+        for stage in self.normalizers:
+            stage.reset()
 
-        Calls reset() on each normalizer, clearing all learned statistics.
-        """
-        for normalizer in self.normalizers:
-            normalizer.reset()
-
-    def to_dict(self) -> dict[str, Any]:
-        """
-        Serialize the pipeline to a dictionary.
-
-        Returns
-        -------
-        dict
-            Dictionary with recursively serialized normalizers.
-
-        Notes
-        -----
-        Each normalizer in the pipeline is serialized using its own to_dict() method.
-        """
-        return {
-            "version": "1.0",
-            "class": "Pipeline",
-            "config": {},
-            "state": {"normalizers": [norm.to_dict() for norm in self.normalizers]},
-        }
+    def _get_state(self) -> dict[str, Any]:
+        return {"normalizers": [stage.to_dict() for stage in self.normalizers]}
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "Pipeline":
-        """
-        Deserialize a pipeline from a dictionary.
-
-        Parameters
-        ----------
-        data : dict
-            Dictionary created by to_dict().
-
-        Returns
-        -------
-        Pipeline
-            Deserialized pipeline instance.
-
-        Notes
-        -----
-        Automatically detects the class of each normalizer and deserializes accordingly.
-        """
-        if data.get("class") != "Pipeline":
-            raise ValueError(f"Cannot deserialize {data.get('class')} as Pipeline")
-
-        from .registry import normalizer_from_dict
-
-        state = data["state"]
-        normalizers = [normalizer_from_dict(norm_data) for norm_data in state["normalizers"]]
-        return cls(normalizers)
-
-    def to_json(self) -> str:
-        """Serialize the pipeline to a JSON string."""
-        return json.dumps(self.to_dict(), indent=2)
-
-    @classmethod
-    def from_json(cls, json_str: str) -> "Pipeline":
-        """Deserialize a pipeline from a JSON string."""
-        return cls.from_dict(json.loads(json_str))
+        if data.get("class") != cls.__name__:
+            raise ValueError(f"Cannot deserialize {data.get('class')} as {cls.__name__}")
+        stages = [normalizer_from_dict(d) for d in data["state"]["normalizers"]]
+        return cls(stages, n_dim=data["config"]["n_dim"])

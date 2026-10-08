@@ -10,7 +10,7 @@
 [![License](https://img.shields.io/pypi/l/designate-core)](https://pypi.org/project/designate-core/)
 [![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-000000.svg)](https://github.com/astral-sh/ruff)
 
-Designate handles treatment assignment for experiments. Covariates are normalized on the fly, groups stay balanced, and models adapt as outcomes arrive. Model retraining, versioning, and normalization happen automatically once an experiment is running.
+Designate handles treatment assignment for experiments. Covariates pass through a configurable graph of streaming transforms (winsorizing, encoding, whitening, ...), groups stay balanced, and models adapt as outcomes arrive. Model retraining, versioning, and normalization happen automatically once an experiment is running.
 
 Designate is in **beta**. The pipeline works end-to-end, but this release is aimed at early adopters: running a deployed experiment takes some DevOps experience (Docker, PostgreSQL, a server you can administer). It will get easier; it is not easy yet.
 

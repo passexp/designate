@@ -1,122 +1,153 @@
 # Double Thompson Sampling
 
-Dueling bandits algorithm for pairwise comparisons. Explores through confidence bounds and exploits through Thompson sampling.
+Dueling bandits algorithm for pairwise comparisons
+([Wu & Liu 2016](https://papers.neurips.cc/paper/6157-double-thompson-sampling-for-dueling-bandits)).
+Each participant is shown two arms and reports which one they prefer. The model explores through
+confidence bounds and exploits through Thompson sampling.
 
 **Registry key:** `double_thompson_sampling`
-**Status:** experimental — not usable for a live experiment
-
-!!! danger "Do not use DTS in production"
-
-    The published Double Thompson Sampling method
-    ([Wu & Liu 2016](https://papers.neurips.cc/paper/6157-double-thompson-sampling-for-dueling-bandits))
-    takes **pair-valued actions** and consumes **observed duel outcomes**. Designate's assignment and
-    feedback pipeline provides neither:
-
-    - **Actions are single-valued.** `AssignmentService.assign()` samples one label and stores one
-      `treatment` per participant. A participant is never shown a duel, so no comparison is ever
-      actually observed.
-    - **Comparisons are synthesized from arrival order.** `train()` walks the training data two rows
-      at a time (`for i in range(0, len(treatments), 2)`) and scores a "win" for whichever of two
-      **adjacent participants** had the larger response. These participants have no relationship
-      beyond being consecutive in assignment order.
-    - **Incremental updates never apply.** `partial_fit` expects `treatment="A,B"` and
-      `response ∈ {1, -1, 0}`. `ModelUpdateService.batch_update()` passes a single label and a raw
-      outcome, so `partial_fit` raises, the exception is caught, and the service silently falls back
-      to a full retrain every time.
-    - **Arms cannot be configured.** There is no `treatment_labels` hyperparameter, so a model built
-      from a config file has an empty arm set and cannot assign any of the labels declared under
-      `treatments.labels`.
-
-    Consequently the regret guarantees of Wu & Liu do not apply to this implementation, and the
-    win/loss matrix does not estimate any pairwise preference. Use
-    [Thompson Sampling](thompson-sampling.md) for absolute outcomes.
-
-    Resolving this needs a real pairwise assignment and feedback API — a package change, not a
-    documentation one.
+**Base class:** `IncrementalModel` — state changes when a comparison result arrives, via
+`partial_fit()`
 
 ## When to Use
 
-Not currently recommended for any live experiment. The pairwise contract it needs is described above;
-until that exists, the model is useful only for offline experimentation against data that already
-contains genuine duels, driven directly through `partial_fit` in Python.
+- Participants can compare two alternatives side by side (two rankings, two designs, two
+  summaries) but cannot score one on an absolute scale.
+- You want to find the arm that wins head-to-head comparisons against the others.
+
+If each participant sees one arm and produces an absolute outcome (a conversion, a rating),
+use [Thompson Sampling](thompson-sampling.md).
+
+## Assignments and Responses
+
+An assignment is a `PairAssignment(first, second)` of two distinct arms, ordered as in
+`treatments.labels`. It is stored and returned as one label joined by a comma:
+
+```bash
+curl -X POST http://localhost:8000/assign \
+  -H "Content-Type: application/json" \
+  -d '{"participant_id": "user-001", "covariates": {"session_count": 3}}'
+# → {"participant_id": "user-001", "treatment": "algo_collaborative,algo_hybrid", "model_version": "v..."}
+```
+
+Show both arms, then submit the label of the preferred arm, or `"tie"`:
+
+```bash
+curl -X POST http://localhost:8000/submit-response \
+  -H "Content-Type: application/json" \
+  -d '{"participant_id": "user-001", "response": "algo_hybrid"}'
+```
+
+The response must be one of the two arms shown or `"tie"`. Anything else is rejected when it is
+submitted, and nothing is stored: the runner returns `422`
+(`DTS response must be 'algo_collaborative', 'algo_hybrid' or 'tie', got ...`) and
+`Experiment.submit_outcome` raises `ValueError`. Arm labels must be non-empty, must not contain a
+comma, and must not equal the reserved response `"tie"`. Invalid labels are rejected when the
+experiment config loads.
+
+`compute_treatment_probs` and the logged `assignment_probs` are probabilities over pairs, keyed by
+pair label, so the logged propensity is that of the pair actually shown.
 
 ## How It Works
 
-Double Thompson Sampling (DTS) maintains Beta posteriors over pairwise win/loss ratios between all treatment pairs. Each round proceeds in two phases:
+DTS keeps a matrix of pairwise win counts $w_{ij}$ (arm $i$ beat arm $j$), starting from one win
+each way, i.e. a Beta(1, 1) prior on every pairwise preference. A win adds one to the winner's
+count against the loser; a tie adds nothing but counts as a comparison, advancing $t$.
 
-1. **Select champion:** Pick the arm with the highest upper confidence bound (UCB) on its average win rate
-2. **Select challenger:** From the remaining arms, pick the one most likely to beat the champion (estimated via Monte Carlo Thompson samples)
+Each pair is chosen in two phases:
 
-In Wu & Liu the pair $(\text{champion}, \text{challenger})$ *is* the action, and the environment
-returns which of the two won. Designate instead runs the pair selection as a Monte Carlo procedure
-(`_sample_pairs`), then marginalizes the sampled pairs down to per-arm probabilities
-(`_pairs_to_treatment_probs`) and assigns a single arm from that marginal. The duel is never played.
+1. **First arm.** For every pair, compute the upper confidence bound
+   $u_{ij} = \hat p_{ij} + \sqrt{\alpha \log t / n_{ij}}$ on the probability that $i$ beats $j$.
+   The candidates are the arms that beat the most others under these bounds. Among them, draw one
+   Beta sample per pair and pick the candidate that wins the most sampled comparisons. Until two
+   comparisons have been recorded, the first arm is uniform.
+2. **Second arm.** For every other arm $j$ whose lower confidence bound against the first arm is
+   below 1/2, draw $\theta_{j1}$ from its Beta posterior and pick the largest. If no arm qualifies,
+   all other arms are candidates.
+
+The pair-selection procedure is random, and its distribution has no closed form.
+`compute_treatment_probs` runs it `n_mc` times and returns the frequency of each pair;
+`assign_treatment` samples the pair from those frequencies. Consequently:
+
+- Logged propensities are quantized to multiples of $1/n_{\text{mc}}$.
+- A pair that was never drawn in the `n_mc` runs has probability zero and is absent from
+  `assignment_probs`.
+
+Check the minimum logged propensity before inverting weights — see
+[Logged assignments and factual propensities](../analysis/data-and-replay.md#logged-assignments-and-factual-propensities).
+
+DTS ignores covariates.
 
 ## Configuration
 
 ```yaml
-# Reference only — a DTS model built from config has no arms and cannot assign
+treatments:
+  labels: [algo_collaborative, algo_content, algo_hybrid]
+
 model:
   type: double_thompson_sampling
   hyperparameters:
-    alpha: 0.5    # Confidence parameter — lower = more exploration
-    n_mc: 1000    # Monte Carlo samples for probability estimation
-    seed: 42
+    alpha: 0.5    # Confidence-bound scale — higher = wider bounds, more exploration
+    n_mc: 1000    # Monte Carlo runs of the pair selection
+  seed: 42
 ```
+
+Omit `outcome`, or leave it unset: the response is a label, which no `outcome.type` describes, and
+the services do not read `outcome`.
 
 ### Python API
 
 ```python
-from designate import Experiment, DiscreteTreatments, Numeric, DoubleThompsonSampling
+from designate import DiscreteTreatments, DoubleThompsonSampling, Experiment, Integer
 
 exp = Experiment(
-    treatments=DiscreteTreatments(labels=("algo_a", "algo_b", "algo_c")),
-    covariates={"session_count": Numeric()},
+    treatments=DiscreteTreatments(labels=["algo_a", "algo_b", "algo_c"]),
+    covariates={"session_count": Integer(min=0)},
     model=DoubleThompsonSampling(alpha=0.5, n_mc=1000),
     seed=42,
 )
+
+pair = exp.assign("user-001", {"session_count": 3})   # PairAssignment(first=..., second=...)
+exp.submit_outcome("user-001", pair.second)           # the participant preferred the second arm
+exp.train()
+print(exp.predict({"session_count": 3}))              # {"algo_a,algo_b": ..., ...}
 ```
 
 ## Hyperparameters
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `alpha` | float | 0.5 | Confidence parameter for UCB calculation. Lower values widen confidence intervals, increasing exploration |
-| `n_mc` | int | 1000 | Number of Monte Carlo samples for estimating the probability of beating the champion. Higher values give more accurate estimates at the cost of computation |
-| `seed` | int | None | Random seed for reproducibility |
+| `alpha` | float | 0.5 | Scale of the confidence bounds, $\sqrt{\alpha \log t / n_{ij}}$. Higher values widen them, increasing exploration |
+| `n_mc` | int | 1000 | Monte Carlo runs of the pair selection per probability computation. Higher values give finer propensities at the cost of computation |
+
+The seed is set with `model.seed` in a config, or `seed=` in the Python API.
 
 ## Compared to Thompson Sampling
 
 | Aspect | Thompson Sampling | Double Thompson Sampling |
 |--------|-------------------|--------------------------|
-| Outcome model | Absolute arm performance | Pairwise win/loss ratios |
-| Selection | Sample from each arm's posterior | Champion (UCB) + challenger (TS) |
-| Best for | Absolute metrics (CTR, revenue) | Relative preferences (A vs B) |
+| Assignment | One arm | A pair of arms |
+| Response | Absolute outcome | Preferred arm or `"tie"` |
+| Outcome model | Beta posterior per arm | Beta posterior per pair of arms |
+| Selection | Sample from each arm's posterior | Confidence bounds, then Thompson samples |
 | State size | $O(K)$ | $O(K^2)$ pairwise statistics |
 
 ## What to Watch For
 
-- **The comparisons are not real.** See the warning at the top. Through the service, every "duel" is
-  a pair of consecutive participants, so the win/loss matrix does not estimate a preference.
-- **State grows quadratically.** With $K$ arms, DTS tracks $O(K^2)$ pairwise statistics. For
-  experiments with many arms (>10), this increases memory and computation.
-- **Outcomes must be pairwise.** DTS expects outcomes that represent relative comparisons. If your
-  outcomes are absolute scores (revenue, conversion rate), standard
-  [Thompson Sampling](thompson-sampling.md) is more appropriate.
-- **Inference.** DTS is outcome-adaptive, so naive difference-in-means is biased. Its logged
-  assignment probabilities are the marginalized per-arm probabilities described above, which are the
-  factual propensities and can be used for IPW — but see
-  [Logged assignments and factual propensities](../analysis/data-and-replay.md) for what replay does
-  and does not provide.
+- **State grows quadratically.** With $K$ arms, DTS tracks $K^2$ win counts, and each Monte Carlo
+  run samples $K(K-1)/2$ pairwise preferences. With many arms (more than about 10), probability
+  computation slows down; lower `n_mc` or reduce the arm set.
+- **Validate responses client-side.** The service stores whatever response it receives; see
+  [Assignments and Responses](#assignments-and-responses).
+- **Inference.** DTS is outcome-adaptive, so naive win rates are biased. The logged pair
+  probabilities are the factual propensities and can be used for inverse probability weighting.
+  See [Logged assignments and factual propensities](../analysis/data-and-replay.md#logged-assignments-and-factual-propensities).
 
 ## Differences from Wu & Liu (2016)
 
-| Paper | Designate |
-|-------|-----------|
-| Action is a pair $(a_1, a_2)$ | Action is a single arm, marginalized from sampled pairs |
-| Feedback is an observed duel outcome | Feedback is one participant's absolute response |
-| Comparisons come from played duels | Comparisons come from adjacent rows in assignment order |
-| Regret bounded w.r.t. the Condorcet winner | No guarantee transfers |
+- The pair shown is sampled from a Monte Carlo estimate of the selection procedure's distribution
+  (`n_mc` runs), so that its probability can be logged, rather than produced by a single run.
+- The two arms are always distinct.
 
 ## References
 

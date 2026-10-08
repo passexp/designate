@@ -10,7 +10,7 @@ Thread-safety summary
 """
 
 from designate.services.assignment import AssignmentService
-from designate.services.model_update import ModelUpdateService
+from designate.services.model_update import ModelUpdateService, experiment_seed, fold, rebuild
 from designate.services.monitor import MonitorAction, MonitorService
 
 __all__ = [
@@ -18,4 +18,7 @@ __all__ = [
     "ModelUpdateService",
     "MonitorAction",
     "MonitorService",
+    "experiment_seed",
+    "fold",
+    "rebuild",
 ]

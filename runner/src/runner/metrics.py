@@ -1,7 +1,7 @@
 """In-process metrics for the designate runner.
 
-Tracks assignment latency, training duration, model version, active participants,
-and queue depth. All counters and histograms are thread-safe via threading.Lock.
+Tracks assignment latency, model-update duration and the current model version.
+All counters and histograms are thread-safe via threading.Lock.
 
 Metrics are exposed as a plain dict via ``snapshot()`` for the ``/metrics`` endpoint.
 """
@@ -52,9 +52,8 @@ class Metrics:
         training_duration: Histogram of model training durations (seconds).
         assignments_total: Total number of assignments made.
         responses_total: Total number of responses recorded.
-        training_runs_total: Total number of training runs.
+        training_runs_total: Total number of model updates (manual or monitor-triggered).
         current_model_version: Currently loaded model version string.
-        active_participants: Number of participants with assignments but no response.
     """
 
     assignment_latency: _Histogram = field(default_factory=_Histogram)
@@ -63,7 +62,6 @@ class Metrics:
     responses_total: int = 0
     training_runs_total: int = 0
     current_model_version: str | None = None
-    active_participants: int = 0
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def record_assignment(self, duration_s: float) -> None:
@@ -88,28 +86,19 @@ class Metrics:
         with self._lock:
             self.current_model_version = version
 
-    def set_active_participants(self, count: int) -> None:
-        """Update the active participant count."""
-        with self._lock:
-            self.active_participants = count
-
     @contextmanager
     def time_assignment(self) -> Generator[None]:
-        """Context manager to time and record an assignment."""
+        """Time an assignment; only successful ones are recorded."""
         start = time.monotonic()
-        try:
-            yield
-        finally:
-            self.record_assignment(time.monotonic() - start)
+        yield
+        self.record_assignment(time.monotonic() - start)
 
     @contextmanager
     def time_training(self) -> Generator[None]:
-        """Context manager to time and record a training run."""
+        """Time a training run; only successful ones are recorded."""
         start = time.monotonic()
-        try:
-            yield
-        finally:
-            self.record_training(time.monotonic() - start)
+        yield
+        self.record_training(time.monotonic() - start)
 
     def snapshot(self) -> dict[str, Any]:
         """Return a JSON-serializable snapshot of all metrics."""
@@ -119,7 +108,6 @@ class Metrics:
                 "responses_total": self.responses_total,
                 "training_runs_total": self.training_runs_total,
                 "current_model_version": self.current_model_version,
-                "active_participants": self.active_participants,
                 "assignment_latency": self.assignment_latency.to_dict(),
                 "training_duration": self.training_duration.to_dict(),
             }

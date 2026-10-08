@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 
-from analysis.data import ParticipantData
+from analysis.data import BASE_COLUMNS, ParticipantData
 
 if TYPE_CHECKING:
     from designate.db.dolt import DoltBackend
@@ -39,32 +39,9 @@ def load_participants_at(
     Returns:
         A ``ParticipantData`` with the table state at the given ref.
     """
-    base_columns = [
-        "participant_id",
-        "raw_data",
-        "treatment",
-        "response",
-        "created_at",
-        "response_time",
-    ]
-    columns = base_columns + list(extra_columns or [])
-
+    columns = BASE_COLUMNS + list(extra_columns or [])
     rows = db.query_participants_as_of(ref, columns, order_by="created_at")
-
-    records = [dict(zip(columns, r, strict=False)) for r in rows]
-    extra: dict[str, list[Any]] = {}
-    for col in extra_columns or []:
-        extra[col] = [rec[col] for rec in records]
-
-    return ParticipantData(
-        participant_id=[rec["participant_id"] for rec in records],
-        covariates=[rec["raw_data"] for rec in records],
-        treatments=[rec["treatment"] for rec in records],
-        responses=[rec["response"] for rec in records],
-        created_at=[rec["created_at"] for rec in records],
-        response_time=[rec["response_time"] for rec in records],
-        extra=extra,
-    )
+    return ParticipantData.from_rows(rows, extra_columns)
 
 
 def load_state_timeline(

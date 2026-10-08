@@ -11,63 +11,10 @@ from pathlib import Path
 
 import httpx
 import pytest
-from designate.config.schema import (
-    CovariateConfig,
-    CovariateType,
-    ExperimentConfig,
-    ExperimentMetadata,
-    ModelConfig,
-    TreatmentConfig,
-)
-from designate.db.sqlite import SQLiteBackend
-from designate.models import ModelType
-from designate.models.fixed import FixedProbabilityModel
-from designate.models.serialization import serialize_model
-from designate.storage.memory import MemoryStorage
-from fastapi.testclient import TestClient
+from conftest import make_config, running_app
 from runner.config import RuntimeConfig
-from runner.main import PendingAssignments
-from runner.metrics import Metrics
-from runner.orchestration import AsyncOrchestrator
 
-
-def _make_test_app(tmp_path: str):
-    """Build a test app with file-backed SQLite and fresh metrics."""
-    from runner.main import app
-
-    config = ExperimentConfig(
-        experiment=ExperimentMetadata(name="integration-test"),
-        covariates={
-            "age": CovariateConfig(type=CovariateType.NUMERIC),
-        },
-        treatments=TreatmentConfig(labels=["control", "treatment"]),
-        model=ModelConfig(
-            type=ModelType.FIXED_PROBABILITY,
-            hyperparameters={"treatments": ["control", "treatment"]},
-        ),
-    )
-
-    db = SQLiteBackend(tmp_path)
-
-    storage = MemoryStorage()
-    model = FixedProbabilityModel(treatments=["control", "treatment"])
-    storage.save_model("v20260101T000000", serialize_model(model))
-
-    runtime = RuntimeConfig(
-        config_path=Path("/tmp/test.yaml"),
-        monitor_poll_interval=999,
-        model_refresh_interval=999,
-    )
-
-    orch = AsyncOrchestrator(runtime, config, db, storage)
-
-    # Set state on app.state (no module-level mutation)
-    app.state.orchestrator = orch
-    app.state.db = db
-    app.state.metrics = Metrics()
-    app.state.pending = PendingAssignments()
-
-    return app, orch, db, storage
+CONFIG = make_config(("control", "treatment"))
 
 
 class TestEndToEndFlow:
@@ -75,12 +22,9 @@ class TestEndToEndFlow:
 
     @pytest.fixture(autouse=True)
     def setup(self, tmp_path):
-        self.app, self.orch, self.db, self.storage = _make_test_app(str(tmp_path / "test.db"))
-        self.client = TestClient(self.app, raise_server_exceptions=False)
-        self.orch._assignment.load_model()
-        yield
-        self.app.state.orchestrator = None
-        self.app.state.db = None
+        with running_app(tmp_path, CONFIG) as (self.client, self.orch, self.db, self.storage):
+            self.app = self.client.app
+            yield
 
     def test_full_participant_lifecycle(self):
         """Assign → get treatment → submit response → verify state."""
@@ -112,7 +56,7 @@ class TestEndToEndFlow:
         row = self.db.get_participant("user-001", ["treatment", "response", "response_time"])
         assert row is not None
         assert row["treatment"] == assigned_treatment
-        assert row["response"] == "42.5"
+        assert row["response"] == 42.5
         assert row["response_time"] is not None
 
     @pytest.mark.asyncio
@@ -208,8 +152,6 @@ class TestConfigLoading:
         assert cfg.config_path == Path("/tmp/exp.yaml")
         assert cfg.database_url == "sqlite:///designate.db"
         assert cfg.storage_path == "./model_storage"
-        assert cfg.port == 8000
-        assert cfg.batch_size is None
 
     def test_from_env_overrides(self):
         """All settings can be overridden via env vars."""
@@ -219,10 +161,6 @@ class TestConfigLoading:
             "STORAGE_PATH": "/data/models",
             "MONITOR_POLL_INTERVAL": "60",
             "MODEL_REFRESH_INTERVAL": "120",
-            "BATCH_SIZE": "100",
-            "RETRAIN_THRESHOLD": "1000",
-            "HOST": "127.0.0.1",
-            "PORT": "9000",
             "LOG_LEVEL": "DEBUG",
         }
         cfg = RuntimeConfig.from_env(env=env)
@@ -231,10 +169,6 @@ class TestConfigLoading:
         assert cfg.storage_path == "/data/models"
         assert cfg.monitor_poll_interval == 60.0
         assert cfg.model_refresh_interval == 120.0
-        assert cfg.batch_size == 100
-        assert cfg.retrain_threshold == 1000
-        assert cfg.host == "127.0.0.1"
-        assert cfg.port == 9000
         assert cfg.log_level == "DEBUG"
 
 
@@ -243,12 +177,9 @@ class TestMetricsEndpoint:
 
     @pytest.fixture(autouse=True)
     def setup(self, tmp_path):
-        self.app, self.orch, self.db, self.storage = _make_test_app(str(tmp_path / "test.db"))
-        self.client = TestClient(self.app, raise_server_exceptions=False)
-        self.orch._assignment.load_model()
-        yield
-        self.app.state.orchestrator = None
-        self.app.state.db = None
+        with running_app(tmp_path, CONFIG) as (self.client, self.orch, self.db, self.storage):
+            self.app = self.client.app
+            yield
 
     def test_metrics_initial_state(self):
         """Metrics should start at zero."""
@@ -299,12 +230,9 @@ class TestErrorHandling:
 
     @pytest.fixture(autouse=True)
     def setup(self, tmp_path):
-        self.app, self.orch, self.db, self.storage = _make_test_app(str(tmp_path / "test.db"))
-        self.client = TestClient(self.app, raise_server_exceptions=False)
-        self.orch._assignment.load_model()
-        yield
-        self.app.state.orchestrator = None
-        self.app.state.db = None
+        with running_app(tmp_path, CONFIG) as (self.client, self.orch, self.db, self.storage):
+            self.app = self.client.app
+            yield
 
     def test_get_treatment_before_assignment(self):
         """Getting treatment for unassigned participant returns 404."""
@@ -335,12 +263,9 @@ class TestTrainEndpoint:
 
     @pytest.fixture(autouse=True)
     def setup(self, tmp_path):
-        self.app, self.orch, self.db, self.storage = _make_test_app(str(tmp_path / "test.db"))
-        self.client = TestClient(self.app, raise_server_exceptions=False)
-        self.orch._assignment.load_model()
-        yield
-        self.app.state.orchestrator = None
-        self.app.state.db = None
+        with running_app(tmp_path, CONFIG) as (self.client, self.orch, self.db, self.storage):
+            self.app = self.client.app
+            yield
 
     def _assign_and_respond(self, n: int) -> str:
         """Assign n participants and submit responses. Returns first version."""
@@ -413,5 +338,7 @@ class TestTrainEndpoint:
         resp = self.client.post("/train")
         version = resp.json()["version"]
 
-        assert self.storage.get_latest_version() == version
+        latest = self.db.latest_version()
+        assert latest is not None
+        assert latest.version == version
         assert self.storage.load_model(version) is not None

@@ -3,7 +3,7 @@
 Verifies that the internal ``threading.Lock`` correctly prevents:
 - duplicate assignments from concurrent ``assign()`` calls
 - torn reads from concurrent ``predict()`` + ``load_model()``
-- corrupted normalizer snapshots from concurrent ``save_normalizer()`` + ``assign()``
+- corrupted normalizer snapshots from concurrent ``save_preprocessor()`` + ``assign()``
 """
 
 from __future__ import annotations
@@ -11,19 +11,18 @@ from __future__ import annotations
 import threading
 from collections.abc import Generator
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from designate.config.schema import (
-    CovariateConfig,
-    CovariateType,
+    DiscreteTreatments,
     ExperimentConfig,
     ExperimentMetadata,
     ModelConfig,
-    Normalization,
-    NormalizationConfig,
-    TreatmentConfig,
+    NumericCovariate,
 )
+from designate.db.base import ModelVersion, VersionKind
 from designate.db.sqlite import SQLiteBackend
 from designate.models import ModelType
 from designate.models.fixed import FixedProbabilityModel
@@ -38,12 +37,10 @@ def config() -> ExperimentConfig:
     return ExperimentConfig(
         experiment=ExperimentMetadata(name="concurrency-test"),
         covariates={
-            "age": CovariateConfig(type=CovariateType.NUMERIC),
+            "age": NumericCovariate(),
         },
-        treatments=TreatmentConfig(labels=["A", "B"]),
-        model=ModelConfig(
-            type=ModelType.FIXED_PROBABILITY, hyperparameters={"treatments": ["A", "B"]}
-        ),
+        treatments=DiscreteTreatments(labels=["A", "B"]),
+        model=ModelConfig(type=ModelType.FIXED_PROBABILITY),
     )
 
 
@@ -52,15 +49,10 @@ def normalized_config() -> ExperimentConfig:
     return ExperimentConfig(
         experiment=ExperimentMetadata(name="concurrency-norm-test"),
         covariates={
-            "age": CovariateConfig(
-                type=CovariateType.NUMERIC,
-                normalization=NormalizationConfig(method=Normalization.STANDARD),
-            ),
+            "age": NumericCovariate(),
         },
-        treatments=TreatmentConfig(labels=["A", "B"]),
-        model=ModelConfig(
-            type=ModelType.FIXED_PROBABILITY, hyperparameters={"treatments": ["A", "B"]}
-        ),
+        treatments=DiscreteTreatments(labels=["A", "B"]),
+        model=ModelConfig(type=ModelType.FIXED_PROBABILITY),
     )
 
 
@@ -80,9 +72,11 @@ def storage() -> MemoryStorage:
     return MemoryStorage()
 
 
-def _seed_model(storage: MemoryStorage, version: str = "v20260101T000000") -> str:
-    model = FixedProbabilityModel(treatments=["A", "B"])
-    storage.save_model(version, serialize_model(model))
+def _seed_model(db, storage, version: str = "v20260101T000000", treatments=("A", "B")) -> str:
+    """Record a FixedProbabilityModel version (blob plus version row)."""
+    storage.save_model(version, serialize_model(FixedProbabilityModel(list(treatments))))
+    when = datetime.strptime(version[1:16], "%Y%m%dT%H%M%S").replace(tzinfo=UTC)
+    db.insert_version(ModelVersion(version, when, VersionKind.INITIAL, 0))
     return version
 
 
@@ -91,7 +85,7 @@ class TestConcurrentAssignment:
 
     def test_concurrent_assigns_no_duplicates(self, config, db, storage):
         """50 concurrent assigns for distinct participants: all succeed, no data loss."""
-        _seed_model(storage)
+        _seed_model(db, storage)
         svc = AssignmentService(config, db, storage)
         svc.load_model()
 
@@ -115,7 +109,7 @@ class TestConcurrentAssignment:
 
     def test_duplicate_participant_returns_existing(self, config, db, storage):
         """Concurrent assigns for the *same* participant_id don't double-assign."""
-        _seed_model(storage)
+        _seed_model(db, storage)
         svc = AssignmentService(config, db, storage)
         svc.load_model()
 
@@ -132,7 +126,7 @@ class TestConcurrentAssignment:
                 results.append(fut.result())
 
         # All results should be the same treatment (first one wins, rest return existing)
-        labels = {r.label for r in results}
+        labels = {r.to_label() for r in results}
         assert len(labels) == 1, f"Got multiple treatments for same participant: {labels}"
         assert db.count_participants() == 1
 
@@ -142,10 +136,8 @@ class TestConcurrentModelSwap:
 
     def test_load_model_during_assigns(self, config, db, storage):
         """Interleave load_model with concurrent assigns — no exceptions."""
-        v1 = _seed_model(storage, "v20260101T000000")
-        v2 = "v20260201T000000"
-        model2 = FixedProbabilityModel(treatments=["A", "B"])
-        storage.save_model(v2, serialize_model(model2))
+        v1 = _seed_model(db, storage, "v20260101T000000")
+        v2 = _seed_model(db, storage, "v20260201T000000")
 
         svc = AssignmentService(config, db, storage)
         svc.load_model(v1)
@@ -195,7 +187,7 @@ class TestConcurrentPredict:
     """Verify that predict() under concurrent assign/load_model doesn't crash."""
 
     def test_predict_during_assigns(self, config, db, storage):
-        _seed_model(storage)
+        _seed_model(db, storage)
         svc = AssignmentService(config, db, storage)
         svc.load_model()
 
@@ -230,11 +222,11 @@ class TestConcurrentPredict:
         assert not errors, f"Concurrent predict/assign raised errors: {errors}"
 
 
-class TestConcurrentSaveNormalizer:
-    """Verify save_normalizer() during concurrent assigns doesn't corrupt state."""
+class TestConcurrentSavePreprocessor:
+    """Verify save_preprocessor() during concurrent assigns doesn't corrupt state."""
 
-    def test_save_normalizer_during_assigns(self, normalized_config, db, storage):
-        _seed_model(storage)
+    def test_save_preprocessor_during_assigns(self, normalized_config, db, storage):
+        _seed_model(db, storage)
         svc = AssignmentService(normalized_config, db, storage)
         svc.load_model()
 
@@ -250,7 +242,7 @@ class TestConcurrentSaveNormalizer:
         def save_loop(n: int) -> None:
             for _ in range(n):
                 try:
-                    svc.save_normalizer()
+                    svc.save_preprocessor()
                 except Exception as exc:
                     errors.append(exc)
 
@@ -264,4 +256,4 @@ class TestConcurrentSaveNormalizer:
             for fut in as_completed(futures):
                 fut.result()
 
-        assert not errors, f"Concurrent save_normalizer/assign raised errors: {errors}"
+        assert not errors, f"Concurrent save_preprocessor/assign raised errors: {errors}"
