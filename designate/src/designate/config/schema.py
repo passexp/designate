@@ -51,6 +51,13 @@ class TreatmentStructure(StrEnum):
     CONTINUOUS = "continuous"
 
 
+class UpdateMode(StrEnum):
+    """How the runner triggers threshold-based model updates."""
+
+    POLLING = "polling"
+    RESPONSE_BARRIER = "response_barrier"
+
+
 class Step(StrEnum):
     """Names of the transformation steps available in feature nodes."""
 
@@ -439,21 +446,34 @@ class ExperimentMetadata(BaseModel):
 
 
 class UpdatesConfig(BaseModel):
-    """When the runner updates the model, counted in new responses.
+    """When the runner updates the model, counted in new outcome units.
+
+    An outcome unit is a participant response, or one independently keyed
+    observation for an observation-stream model (e.g. one pair outcome for
+    ``bt_set_disagreement``).
 
     Attributes:
-        incremental_every: Fold the responses not yet used into the current
+        incremental_every: Fold the units not yet used into the current
             model once this many have accumulated (models that cannot
             update incrementally are rebuilt instead).
-        retrain_every: Rebuild the model from every response once this many
+        retrain_every: Rebuild the model from every unit once this many
             have arrived since the last full rebuild.  Takes precedence when
             both are due.
+        final_update_at: Optional cumulative milestone: once this many units
+            exist, one last update is made (even off the regular cadence)
+            and no threshold-triggered update follows it.
+        mode: ``polling`` checks the thresholds in the background;
+            ``response_barrier`` checks them synchronously after each
+            response is stored and holds new assignments until any resulting
+            update is loaded, so a threshold closes the old model exactly.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     incremental_every: int = Field(default=50, ge=1)
     retrain_every: int = Field(default=500, ge=1)
+    final_update_at: int | None = Field(default=None, ge=1)
+    mode: UpdateMode = UpdateMode.POLLING
 
 
 class ExperimentConfig(BaseModel):
@@ -490,7 +510,7 @@ class ExperimentConfig(BaseModel):
         if self.output is not None and not self.features:
             msg = "`output` requires a `features` block; remove it to use the default graph"
             raise ValueError(msg)
-        from designate.models import build_model
+        from designate.models import ObservationStreamModel, build_model
         from designate.preprocessing import build_graph
         from designate.types import PairAssignment
 
@@ -503,6 +523,12 @@ class ExperimentConfig(BaseModel):
         if model.result_type is PairAssignment and self.outcome is not None:
             msg = (
                 f"model {self.model.type!r} takes the winning arm (or 'tie') as its response; "
+                "remove the numeric `outcome` block"
+            )
+            raise ValueError(msg)
+        if isinstance(model, ObservationStreamModel) and self.outcome is not None:
+            msg = (
+                f"model {self.model.type!r} defines its own response format; "
                 "remove the numeric `outcome` block"
             )
             raise ValueError(msg)

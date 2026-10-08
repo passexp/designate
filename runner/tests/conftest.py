@@ -35,7 +35,7 @@ def make_config(
 
 @contextmanager
 def running_app(
-    tmp_path: Path, config: ExperimentConfig | None = None
+    tmp_path: Path, config: ExperimentConfig | None = None, storage: MemoryStorage | None = None
 ) -> Iterator[tuple[TestClient, AsyncOrchestrator, SQLiteBackend, MemoryStorage]]:
     """Run the real app with a test orchestrator (file-backed SQLite, in-memory storage).
 
@@ -44,7 +44,7 @@ def running_app(
     background assignments behave as in production.
     """
     db = SQLiteBackend(str(tmp_path / "test.db"))
-    storage = MemoryStorage()
+    storage = storage or MemoryStorage()
     runtime = RuntimeConfig(
         config_path=tmp_path / "experiment.yaml",
         monitor_poll_interval=999,

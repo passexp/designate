@@ -72,8 +72,11 @@ stateDiagram-v2
 2. **Assign** — `AssignmentService` loads the latest version and assigns with
    it. The live preprocessor state is restored once from that version and then
    kept in memory.
-3. **Monitor** — `MonitorService` compares response counts with the config's
-   `updates.incremental_every` and `updates.retrain_every`.
+3. **Monitor** — `MonitorService` compares response counts (observation
+   counts, for an observation-stream model) with the config's
+   `updates.incremental_every`, `updates.retrain_every` and
+   `updates.final_update_at`, in the background or, with
+   `updates.mode: response_barrier`, right after each stored response.
 4. **Update** — `ModelUpdateService.incremental_update` folds unused
    responses into the latest model; `ModelUpdateService.train` rebuilds from
    all data. Each writes the blob to storage and then, in one database
@@ -99,6 +102,8 @@ rebuilt; see [Custom Models](custom-models.md#choose-a-base-type).
 | `BWDModel` | `bwd` | `AssignmentTimeModel` + `CovariateModel` | Yes |
 | `TsallisInfModel` | `tsallis_inf` | `IncrementalModel` | No |
 | `LinearThompsonSamplingModel` | `linear_thompson_sampling` | `IncrementalModel` + `CovariateModel` | Yes |
+| `BTSetDisagreementModel` | `bt_set_disagreement` | `ObservationStreamModel` | No |
+| `PairwiseRankThenEvaluateModel` | `pairwise_rank_then_evaluate` | `ObservationStreamModel` | No |
 
 `build_model(config)` is the only path from config to model: it supplies the
 treatment labels, the feature dimension `D` and the seed. Custom models are

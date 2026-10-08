@@ -50,7 +50,7 @@ from designate.config.schema import (
     VectorCovariate,
 )
 from designate.db import SQLiteBackend
-from designate.db.base import DatabaseBackend
+from designate.db.base import DatabaseBackend, ObservationWrite
 from designate.models import ModelParams, get_model_class, model_type_for_params
 from designate.models.bwd_model import BWDParams
 from designate.models.dts import DoubleThompsonSamplingParams
@@ -235,9 +235,23 @@ class Experiment:
             KeyError: If the participant has not been assigned.
             ValueError: If the outcome is invalid for the model or the
                 ``outcome`` config.
-            ResponseAlreadyRecordedError: If an outcome was already recorded.
+            ResponseAlreadyRecordedError: If a different outcome was already recorded.
         """
         self._assignment_svc.record_response(participant_id, outcome)
+
+    def submit_observations(
+        self, participant_id: str, observations: Mapping[str, Any]
+    ) -> ObservationWrite:
+        """Record independently keyed outcomes (``POST /submit-observations`` on the runner).
+
+        For observation-stream models such as ``bt_set_disagreement``, whose
+        observations are keyed by pair id.
+
+        Raises:
+            KeyError: If the participant has not been assigned.
+            ValueError: If the model takes no observations or one is invalid.
+        """
+        return self._assignment_svc.record_observations(participant_id, list(observations.items()))
 
     def train(self) -> str:
         """Rebuild the model from all recorded outcomes and switch to it.

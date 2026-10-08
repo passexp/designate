@@ -20,6 +20,8 @@ nav:
           - Fixed Probability: guides/models/fixed-probability.md
           - Thompson Sampling: guides/models/thompson-sampling.md
           - Double Thompson Sampling: guides/models/double-thompson-sampling.md
+          - BT Set-Disagreement: guides/models/bt-set-disagreement.md
+          - Pairwise Rank Then Evaluate: guides/models/pairwise-rank-then-evaluate.md
           - Balancing Walk Design: guides/models/bwd.md
           - Linear Thompson Sampling: guides/models/linear-thompson-sampling.md
           - Tsallis-INF: guides/models/tsallis-inf.md

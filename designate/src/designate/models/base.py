@@ -9,7 +9,9 @@ learned state changes and therefore how the update service rebuilds it:
   over every assigned unit in assignment order.
 * :class:`OutcomeModel` — learns from observed outcomes.  Rebuilt by
   :meth:`train` over responded units.  Subclass :class:`IncrementalModel`
-  instead when single observations can be folded in with ``partial_fit``.
+  instead when single observations can be folded in with ``partial_fit``,
+  or :class:`ObservationStreamModel` when each participant contributes
+  several independently keyed outcomes (e.g. one per task in a batch).
 
 Mixins add capabilities orthogonal to that choice:
 
@@ -94,6 +96,10 @@ class BaseModel(ABC):
 
     Params: ClassVar[type[ModelParams]] = ModelParams
     result_type: ClassVar[type[AssignmentResult]] = DiscreteAssignment
+    uses_assignment_index: ClassVar[bool] = False
+    """``True`` if assignments follow a prespecified schedule: the service then
+    passes each participant's position within the model version to
+    :meth:`assign_treatment_at`."""
     params: ModelParams
 
     def __init__(
@@ -145,15 +151,22 @@ class BaseModel(ABC):
         """Every label an assignment can take (the keys of ``compute_treatment_probs``)."""
         return list(self.treatment_labels)
 
-    def assign(self, covariates: Covariates, *, key: str) -> AssignmentResult:
+    def assign(
+        self, covariates: Covariates, *, key: str, assignment_index: int | None = None
+    ) -> AssignmentResult:
         """Assign the participant identified by *key* (the entry point services use).
 
         Runs :meth:`assign_treatment` with the generator keyed by
         ``(seed, key)``, so the same model state, covariates and key always
-        give the same assignment and probabilities.
+        give the same assignment and probabilities.  For a model with
+        ``uses_assignment_index``, *assignment_index* (the number of
+        participants already assigned under this model version) is passed to
+        :meth:`assign_treatment_at` instead.
         """
         with self._keyed_rng(key):
-            return self.assign_treatment(covariates)
+            if assignment_index is None:
+                return self.assign_treatment(covariates)
+            return self.assign_treatment_at(covariates, assignment_index)
 
     @contextmanager
     def _keyed_rng(self, key: str) -> Iterator[None]:
@@ -172,6 +185,19 @@ class BaseModel(ABC):
         weights = np.array([probs[k] for k in keys])
         key = keys[int(self._rng.choice(len(keys), p=weights / weights.sum()))]
         return self.result_type.from_label(key)
+
+    def assign_treatment_at(
+        self, covariates: Covariates, assignment_index: int
+    ) -> AssignmentResult:
+        """Assign the participant at zero-based *assignment_index* within this model version.
+
+        Models with a prespecified schedule set ``uses_assignment_index`` and
+        override this; the default ignores the index.
+        """
+        if assignment_index < 0:
+            msg = f"assignment_index must be non-negative, got {assignment_index}"
+            raise ValueError(msg)
+        return self.assign_treatment(covariates)
 
     def _label_index(self, label: str) -> int:
         """Index of *label* in ``treatment_labels``; raise if unknown."""
@@ -323,3 +349,55 @@ class IncrementalModel(OutcomeModel):
         self.metadata = ModelMetadata()
         for observation in observations:
             self.partial_fit(observation)
+
+
+class ObservationStreamModel(OutcomeModel):
+    """An outcome model whose participants contribute independently keyed observations.
+
+    The stored treatment defines a set of observation ids (e.g. the tasks in
+    a batch).  Each observation's outcome can be submitted on its own — and
+    revised — as it arrives, so a participant who leaves partway still
+    contributes what they answered.  A complete response is the same
+    outcomes in one payload; :meth:`expand_response` maps it onto the ids.
+
+    Observation-stream models are rebuilt from the latest stored observation
+    snapshot on every update (they are never folded in incrementally), so a
+    revision replaces the value it revises instead of being counted twice.
+    :meth:`train` receives one :class:`Observation` per stored observation,
+    with ``observation_id`` set; :meth:`iter_outcomes` also accepts complete
+    responses (``observation_id`` of ``None``), as the library and replay
+    paths supply them.
+    """
+
+    @abstractmethod
+    def expand_response(self, treatment: str, response: Any) -> list[tuple[str, Any]]:
+        """Split a complete *response* into ``(observation_id, outcome)`` pairs.
+
+        Raises:
+            ValueError: If *response* is not a valid complete response for *treatment*.
+        """
+
+    @abstractmethod
+    def validate_observation(self, treatment: str, observation_id: str, response: Any) -> None:
+        """Raise ``ValueError`` unless *response* is a valid outcome for *observation_id*.
+
+        The participant's stored *treatment* is authoritative: an id it does
+        not contain is invalid.  Must not mutate model state.
+        """
+
+    def validate_response(self, treatment: str, response: Any) -> None:
+        BaseModel.validate_response(self, treatment, response)
+        self.expand_response(treatment, response)
+
+    def iter_outcomes(self, observations: Sequence[Observation]) -> Iterator[tuple[str, str, Any]]:
+        """``(treatment, observation_id, outcome)`` for each observation, in order.
+
+        Complete responses are expanded with :meth:`expand_response`.
+        """
+        for obs in observations:
+            if obs.observation_id is None:
+                for observation_id, outcome in self.expand_response(obs.treatment, obs.response):
+                    yield obs.treatment, observation_id, outcome
+            else:
+                self.validate_observation(obs.treatment, obs.observation_id, obs.response)
+                yield obs.treatment, obs.observation_id, obs.response

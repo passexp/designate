@@ -40,8 +40,8 @@ db = connect_db("sqlite://")                    # in memory
 | `dolt://…` | `DoltBackend` | Prefix rewritten to `postgresql://`; needs `designate-core[dolt]` |
 
 Constructing a backend creates the tables and indexes (`CREATE … IF NOT
-EXISTS`) and then checks that `participants.trained_version` and
-`model_versions.n_responses` exist. A database created by an older version of
+EXISTS`) and then checks that `participants.trained_version`,
+`observations.trained_version` and `model_versions.n_responses` exist. A database created by an older version of
 designate fails that check with `RuntimeError`; there is no migration, so start
 from a new database.
 
@@ -78,6 +78,24 @@ One row per participant, written by `AssignmentService.assign` and updated by
 Indexes: `idx_participants_created_at` (`created_at`),
 `idx_participants_trained` (`trained_version`).
 
+### `observations`
+
+Independently keyed outcomes of an `ObservationStreamModel` (for the
+pair-batch models, one row per answered pair), written by
+`AssignmentService.record_observations` and by `record_response` for those
+models.
+
+| Column | SQLite | PostgreSQL / Dolt | Content |
+|--------|--------|-------------------|---------|
+| `participant_id` | `TEXT NOT NULL`, references `participants` | same | Participant identifier |
+| `observation_id` | `TEXT NOT NULL` | `TEXT NOT NULL` | Model-defined key within the participant's treatment |
+| `response` | `TEXT NOT NULL` | `TEXT NOT NULL` | Latest value (canonical JSON) |
+| `recorded_at` | `INTEGER NOT NULL` | `BIGINT NOT NULL` | Time the key was first stored, µs; a revision keeps it |
+| `trained_version` | `TEXT` | `TEXT` | First version that learned from the observation |
+
+Primary key `(participant_id, observation_id)`. Indexes:
+`idx_observations_recorded_at`, `idx_observations_trained`.
+
 ### `model_versions`
 
 One row per model version. A version exists exactly when it has a row here.
@@ -87,7 +105,7 @@ One row per model version. A version exists exactly when it has a row here.
 | `version` | `TEXT PRIMARY KEY` | `TEXT PRIMARY KEY` | Version string, also the storage key |
 | `version_time` | `INTEGER NOT NULL` | `BIGINT NOT NULL` | Creation time, µs |
 | `kind` | `TEXT NOT NULL` | `TEXT NOT NULL` | `initial`, `full` or `incremental` |
-| `n_responses` | `INTEGER NOT NULL` | `BIGINT NOT NULL` | Responses the model had learned from |
+| `n_responses` | `INTEGER NOT NULL` | `BIGINT NOT NULL` | Responses (observations, for an observation-stream model) the model had learned from |
 | `preprocessor` | `TEXT` | `TEXT` | JSON of the feature graph's state, or `NULL` |
 
 Index: `idx_model_versions_time` (`version_time`). Rows are read back as
@@ -102,7 +120,12 @@ Index: `idx_model_versions_time` (`version_time`). Rows are read back as
 | `query_participants(fields, where=(), order_by=None)` | Rows matching every `Predicate`, decoded; `order_by` adds `participant_id` as a tie-breaker |
 | `count_participants(where=())` | Row count matching every `Predicate` |
 | `record_response(pid, response)` | Sets `response` and `response_time = now()` only if the participant has a treatment and no response; returns the time. `KeyError` if absent or unassigned, `ResponseAlreadyRecordedError` if a response exists, `ValueError` for `None` |
-| `insert_version(version, trained_participants=())` | Inserts the `model_versions` row and sets `trained_version` on the listed participants whose `trained_version` is `NULL`, in one transaction |
+| `replace_response(pid, response)` | Overwrites `response` (setting `response_time` only if unset) for an assigned participant; used for observation-stream models, whose complete response may be revised. `KeyError` if absent or unassigned |
+| `count_assigned(version)` | Participants with a treatment whose `model_version` is `version` (the schedule position for `uses_assignment_index` models) |
+| `upsert_observations(pid, [(observation_id, response), …])` | In one transaction: inserts new keys stamped `recorded_at = now()`, leaves identical values alone and replaces changed ones (keeping `recorded_at` and `trained_version`); returns `ObservationWrite(created, updated, unchanged)` |
+| `query_observations(fields, untrained=False)` | Observations joined to their participant (`fields` may include `processed_data`, `treatment`, `assignment_probs`), ordered by `recorded_at`, `participant_id`, `observation_id` |
+| `count_observations(untrained=False)` / `has_observations(pid)` | Observation counts |
+| `insert_version(version, trained_participants=(), trained_observations=())` | Inserts the `model_versions` row and sets `trained_version` on the listed participants (and `(participant_id, observation_id)` keys) whose `trained_version` is `NULL`, in one transaction |
 | `set_preprocessor(version, json)` | Replaces a version's preprocessor snapshot |
 | `latest_version(kinds=None)` | Newest row by `version_time` (then `version`), optionally restricted to kinds |
 | `get_version(version)` | The row; `KeyError` if absent |
@@ -374,12 +397,18 @@ via the current feature names, `treatment`, `response`, and `propensity` =
 `MonitorService(config, db).check_thresholds()` returns a `MonitorAction`:
 
 1. `NONE` for a `StaticModel`.
-2. `FULL_RETRAIN` if the number of responded participants minus the
+2. With `updates.final_update_at`: `NONE` if the latest version's
+   `n_responses` is at least that milestone; otherwise `INCREMENTAL_UPDATE`
+   if the total count has reached it.
+3. `FULL_RETRAIN` if the number of responded participants minus the
    `n_responses` of the latest `full` or `initial` version is at least
    `updates.retrain_every`.
-3. `INCREMENTAL_UPDATE` if at least `updates.incremental_every` responded
+4. `INCREMENTAL_UPDATE` if at least `updates.incremental_every` responded
    participants have `trained_version IS NULL`.
-4. `NONE` otherwise.
+5. `NONE` otherwise.
+
+For an `ObservationStreamModel` every count is of stored observations
+instead of responded participants.
 
 The counters are independent: an incremental update stamps
 `trained_version` (resetting the second count) but does not change the first,
@@ -432,7 +461,11 @@ runner package.
 - **Updates** — the monitor loop, `manual_train` (`POST /train`) and refresh
   reloads share one `asyncio.Lock`. An update takes a preprocessor snapshot,
   runs the update, and loads the new version. Assignments are not gated by
-  this lock.
+  this lock, except in `updates.mode: response_barrier`: there the monitor
+  loop is not started, and assignments, response and observation
+  submissions all take the lock; a submission checks the thresholds and
+  makes and loads the due update before releasing it. Startup also makes an
+  update that is already due.
 - **Background assignments** — `submit_in_background` keeps one task per
   participant until it finishes; a second submission returns `False`, and
   `submit_and_assign` for a pending participant awaits the same task. Waiters
