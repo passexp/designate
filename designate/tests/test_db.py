@@ -33,7 +33,7 @@ def _postgres() -> DatabaseBackend:
 
     assert PG_URL is not None
     with psycopg.connect(PG_URL, autocommit=True) as conn:
-        conn.execute("DROP TABLE IF EXISTS participants, model_versions")
+        conn.execute("DROP TABLE IF EXISTS observations, participants, model_versions")
     from designate.db.postgres import PostgresBackend
 
     return PostgresBackend(PG_URL)
@@ -284,3 +284,76 @@ def test_old_schema_rejected(tmp_path):
         conn.execute("CREATE TABLE participants (participant_id TEXT PRIMARY KEY, created_at TEXT)")
     with pytest.raises(RuntimeError, match="older version of designate"):
         SQLiteBackend(str(path))
+
+
+# ── Observations ──
+
+
+def test_observation_upsert_is_idempotent_and_revisions_keep_their_time(db):
+    _assign(db, "p1")
+    assert db.upsert_observations("p1", [("a", 1), ("b", {"x": [1, 2]})]).created == 2
+    first = db.query_observations(["observation_id", "recorded_at"])
+    write = db.upsert_observations("p1", [("a", 1), ("b", {"x": [1, 2]})])
+    assert (write.created, write.updated, write.unchanged) == (0, 0, 2)
+    write = db.upsert_observations("p1", [("a", 0), ("c", 1)])
+    assert (write.created, write.updated, write.unchanged) == (1, 1, 0)
+    rows = db.query_observations(["observation_id", "response", "recorded_at"])
+    assert [(r["observation_id"], r["response"]) for r in rows] == [
+        ("a", 0),
+        ("b", {"x": [1, 2]}),
+        ("c", 1),
+    ]
+    assert [r["recorded_at"] for r in rows[:2]] == [r["recorded_at"] for r in first]
+    assert rows[0]["recorded_at"].tzinfo is not None
+    assert db.count_observations() == 3
+    assert db.has_observations("p1") and not db.has_observations("p2")
+
+
+def test_observation_query_joins_the_assignment(db):
+    db.upsert_participant(
+        "p1", {"processed_data": {"x": 0.5}, "treatment": "T", "assignment_probs": {"a": 1.0}}
+    )
+    db.upsert_observations("p1", [("a", 1)])
+    (row,) = db.query_observations(
+        ["participant_id", "observation_id", "processed_data", "treatment", "assignment_probs"]
+    )
+    assert row == {
+        "participant_id": "p1",
+        "observation_id": "a",
+        "processed_data": {"x": 0.5},
+        "treatment": "T",
+        "assignment_probs": {"a": 1.0},
+    }
+    with pytest.raises(ValueError, match="Invalid observation column"):
+        db.query_observations(["raw_data"])
+
+
+def test_version_stamps_untrained_observations_once(db):
+    _assign(db, "p1")
+    db.upsert_observations("p1", [("a", 1), ("b", 0)])
+    db.insert_version(_version("v1"), (), [("p1", "a")])
+    assert db.count_observations(untrained=True) == 1
+    db.insert_version(_version("v2"), (), [("p1", "a"), ("p1", "b")])
+    db.upsert_observations("p1", [("a", 0)])  # a revision stays attributed to v1
+    rows = db.query_observations(["observation_id", "trained_version"])
+    assert {r["observation_id"]: r["trained_version"] for r in rows} == {"a": "v1", "b": "v2"}
+    assert db.count_observations(untrained=True) == 0
+
+
+def test_replace_response_overwrites_and_keeps_the_first_time(db):
+    _assign(db, "p1")
+    t = db.record_response("p1", [1, 0])
+    db.replace_response("p1", [0, 0])
+    row = db.get_participant("p1", ["response", "response_time"])
+    assert row == {"response": [0, 0], "response_time": t}
+    with pytest.raises(KeyError):
+        db.replace_response("ghost", [1])
+
+
+def test_count_assigned_by_version(db):
+    db.upsert_participant("a", {"treatment": "A", "model_version": "v1"})
+    db.upsert_participant("b", {"treatment": "B", "model_version": "v1"})
+    db.upsert_participant("c", {"treatment": "B", "model_version": "v2"})
+    db.upsert_participant("d", {"raw_data": {}, "model_version": "v1"})
+    assert db.count_assigned("v1") == 2
+    assert db.count_assigned("v3") == 0

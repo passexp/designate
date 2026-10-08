@@ -9,6 +9,25 @@ Granular tasks for this project. Schema:
 
 ---
 
+## Replay observation-stream models from their stored observations
+
+`analysis/src/analysis/replay.py` rebuilds versions from participants' complete responses, so for
+`bt_set_disagreement` and `pairwise_rank_then_evaluate` it ignores outcomes submitted one at a time
+through `POST /submit-observations` (the `observations` table) and their `recorded_at` order. Load
+the observations (`DatabaseBackend.query_observations`) into `ParticipantData` and rebuild
+`ObservationStreamModel` versions from them, as `ModelUpdateService._train_observations` does.
+Replay must also pass the per-version assignment index to `uses_assignment_index` models
+(`BaseModel.assign(..., assignment_index=...)`); `pairwise_rank_then_evaluate` raises without it once
+its ranking is frozen.
+
+## Make response-barrier updates safe across runner replicas
+
+`updates.mode: response_barrier` serializes assignments, submissions and updates with the
+process-local `asyncio.Lock` in `runner/src/runner/orchestration.py`, so two replicas sharing a
+database can each assign from the old version after a threshold. Take a database-level lock (e.g. a
+PostgreSQL advisory lock) around the same sections, or refuse to start a barrier experiment whose
+database another runner is using; until then the docs say to run one replica.
+
 ## Scale Thompson Sampling's Monte Carlo draw count to the update cadence
 
 `thompson_sampling.py` (~lines 157–173) hardcodes 1000 posterior draws per probability computation

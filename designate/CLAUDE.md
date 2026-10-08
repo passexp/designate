@@ -13,12 +13,13 @@ from designate.config import load_config, ExperimentConfig
 from designate.preprocessing import Preprocessor, build_graph, features_to_array
 from designate.models import (
     BaseModel, StaticModel, AssignmentTimeModel, OutcomeModel, IncrementalModel, CovariateModel,
+    ObservationStreamModel, BTSetDisagreementModel, PairwiseRankThenEvaluateModel,
     ModelParams, build_model, register_model, get_model_class, serialize_model, deserialize_model,
     EpsGreedyMixin, EpsGreedyParams, BootstrapTSMixin, BootstrapTSParams, JoblibMixin,
 )
 from designate.services import AssignmentService, ModelUpdateService, MonitorService, MonitorAction
 from designate.db import connect_db, DatabaseBackend, SQLiteBackend, PostgresBackend, DoltBackend
-from designate.db import ModelVersion, VersionKind, Predicate, ResponseAlreadyRecordedError
+from designate.db import ModelVersion, VersionKind, Predicate, ResponseAlreadyRecordedError, ObservationWrite
 from designate.storage import StorageBackend, FilesystemStorage, MemoryStorage
 from designate.types import Observation, DiscreteAssignment, PairAssignment
 ```
@@ -30,7 +31,7 @@ from designate.types import Observation, DiscreteAssignment, PairAssignment
 
 - `src/designate/config/` — `schema.py` (covariates = input schema, `features`/`output` graph, treatments, model, updates; unknown keys rejected), `loader.py` (JSON/YAML)
 - `src/designate/preprocessing.py` — `build_graph` (config → `onorm.Graph`, default graph), `Preprocessor` (validate/encode/transform, JSON state)
-- `src/designate/models/` — `base.py` (base types, `ModelParams`), `registry.py` (`ModelType`, `register_model`, `build_model`), `mixins.py`, `serialization.py`, one module per built-in model (fixed, Thompson sampling, DTS, BWD, linear TS, Tsallis-INF)
+- `src/designate/models/` — `base.py` (base types, `ModelParams`), `registry.py` (`ModelType`, `register_model`, `build_model`), `mixins.py`, `serialization.py`, one module per built-in model (fixed, Thompson sampling, DTS, BWD, linear TS, Tsallis-INF, BT set-disagreement, pairwise rank-then-evaluate)
 - `src/designate/services/` — `assignment.py`, `model_update.py`, `monitor.py`
 - `src/designate/db/` — `base.py` (all SQL, `DatabaseBackend`), `sqlite.py`, `postgres.py`, `dolt.py`
 - `src/designate/storage/` — model blob storage (filesystem, memory)
@@ -42,8 +43,10 @@ from designate.types import Observation, DiscreteAssignment, PairAssignment
 
 - The database is the authority for model versions: a version exists iff it has a `model_versions` row (`version, version_time, kind [initial|full|incremental], n_responses, preprocessor`). Storage only holds blobs by version (`save_model`/`load_model`, atomic on the filesystem); a blob without a row is ignored.
 - `participants.trained_version` is the first version that used a response; incremental updates consume exactly the responses with `trained_version IS NULL` and stamp them in the same transaction as the version row.
+- `ObservationStreamModel`s (the pair-batch models) take independently keyed outcomes stored in `observations` (one row per `(participant_id, observation_id)`, latest value, `recorded_at` = first stored, own `trained_version`). They are always rebuilt from the latest snapshot, and thresholds count observations; a revision is never a new unit.
+- `updates.mode: response_barrier` and `updates.final_update_at` are config; `uses_assignment_index` models get their position within the loaded version (`db.count_assigned`).
 - Timestamps are integer UTC microseconds set by the server clock; JSON columns are TEXT. Old databases are rejected at connect.
 - `covariates` only validates/encodes; every learned transformation is a node of the feature graph in `preprocessing.py` (onorm `Graph`). The graph is compiled during config validation. The live preprocessor state belongs to `AssignmentService` and is snapshotted into each version row.
-- Models subclass exactly one of `StaticModel`, `AssignmentTimeModel` (implements `assign_treatment` + `absorb`), `OutcomeModel` (`train`) or `IncrementalModel` (`_update`); `CovariateModel` adds `D`. Hyperparameters are a nested `Params(ModelParams)`. `build_model(config)` is the only config → model path (injects labels, `D`, seed). Stored model = JSON of `to_dict()` (`format_version` 2).
+- Models subclass exactly one of `StaticModel`, `AssignmentTimeModel` (implements `assign_treatment` + `absorb`), `OutcomeModel` (`train`), `IncrementalModel` (`_update`) or `ObservationStreamModel` (`train`, `expand_response`, `validate_observation`); `CovariateModel` adds `D`. Hyperparameters are a nested `Params(ModelParams)`. `build_model(config)` is the only config → model path (injects labels, `D`, seed). Stored model = JSON of `to_dict()` (`format_version` 2).
 - `compute_treatment_probs` is a pure query (RNG may advance).
 - Balancing Walk Design (BWD) is implemented natively (`designate.models.bwd_model`), not as an external dependency.

@@ -29,6 +29,7 @@ engine](../guides/analysis/data-and-replay.md) does with it.
 | `AssignmentTimeModel` | Inside `assign_treatment` | `_reset`, `compute_treatment_probs`, `assign_treatment`, `absorb(observations)` | Inherited `replay`: `_reset`, then `absorb` over every assigned participant, in assignment order | Falls back to a full rebuild |
 | `OutcomeModel` | When outcomes are observed, in batch | `_reset`, `compute_treatment_probs`, `train(observations)` | `train` over every responded participant, in assignment order | Falls back to a full rebuild |
 | `IncrementalModel` (an `OutcomeModel`) | One outcome at a time | `_reset`, `compute_treatment_probs`, `_update(observation)` | Inherited `train`: `_reset`, then `partial_fit` per observation | `partial_fit` for each response not yet used by any version |
+| `ObservationStreamModel` (an `OutcomeModel`) | From independently keyed observations, in batch | `_reset`, `compute_treatment_probs`, `train(observations)`, `expand_response`, `validate_observation` | `train` over every stored observation, in the order first recorded | Falls back to a full rebuild |
 
 Add the `CovariateModel` mixin (listed before the base type) when the model
 reads the covariate vector and needs its dimension: the constructor then takes
@@ -103,6 +104,61 @@ Updates receive `designate.types.Observation` instances:
 | `treatment` | The stored treatment label |
 | `response` | The recorded response, or `None` (assignment-time replay of unresponded participants) |
 | `propensity` | The logged probability of `treatment` from `assignment_probs`, or `None` if it was not recorded or lies outside `(0, 1]` |
+| `observation_id` | For an `ObservationStreamModel`, the key of the observation `response` belongs to; `None` when `response` is a complete response |
+
+## Independently Keyed Observations
+
+Most models take one treatment and one response per participant. Subclass
+`ObservationStreamModel` when the treatment defines several outcomes that can
+arrive (and be corrected) separately, such as the comparisons in a batch:
+
+```python
+from designate.models import ObservationStreamModel
+
+
+class MyTaskBatchModel(ObservationStreamModel):
+    def expand_response(self, treatment, response):
+        """Complete response → [(observation_id, outcome), ...]; ValueError if invalid."""
+        tasks = json.loads(treatment)["tasks"]
+        if not isinstance(response, list) or len(response) != len(tasks):
+            raise ValueError("one outcome per task")
+        return list(zip(tasks, response))
+
+    def validate_observation(self, treatment, observation_id, response):
+        """ValueError unless observation_id belongs to treatment and response is valid."""
+        ...
+
+    def train(self, observations):
+        self._reset()
+        for treatment, observation_id, outcome in self.iter_outcomes(observations):
+            ...
+```
+
+The runner then accepts outcomes one or many at a time at
+[`POST /submit-observations`](../reference/rest-api.md#post-submit-observations),
+stores the latest value per `(participant_id, observation_id)` in the
+`observations` table, and validates every id against the participant's
+stored treatment. A complete response at `POST /submit-response` is split
+with `expand_response` onto the same keys. `validate_response` defaults to
+calling `expand_response`.
+
+Update thresholds count observations, not participants, and every update is
+a full rebuild from the latest stored values (`incremental_update` delegates
+to `train`), so a revised value replaces the one it revises and is not
+counted again. `train` receives one `Observation` per stored observation,
+with `observation_id` set; `iter_outcomes` also expands complete responses
+(`observation_id=None`), which the `Experiment` API and the replay engine
+may pass.
+
+### Scheduled assignments
+
+A model whose assignments follow a prespecified schedule sets the class
+attribute `uses_assignment_index = True` and overrides
+`assign_treatment_at(x, assignment_index)`. The assignment service then
+passes each participant's zero-based position among the participants
+already assigned by the loaded model version, counted from the database, so
+the schedule survives restarts. `pairwise_rank_then_evaluate` uses this for
+its evaluation stage.
 
 ## Example: Epsilon-Greedy Running Means
 
@@ -497,6 +553,7 @@ and the replay engine dispatch on it with `isinstance`:
 | `AssignmentTimeModel` | `replay` over assigned participants (`treatment IS NOT NULL`), ordered by `created_at` | Delegates to `train` | Assigns every participant in order; state advances inside `assign_treatment` |
 | `OutcomeModel` | `train` over responded participants, ordered by `created_at`; `RuntimeError` if there are none | Delegates to `train` | Rebuilds each full version from the responses it used |
 | `IncrementalModel` | As `OutcomeModel` | Loads the latest version and calls `partial_fit` for each response with `trained_version IS NULL`, ordered by `created_at`; `RuntimeError` if there are none | As `OutcomeModel`, plus `partial_fit` at each incremental version with the responses it consumed |
+| `ObservationStreamModel` | `train` over every stored observation, ordered by first-recorded time; `n_responses` counts observations | Delegates to `train` | As `OutcomeModel`, from complete responses only (individually submitted observations are not replayed) |
 
 Every version keeps the experiment's seed (a full rebuild uses the seed of the
 initial model), and services assign through `BaseModel.assign(x, key=participant_id)`,

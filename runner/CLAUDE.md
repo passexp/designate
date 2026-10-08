@@ -3,7 +3,7 @@
 FastAPI app that serves one experiment. At startup it reads its environment
 (`RuntimeConfig.from_env`: `DESIGNATE_CONFIG` required; `DATABASE_URL`,
 `STORAGE_PATH`, `MONITOR_POLL_INTERVAL`, `MODEL_REFRESH_INTERVAL`,
-`MAX_WORKERS` (≥ 4), `LOG_LEVEL`, `DESIGNATE_PLUGINS`), imports the plugin modules, loads and validates the experiment config, connects
+`MAX_WORKERS` (≥ 4), `LOG_LEVEL`, `DESIGNATE_PLUGINS`, `CORS_ALLOWED_ORIGINS`), imports the plugin modules, loads and validates the experiment config, connects
 the database (`designate.db.connect_db`) and `FilesystemStorage`, and starts an
 `AsyncOrchestrator`. The orchestrator records the initial model if none exists,
 loads the latest version, runs assignments and model updates in a thread pool,
@@ -14,10 +14,14 @@ the preprocessor state.
 
 Endpoints: `POST /assign`, `POST /submit-covariates` (202),
 `GET /assign-treatment/{id}`, `GET /get-treatment/{id}`,
-`POST /submit-response` (204; server stamps `response_time`), `POST /train`,
+`POST /submit-response` (204; server stamps `response_time`; identical retries are
+no-ops), `POST /submit-observations` (observation-stream models), `POST /train`,
 `GET /health` (503 unless the DB answers and a model is loaded), `GET /schema`,
-`GET /metrics`. Invalid covariates → 422, unknown participant → 404, second
-response → 409, no model → 503, background assignment still running → 408.
+`GET /metrics`. Invalid covariates → 422, unknown participant → 404, a different
+second response or conflicting `fallback_assignment` → 409, no model → 503,
+background assignment still running → 408. With `updates.mode: response_barrier`
+the monitor loop is off; assignments and submissions take the update lock and a
+submission makes the due update before returning.
 
 ## Key Imports
 

@@ -10,8 +10,8 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from designate.config.schema import ExperimentConfig
-from designate.db.base import DatabaseBackend
+from designate.config.schema import ExperimentConfig, UpdateMode
+from designate.db.base import DatabaseBackend, ObservationWrite
 from designate.services.assignment import AssignmentService
 from designate.services.model_update import ModelUpdateService
 from designate.services.monitor import MonitorAction, MonitorService
@@ -33,6 +33,12 @@ class AsyncOrchestrator:
 
     * **Monitor loop** — polls :meth:`MonitorService.check_thresholds` on
       ``monitor_poll_interval`` and triggers training when thresholds are met.
+      Not started in ``updates.mode: response_barrier``, where the
+      thresholds are checked synchronously after every stored response or
+      observation batch instead, and assignments and responses are
+      serialized with updates by the same lock, so the response that
+      reaches a threshold closes the old model before any later assignment.
+      The lock is per process: run one replica when exact barriers matter.
     * **Model refresh loop** — polls the database for new model versions on
       ``model_refresh_interval`` and reloads the assignment service when a
       newer version appears.
@@ -59,6 +65,7 @@ class AsyncOrchestrator:
         self._assignment = AssignmentService(experiment_config, db, storage)
         self._monitor = MonitorService(experiment_config, db)
         self._updater = ModelUpdateService(experiment_config, db, storage)
+        self._barrier = experiment_config.updates.mode == UpdateMode.RESPONSE_BARRIER
 
         self._pool = ThreadPoolExecutor(max_workers=runtime_config.max_workers)
         self._monitor_task: asyncio.Task[None] | None = None
@@ -84,7 +91,15 @@ class AsyncOrchestrator:
             self._assignment.model_version,
         )
 
-        self._monitor_task = asyncio.create_task(self._monitor_loop(), name="orchestrator-monitor")
+        if self._barrier:
+            # Catch up on a threshold reached by a response stored just before
+            # a restart, before the update it triggered was made.
+            async with self._lock:
+                await self._apply_due_update()
+        else:
+            self._monitor_task = asyncio.create_task(
+                self._monitor_loop(), name="orchestrator-monitor"
+            )
         self._refresh_task = asyncio.create_task(
             self._model_refresh_loop(), name="orchestrator-refresh"
         )
@@ -129,12 +144,17 @@ class AsyncOrchestrator:
             return await asyncio.shield(pending)
         return await self._assign(participant_id, covariates)
 
+    def _gate(self) -> contextlib.AbstractAsyncContextManager[Any]:
+        """The update lock in response-barrier mode; otherwise no lock."""
+        return self._lock if self._barrier else contextlib.nullcontext()
+
     async def _assign(self, participant_id: str, covariates: dict[str, Any]) -> AssignmentResult:
         loop = asyncio.get_running_loop()
-        with self.metrics.time_assignment():
-            result = await loop.run_in_executor(
-                self._pool, self._assignment.assign, participant_id, covariates
-            )
+        async with self._gate():
+            with self.metrics.time_assignment():
+                result = await loop.run_in_executor(
+                    self._pool, self._assignment.assign, participant_id, covariates
+                )
         self._failed.pop(participant_id, None)
         self.metrics.set_model_version(self.model_version)
         return result
@@ -203,23 +223,87 @@ class AsyncOrchestrator:
         return await self._update(self._updater.train)
 
     async def _update(self, update: Callable[[str], str]) -> str:
-        loop = asyncio.get_running_loop()
         async with self._lock:
-            with self.metrics.time_training():
-                state = await loop.run_in_executor(self._pool, self._assignment.preprocessor_state)
-                version = await loop.run_in_executor(self._pool, update, state)
-                await loop.run_in_executor(self._pool, self._assignment.load_model, version)
+            return await self._update_locked(update)
+
+    async def _update_locked(self, update: Callable[[str], str]) -> str:
+        """Make a model version and load it (the caller holds ``self._lock``)."""
+        loop = asyncio.get_running_loop()
+        with self.metrics.time_training():
+            state = await loop.run_in_executor(self._pool, self._assignment.preprocessor_state)
+            version = await loop.run_in_executor(self._pool, update, state)
+            await loop.run_in_executor(self._pool, self._assignment.load_model, version)
         self.metrics.set_model_version(version)
         return version
+
+    async def _apply_due_update(self) -> None:
+        """Make the update the thresholds call for, if any (the caller holds ``self._lock``)."""
+        loop = asyncio.get_running_loop()
+        action = await loop.run_in_executor(self._pool, self._monitor.check_thresholds)
+        if action == MonitorAction.NONE:
+            return
+        update = (
+            self._updater.train
+            if action == MonitorAction.FULL_RETRAIN
+            else self._updater.incremental_update
+        )
+        version = await self._update_locked(update)
+        logger.info("Threshold triggered %s; model is now %s", action.value, version)
 
     @property
     def model_version(self) -> str | None:
         """Currently loaded model version."""
         return self._assignment.model_version
 
-    def record_response(self, participant_id: str, response: Any) -> None:
-        """Validate and store a response (blocking; call from a worker thread)."""
-        self._assignment.record_response(participant_id, response)
+    async def record_response(
+        self, participant_id: str, response: Any, fallback_treatment: str | None = None
+    ) -> bool:
+        """Validate and store a response; ``False`` for a retry of the stored one.
+
+        *fallback_treatment* first registers a client-drawn uniform batch
+        (:meth:`AssignmentService.register_uniform_fallback`).  In
+        response-barrier mode the due update, if any, is made and loaded
+        before this returns — also after a retry, which may be recovering
+        from an interruption between storing a response and updating.
+        """
+        loop = asyncio.get_running_loop()
+        async with self._gate():
+            if fallback_treatment is not None:
+                await loop.run_in_executor(
+                    self._pool,
+                    self._assignment.register_uniform_fallback,
+                    participant_id,
+                    fallback_treatment,
+                )
+            recorded = await loop.run_in_executor(
+                self._pool, self._assignment.record_response, participant_id, response
+            )
+            if self._barrier:
+                await self._apply_due_update()
+        return recorded
+
+    async def record_observations(
+        self,
+        participant_id: str,
+        observations: list[tuple[str, Any]],
+        fallback_treatment: str | None = None,
+    ) -> ObservationWrite:
+        """Validate and store independently keyed observations (see :meth:`record_response`)."""
+        loop = asyncio.get_running_loop()
+        async with self._gate():
+            if fallback_treatment is not None:
+                await loop.run_in_executor(
+                    self._pool,
+                    self._assignment.register_uniform_fallback,
+                    participant_id,
+                    fallback_treatment,
+                )
+            result = await loop.run_in_executor(
+                self._pool, self._assignment.record_observations, participant_id, observations
+            )
+            if self._barrier:
+                await self._apply_due_update()
+        return result
 
     @property
     def experiment_config(self) -> ExperimentConfig:
@@ -242,12 +326,8 @@ class AsyncOrchestrator:
                 action = await loop.run_in_executor(self._pool, self._monitor.check_thresholds)
                 if action == MonitorAction.NONE:
                     continue
-
-                if action == MonitorAction.FULL_RETRAIN:
-                    version = await self._update(self._updater.train)
-                else:
-                    version = await self._update(self._updater.incremental_update)
-                logger.info("Monitor triggered %s; model is now %s", action.value, version)
+                async with self._lock:
+                    await self._apply_due_update()
             except asyncio.CancelledError:
                 raise
             except Exception:

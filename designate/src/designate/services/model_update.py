@@ -7,12 +7,15 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
+import numpy as np
+
 from designate.config.schema import ExperimentConfig
 from designate.db.base import DatabaseBackend, ModelVersion, Predicate, VersionKind, now
 from designate.models import (
     AssignmentTimeModel,
     BaseModel,
     IncrementalModel,
+    ObservationStreamModel,
     OutcomeModel,
     StaticModel,
     build_model,
@@ -32,6 +35,14 @@ _FIELDS = [
     "treatment",
     "response",
     "assignment_probs",
+    "trained_version",
+]
+_OBSERVATION_FIELDS = [
+    "participant_id",
+    "observation_id",
+    "processed_data",
+    "treatment",
+    "response",
     "trained_version",
 ]
 
@@ -74,7 +85,10 @@ class ModelUpdateService:
     def train(self, preprocessor: str | None = None) -> str:
         """Rebuild the model from the database and record it as a new version.
 
-        The rebuild (see :func:`rebuild`) keeps the experiment's seed.
+        The rebuild (see :func:`rebuild`) keeps the experiment's seed.  An
+        :class:`ObservationStreamModel` is rebuilt from the stored
+        observations instead of participant responses, and its version's
+        ``n_responses`` counts observations.
 
         Args:
             preprocessor: Preprocessor state to store with the version.
@@ -85,13 +99,36 @@ class ModelUpdateService:
         Raises:
             RuntimeError: If an outcome model has no responses to learn from.
         """
-        static = issubclass(get_model_class(self._config.model.type), StaticModel)
+        cls = get_model_class(self._config.model.type)
+        if issubclass(cls, ObservationStreamModel):
+            return self._train_observations(preprocessor)
+        static = issubclass(cls, StaticModel)
         rows = [] if static else self._query(Predicate.ASSIGNED)
         seed = experiment_seed(self._db, self._storage)
         model = rebuild(self._config, [self._observation(r) for r in rows], seed=seed)
         responded = [r for r in rows if r["response"] is not None]
         new = [r["participant_id"] for r in responded if r["trained_version"] is None]
         return self._commit(model, VersionKind.FULL, len(responded), new, preprocessor)
+
+    def _train_observations(self, preprocessor: str | None) -> str:
+        rows = self._db.query_observations(_OBSERVATION_FIELDS)
+        observations = [
+            Observation(
+                covariates=self._covariates(r["processed_data"]),
+                treatment=r["treatment"],
+                response=r["response"],
+                observation_id=r["observation_id"],
+            )
+            for r in rows
+        ]
+        seed = experiment_seed(self._db, self._storage)
+        model = rebuild(self._config, observations, seed=seed)
+        new = [
+            (r["participant_id"], r["observation_id"]) for r in rows if r["trained_version"] is None
+        ]
+        return self._commit(
+            model, VersionKind.FULL, len(rows), (), preprocessor, trained_observations=new
+        )
 
     def incremental_update(self, preprocessor: str | None = None) -> str:
         """Fold responses not yet used into the latest model.
@@ -134,24 +171,35 @@ class ModelUpdateService:
         n_responses: int,
         trained: Sequence[str],
         preprocessor: str | None,
+        *,
+        trained_observations: Sequence[tuple[str, str]] = (),
     ) -> str:
         version_time = now()
         version = _version_string(version_time)
         self._storage.save_model(version, serialize_model(model))
         self._db.insert_version(
-            ModelVersion(version, version_time, kind, n_responses, preprocessor), trained
+            ModelVersion(version, version_time, kind, n_responses, preprocessor),
+            trained,
+            trained_observations,
         )
         logger.info(
             "Recorded %s %s version %s (%d newly used responses)",
             kind,
             self._config.model.type,
             version,
-            len(trained),
+            len(trained) + len(trained_observations),
         )
         return version
 
     def _query(self, *where: Predicate) -> list[dict[str, Any]]:
         return self._db.query_participants(fields=_FIELDS, where=where, order_by="created_at")
+
+    def _covariates(self, processed: dict[str, float]) -> np.ndarray:
+        # A uniform fallback registration (see AssignmentService) has no
+        # covariates; the pair-batch models that accept one ignore them.
+        if not processed and self._feature_names:
+            return np.full(len(self._feature_names), np.nan)
+        return features_to_array(processed, self._feature_names)
 
     def _observation(self, row: dict[str, Any]) -> Observation:
         treatment = row["treatment"]

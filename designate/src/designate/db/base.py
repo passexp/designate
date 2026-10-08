@@ -15,6 +15,11 @@ Storage conventions, identical in every backend:
   used.  Incremental updates consume exactly the untrained responses and
   stamp them in the same transaction that records the new version, so a
   response is applied once regardless of timing.
+* ``observations`` holds the independently keyed outcomes of
+  observation-stream models, one row per ``(participant_id,
+  observation_id)``.  ``recorded_at`` is when the key was first stored and
+  ``trained_version`` works as for participants; a revision replaces only
+  the response, so it is never counted as a new unit.
 """
 
 from __future__ import annotations
@@ -68,6 +73,15 @@ class ResponseAlreadyRecordedError(ValueError):
     """A response was submitted for a participant that already has one."""
 
 
+@dataclass(frozen=True)
+class ObservationWrite:
+    """What :meth:`DatabaseBackend.upsert_observations` did with each observation."""
+
+    created: int = 0
+    updated: int = 0
+    unchanged: int = 0
+
+
 JSON_COLUMNS = frozenset({"raw_data", "processed_data", "assignment_probs", "response"})
 TIME_COLUMNS = frozenset({"created_at", "response_time"})
 PARTICIPANT_COLUMNS = frozenset(
@@ -84,6 +98,17 @@ PARTICIPANT_COLUMNS = frozenset(
         "trained_version",
     }
 )
+OBSERVATION_COLUMNS = {
+    "participant_id": "o.participant_id",
+    "observation_id": "o.observation_id",
+    "response": "o.response",
+    "recorded_at": "o.recorded_at",
+    "trained_version": "o.trained_version",
+    "processed_data": "p.processed_data",
+    "treatment": "p.treatment",
+    "assignment_probs": "p.assignment_probs",
+}
+_OBSERVATION_TIME_COLUMNS = frozenset({"recorded_at"})
 _PREDICATES = {
     Predicate.ASSIGNED: "treatment IS NOT NULL",
     Predicate.RESPONDED: "response IS NOT NULL",
@@ -157,6 +182,7 @@ class DatabaseBackend:
         try:
             self._execute("SELECT trained_version FROM participants WHERE 1 = 0").fetchall()
             self._execute("SELECT n_responses FROM model_versions WHERE 1 = 0").fetchall()
+            self._execute("SELECT trained_version FROM observations WHERE 1 = 0").fetchall()
         except Exception as exc:
             msg = (
                 "This database was created by an older version of designate and is not "
@@ -256,17 +282,139 @@ class DatabaseBackend:
         msg = f"Participant {participant_id!r} already has a response"
         raise ResponseAlreadyRecordedError(msg)
 
+    def count_assigned(self, model_version: str) -> int:
+        """Number of participants assigned by *model_version*."""
+        with self._lock:
+            row = self._execute(
+                "SELECT COUNT(*) FROM participants "
+                "WHERE treatment IS NOT NULL AND model_version = ?",
+                (model_version,),
+            ).fetchone()
+        return int(row[0])
+
+    def replace_response(self, participant_id: str, response: Any) -> None:
+        """Overwrite a participant's response (stamping ``response_time`` only if unset).
+
+        For observation-stream models, whose complete response is a summary
+        of revisable observations.  Ordinary responses use
+        :meth:`record_response`, which never overwrites.
+
+        Raises:
+            KeyError: If the participant does not exist or has no treatment.
+        """
+        if response is None:
+            msg = "response must not be None"
+            raise ValueError(msg)
+        with self._transaction():
+            cur = self._execute(
+                "UPDATE participants SET response = ?, "
+                "response_time = COALESCE(response_time, ?) "
+                "WHERE participant_id = ? AND treatment IS NOT NULL",
+                (json.dumps(response), to_micros(now()), participant_id),
+            )
+            if cur.rowcount != 1:
+                msg = f"Participant {participant_id!r} has not been assigned"
+                raise KeyError(msg)
+
+    # ── Observations ─────────────────────────────────────────────────
+
+    def upsert_observations(
+        self, participant_id: str, observations: Sequence[tuple[str, Any]]
+    ) -> ObservationWrite:
+        """Store ``(observation_id, response)`` pairs for a participant, atomically.
+
+        A new key is stamped with the current time.  Resubmitting the stored
+        value is a no-op; a different value replaces the response but keeps
+        ``recorded_at`` and ``trained_version``, so a revision is not a new
+        unit for the update thresholds.  Callers validate the observations
+        against the participant's treatment first.
+        """
+        t = to_micros(now())
+        created = updated = unchanged = 0
+        with self._transaction():
+            for observation_id, response in observations:
+                if response is None:
+                    msg = "response must not be None"
+                    raise ValueError(msg)
+                encoded = _canonical_json(response)
+                row = self._execute(
+                    "SELECT response FROM observations "
+                    "WHERE participant_id = ? AND observation_id = ?",
+                    (participant_id, observation_id),
+                ).fetchone()
+                if row is None:
+                    self._execute(
+                        "INSERT INTO observations "
+                        "(participant_id, observation_id, response, recorded_at) "
+                        "VALUES (?, ?, ?, ?)",
+                        (participant_id, observation_id, encoded, t),
+                    )
+                    created += 1
+                elif _canonical_json(json.loads(row[0])) == encoded:
+                    unchanged += 1
+                else:
+                    self._execute(
+                        "UPDATE observations SET response = ? "
+                        "WHERE participant_id = ? AND observation_id = ?",
+                        (encoded, participant_id, observation_id),
+                    )
+                    updated += 1
+        return ObservationWrite(created, updated, unchanged)
+
+    def query_observations(
+        self, fields: list[str], *, untrained: bool = False
+    ) -> list[dict[str, Any]]:
+        """Selected columns of every observation joined to its participant.
+
+        *fields* may name any observation column and the participant's
+        ``processed_data``, ``treatment`` and ``assignment_probs``.  Rows are
+        in ``recorded_at`` order (ties by participant and observation id).
+        """
+        invalid = set(fields) - set(OBSERVATION_COLUMNS)
+        if invalid:
+            msg = f"Invalid observation column name(s): {sorted(invalid)}"
+            raise ValueError(msg)
+        sql = (
+            f"SELECT {', '.join(OBSERVATION_COLUMNS[f] for f in fields)} "  # noqa: S608
+            "FROM observations AS o JOIN participants AS p ON p.participant_id = o.participant_id"
+        )
+        if untrained:
+            sql += " WHERE o.trained_version IS NULL"
+        sql += " ORDER BY o.recorded_at, o.participant_id, o.observation_id"
+        with self._lock:
+            rows = self._execute(sql).fetchall()
+        return [_decode_row(fields, r, _OBSERVATION_TIME_COLUMNS) for r in rows]
+
+    def count_observations(self, *, untrained: bool = False) -> int:
+        """Number of stored observations (only those no version used, if *untrained*)."""
+        sql = "SELECT COUNT(*) FROM observations"
+        if untrained:
+            sql += " WHERE trained_version IS NULL"
+        with self._lock:
+            return int(self._execute(sql).fetchone()[0])
+
+    def has_observations(self, participant_id: str) -> bool:
+        """``True`` if any observation is stored for *participant_id*."""
+        with self._lock:
+            row = self._execute(
+                "SELECT 1 FROM observations WHERE participant_id = ? LIMIT 1", (participant_id,)
+            ).fetchone()
+        return row is not None
+
     # ── Model versions ───────────────────────────────────────────────
 
     def insert_version(
         self,
         version: ModelVersion,
         trained_participants: Sequence[str] = (),
+        trained_observations: Sequence[tuple[str, str]] = (),
     ) -> None:
         """Record a model version and stamp the participants it newly learned from.
 
         Both happen in one transaction; the version row is the commit point
         for a model whose blob has already been written to storage.
+        *trained_observations* are ``(participant_id, observation_id)`` keys
+        stamped the same way.
         """
         with self._transaction():
             self._execute(
@@ -285,6 +433,12 @@ class DatabaseBackend:
                     "UPDATE participants SET trained_version = ? "
                     "WHERE participant_id = ? AND trained_version IS NULL",
                     (version.version, pid),
+                )
+            for pid, observation_id in trained_observations:
+                self._execute(
+                    "UPDATE observations SET trained_version = ? "
+                    "WHERE participant_id = ? AND observation_id = ? AND trained_version IS NULL",
+                    (version.version, pid, observation_id),
                 )
         self._after_version(version)
 
@@ -377,13 +531,19 @@ def _encode(column: str, value: Any) -> Any:
     return value
 
 
-def _decode_row(fields: Sequence[str], row: Any) -> dict[str, Any]:
+def _canonical_json(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"))
+
+
+def _decode_row(
+    fields: Sequence[str], row: Any, time_columns: frozenset[str] = TIME_COLUMNS
+) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for i, field in enumerate(fields):
         value = row[i]
         if value is not None and field in JSON_COLUMNS:
             value = json.loads(value)
-        elif field in TIME_COLUMNS:
+        elif field in time_columns:
             value = from_micros(value)
         out[field] = value
     return out

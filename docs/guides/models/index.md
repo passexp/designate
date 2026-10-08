@@ -1,6 +1,6 @@
 # Choosing a Model
 
-Designate includes six assignment models. Use this guide to pick the right one.
+Designate includes eight assignment models. Use this guide to pick the right one.
 
 ## Comparison
 
@@ -9,6 +9,8 @@ Designate includes six assignment models. Use this guide to pick the right one.
 | [Fixed Probability](fixed-probability.md) | `StaticModel` | — | No | No | Standard A/B tests, straightforward inference |
 | [Thompson Sampling](thompson-sampling.md) | `IncrementalModel` | `partial_fit` | Yes | No | Minimizing regret, quickly finding the best arm |
 | [Double Thompson Sampling](double-thompson-sampling.md) | `IncrementalModel` | `partial_fit` | Yes | No | Pairwise preferences between arms |
+| [BT Set-Disagreement](bt-set-disagreement.md) | `ObservationStreamModel` | `train` (rebuilt) | Yes | No | Ranking many items from batches of pairwise comparisons |
+| [Pairwise Rank Then Evaluate](pairwise-rank-then-evaluate.md) | `ObservationStreamModel` | `train` (rebuilt), then frozen | Selection stage only | No | Adaptive selection of a top set, then a balanced held-out evaluation |
 | [Balancing Walk Design](bwd.md) | `AssignmentTimeModel` | `assign_treatment` | No | Yes | Covariate balance and improved precision (clinical trials) |
 | [Linear Thompson Sampling](linear-thompson-sampling.md) | `IncrementalModel` | `partial_fit` | Yes | Yes | Personalised treatment based on participant covariates |
 | [Tsallis-INF](tsallis-inf.md) | `IncrementalModel` | `partial_fit` | Yes | No | Non-stationary or adversarial environments |
@@ -16,7 +18,9 @@ Designate includes six assignment models. Use this guide to pick the right one.
 The base class fixes how a model is rebuilt. A full retrain replays every assigned participant for an
 `AssignmentTimeModel` and every responded participant for an outcome model, both in assignment
 order; an incremental update folds the responses no version has used yet into an
-`IncrementalModel`. A `StaticModel` never changes.
+`IncrementalModel`. An `ObservationStreamModel` learns from independently keyed observations (one
+per comparison in a batch) and is always rebuilt from the latest stored ones. A `StaticModel` never
+changes.
 
 !!! note "Mutation semantics"
     `compute_treatment_probs` is a **pure query**: it may advance the random generator for Monte
@@ -38,6 +42,12 @@ Use [Double Thompson Sampling](double-thompson-sampling.md). Each assignment is 
 the response is the label of the preferred arm or `"tie"`. The model searches for the arm that beats
 the others in head-to-head comparisons.
 
+**"Participants judge a batch of comparisons, and I want to rank many items."**
+Use [BT Set-Disagreement](bt-set-disagreement.md). Each participant gets several pairs at once and
+outcomes can arrive one comparison at a time. When the ranking must be frozen and the top set then
+evaluated on a balanced, non-adaptive schedule, use
+[Pairwise Rank Then Evaluate](pairwise-rank-then-evaluate.md).
+
 **"I need balanced groups and better precision for treatment effect estimation."**
 Use [Balancing Walk Design](bwd.md). BWD actively maintains multivariate covariate balance, which improves the precision of treatment effect estimates compared to pure randomization — important when covariates vary in scale and you need comparable groups (e.g., clinical trials).
 
@@ -54,7 +64,7 @@ The choice of assignment model affects what estimators are valid for treatment e
 **Fixed Probability and BWD** do not adapt to outcomes. Standard estimators (difference-in-means, OLS with covariate adjustment) are unbiased. BWD's covariate balance additionally improves precision compared to pure randomization.
 
 **Outcome-adaptive models** (Thompson Sampling, Double Thompson Sampling, Linear Thompson Sampling,
-Tsallis-INF) create
+Tsallis-INF, BT Set-Disagreement and the selection stage of Pairwise Rank Then Evaluate) create
 dependence between assignment and potential outcomes. Naive difference-in-means estimates are biased
 under adaptive assignment. Valid inference requires inverse probability weighted (IPW) or augmented
 IPW (AIPW) estimators built on the **factual** assignment probabilities — the probability vector in

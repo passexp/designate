@@ -51,6 +51,8 @@ model:                      # required
 updates:                    # optional
   incremental_every: int    # default 50
   retrain_every: int        # default 500
+  final_update_at: int      # default null
+  mode: polling | response_barrier   # default polling
 
 balancer:                   # optional, not used by any component
   type: string
@@ -307,6 +309,8 @@ loading the config constructs the model once.
 | `bwd` | `delta` (0.05, in (0, 1)), `q` (`null` = uniform; a float in (0, 1) = probability of the second arm, 2 arms only; or a list of one positive weight per arm), `intercept` (true), `phi` (1.0, in [0, 1]), `initial_N` (128, ≥ 1) |
 | `linear_thompson_sampling` | `alpha` (1.0, > 0), `lam` (1.0, > 0), `intercept` (true), `outcome_min` (0.0), `outcome_max` (1.0), `n_mc` (1000, ≥ 1) |
 | `tsallis_inf` | `outcome_mode` (`reward` or `loss`, default `reward`), `outcome_min` (0.0), `outcome_max` (1.0) |
+| `bt_set_disagreement` | `batch_size` (15, ≥ 1, at most the number of pairs), `n_mc` (250, ≥ 1), `ridge_lambda` (0.3, > 0), `exploration_floor` (0.30, ≥ 0), `initial_uniform_tasks` (300, ≥ 0) |
+| `pairwise_rank_then_evaluate` | `batch_size` (15; must be `C(selected_count, 2) + selected_count`), `n_mc` (250), `selection_ridge_lambda` (0.3), `exploration_floor` (0.30), `initial_uniform_tasks` (300), `transition_after_observations` (1425, ≥ 1), `ranking_ridge_lambda` (1.0), `selected_count` (5, ≥ 2), `challenger_count` (5; must equal `selected_count`) |
 
 `bwd` and `linear_thompson_sampling` read the covariate vector; the others
 ignore it. `thompson_sampling`, `linear_thompson_sampling` and `tsallis_inf`
@@ -314,7 +318,12 @@ rescale responses to `[0, 1]` with `outcome_min` / `outcome_max`, clipping
 values outside. `tsallis_inf` importance-weights each response by its logged
 assignment probability, which the assignment service always records.
 `double_thompson_sampling` assigns a pair of arms (label `"A,B"`) and expects
-the response to be the winning label or `"tie"`. See
+the response to be the winning label or `"tie"`. `bt_set_disagreement` and
+`pairwise_rank_then_evaluate` rank the treatment labels as items: each
+participant gets a batch of pairs, and each pair's outcome is an
+independently keyed observation (see
+[BT Set-Disagreement](../guides/models/bt-set-disagreement.md)); they need at
+least three labels and reject an `outcome` block. See
 [Choosing a Model](../guides/models/index.md) for what each model does.
 
 ```yaml
@@ -328,18 +337,32 @@ model:
 
 ## `updates`
 
-When the runner updates the model, counted in responses. Only models that
-learn are updated; `fixed_probability` never is.
+When the runner updates the model, counted in outcome units: responses, or
+stored observations for an observation-stream model (`bt_set_disagreement`
+and `pairwise_rank_then_evaluate` count pair outcomes; a revised outcome is
+not a new unit). Only models that learn are updated; `fixed_probability`
+never is.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `incremental_every` | int ≥ 1 | `50` | Fold the responses not yet used by any model version into the current model once this many have accumulated. Models that cannot update incrementally are rebuilt instead. |
-| `retrain_every` | int ≥ 1 | `500` | Rebuild the model from every response once this many have arrived since the last full rebuild (or the initial model). Takes precedence when both are due. |
+| `incremental_every` | int ≥ 1 | `50` | Fold the units not yet used by any model version into the current model once this many have accumulated. Models that cannot update incrementally are rebuilt instead. |
+| `retrain_every` | int ≥ 1 | `500` | Rebuild the model from every unit once this many have arrived since the last full rebuild (or the initial model). Takes precedence when both are due. |
+| `final_update_at` | int ≥ 1 or `null` | `null` | Cumulative milestone: once this many units exist, one update is made even off the regular cadence, and none follows once a version has learned from that many. |
+| `mode` | `polling` or `response_barrier` | `polling` | How the runner checks the thresholds (below). |
 
 The two counters are independent: incremental updates do not reset the
-`retrain_every` count. The runner checks them every
+`retrain_every` count. In `polling` mode the runner checks them every
 [`MONITOR_POLL_INTERVAL`](environment-variables.md#monitor_poll_interval)
 seconds.
+
+In `response_barrier` mode there is no background check. The runner stores a
+response or observation batch, checks the thresholds, and makes and loads any
+due update before the request returns, all while holding the lock that
+assignments also take. Once an outcome reaches a threshold, no later
+assignment uses the previous model version. This adds the update's latency to
+that one request, and the lock is per process, so run a single runner replica
+when exact barriers matter. At startup the runner also makes any update that
+is already due (a response stored just before a restart).
 
 ```yaml
 updates:

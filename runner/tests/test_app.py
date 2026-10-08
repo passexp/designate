@@ -138,10 +138,13 @@ class TestRunnerRegressions:
         self.db.upsert_participant("p1", {"raw_data": {"age": 1}})
         assert self.client.get("/get-treatment/p1").status_code == 404
 
-    def test_second_response_is_409(self):
+    def test_second_different_response_is_409(self):
         self._assign()
         body = {"participant_id": "p1", "response": 1}
         assert self.client.post("/submit-response", json=body).status_code == 204
+        assert self.client.post("/submit-response", json=body).status_code == 204  # retry
+        assert self.client.get("/metrics").json()["responses_total"] == 1
+        body["response"] = 0
         assert self.client.post("/submit-response", json=body).status_code == 409
 
     def test_null_response_is_422(self):

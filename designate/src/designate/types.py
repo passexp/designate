@@ -19,7 +19,9 @@ Covariates = np.ndarray
 
 Response = float | int | bool | str
 """A single participant response.  Numeric for most models; the winning
-label (or ``"tie"``) for pairwise models."""
+label (or ``"tie"``) for pairwise models.  Observation-stream models (see
+:class:`~designate.models.ObservationStreamModel`) define their own JSON
+payloads, such as a vector of outcomes for a batch of tasks."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,12 +34,16 @@ class Observation:
         response: Observed outcome, or ``None`` for assignment-time replay.
         propensity: Logged probability with which *treatment* was assigned,
             or ``None`` when it was not recorded.
+        observation_id: For an :class:`~designate.models.ObservationStreamModel`,
+            which of the participant's independently keyed outcomes *response*
+            is; ``None`` when *response* is the participant's complete response.
     """
 
     covariates: Covariates
     treatment: str
     response: Response | None = None
     propensity: float | None = None
+    observation_id: str | None = None
 
 
 # ── Assignment result types ──────────────────────────────────────────

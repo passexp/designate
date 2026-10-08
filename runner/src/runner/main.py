@@ -4,8 +4,9 @@ Endpoints that only touch the database are plain ``def`` functions, which
 FastAPI runs in its thread pool, so blocking I/O never stalls the event
 loop.  Assignment and training run in the orchestrator's pool.
 
-Errors: invalid covariates → 422, unknown participant → 404, second
-response → 409, no model loaded → 503, assignment still running → 408.
+Errors: invalid covariates → 422, unknown participant → 404, a different
+second response or a conflicting fallback assignment → 409, no model loaded
+→ 503, assignment still running → 408.
 """
 
 from __future__ import annotations
@@ -13,17 +14,19 @@ from __future__ import annotations
 import importlib
 import logging
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlparse
 
 from designate.config import load_config
 from designate.db import ResponseAlreadyRecordedError, connect_db
+from designate.services.assignment import AssignmentConflictError
 from designate.storage import FilesystemStorage
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from runner.config import RuntimeConfig
+from runner.config import RuntimeConfig, cors_allowed_origins_from_env
 from runner.middleware import RequestLoggingMiddleware
 from runner.orchestration import AsyncOrchestrator
 
@@ -43,9 +46,35 @@ class TreatmentResponse(BaseModel):
     model_version: str | None
 
 
+class FallbackAssignmentInput(BaseModel):
+    """A batch the client drew itself because it could not get an assignment."""
+
+    method: Literal["browser_uniform_fallback"]
+    treatment: str
+
+
 class SubmitResponseRequest(BaseModel):
     participant_id: str
     response: Any
+    fallback_assignment: FallbackAssignmentInput | None = None
+
+
+class ObservationInput(BaseModel):
+    observation_id: str
+    response: Any
+
+
+class SubmitObservationsRequest(BaseModel):
+    participant_id: str
+    observations: list[ObservationInput]
+    fallback_assignment: FallbackAssignmentInput | None = None
+
+
+class ObservationReceipt(BaseModel):
+    participant_id: str
+    created: int
+    updated: int
+    unchanged: int
 
 
 class TrainResponse(BaseModel):
@@ -100,6 +129,15 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.add_middleware(RequestLoggingMiddleware)  # type: ignore[arg-type]  # BaseHTTPMiddleware subclass
+_cors_origins = cors_allowed_origins_from_env()
+if _cors_origins:
+    app.add_middleware(
+        CORSMiddleware,  # type: ignore[arg-type]
+        allow_origins=list(_cors_origins),
+        allow_methods=["GET", "POST"],
+        allow_headers=["Content-Type"],
+        expose_headers=["X-Request-ID"],
+    )
 
 
 def _orchestrator(request: Request) -> AsyncOrchestrator:
@@ -126,6 +164,22 @@ def _assignment_error(exc: Exception) -> HTTPException:
     return HTTPException(status_code=503, detail=str(exc))
 
 
+def _outcome_error(exc: Exception) -> HTTPException:
+    """Map a response/observation submission error to its HTTP status."""
+    if isinstance(exc, KeyError):
+        return HTTPException(status_code=404, detail=exc.args[0])
+    if isinstance(exc, ResponseAlreadyRecordedError | AssignmentConflictError):
+        return HTTPException(status_code=409, detail=str(exc))
+    if isinstance(exc, ValueError):
+        return HTTPException(status_code=422, detail=str(exc))
+    return HTTPException(status_code=503, detail=str(exc))
+
+
+def _fallback(request: SubmitResponseRequest | SubmitObservationsRequest) -> str | None:
+    fallback = request.fallback_assignment
+    return None if fallback is None else fallback.treatment
+
+
 # ── Endpoints ──────────────────────────────────────────────────────
 
 
@@ -137,10 +191,13 @@ async def assign(request: SubmitCovariatesRequest, raw: Request) -> TreatmentRes
         result = await orch.submit_and_assign(request.participant_id, request.covariates)
     except (ValueError, RuntimeError) as exc:
         raise _assignment_error(exc) from exc
+    # The version that made the stored assignment (an earlier one for a
+    # participant assigned before, none for a fallback registration).
+    row = await run_in_threadpool(orch.get_treatment, request.participant_id)
     return TreatmentResponse(
         participant_id=request.participant_id,
         treatment=result.to_label(),
-        model_version=orch.model_version,
+        model_version=row["model_version"] if row is not None else orch.model_version,
     )
 
 
@@ -184,23 +241,57 @@ def get_treatment(participant_id: str, request: Request) -> TreatmentResponse:
 
 
 @app.post("/submit-response", status_code=204)
-def submit_response(request: SubmitResponseRequest, raw: Request) -> None:
+async def submit_response(request: SubmitResponseRequest, raw: Request) -> None:
     """Record a participant's response; the server stamps ``response_time``.
 
-    Returns 422 for an invalid response (null, or not valid for the model or
-    the ``outcome`` config), 404 for a participant without a treatment and
-    409 if a response was already recorded.
+    Resubmitting the stored response is a no-op.  Returns 422 for an invalid
+    response (null, or not valid for the model or the ``outcome`` config),
+    404 for a participant without a treatment and 409 if a different
+    response was already recorded.  For an observation-stream model the
+    complete response is expanded into its observations, revising them.
+
+    ``fallback_assignment`` first registers a batch the client drew
+    uniformly because it could not get an assignment (pair-batch models).
     """
     orch = _orchestrator(raw)
     try:
-        orch.record_response(request.participant_id, request.response)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=exc.args[0]) from exc
-    except ResponseAlreadyRecordedError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    orch.metrics.record_response()
+        recorded = await orch.record_response(
+            request.participant_id, request.response, _fallback(request)
+        )
+    except (KeyError, ValueError, RuntimeError) as exc:
+        raise _outcome_error(exc) from exc
+    if recorded:
+        orch.metrics.record_response()
+
+
+@app.post("/submit-observations", response_model=ObservationReceipt)
+async def submit_observations(
+    request: SubmitObservationsRequest, raw: Request
+) -> ObservationReceipt:
+    """Record independently keyed outcomes for an observation-stream model.
+
+    The request is validated in full against the participant's stored
+    treatment and then stored atomically.  Identical retries are no-ops; a
+    changed value revises the stored one.  Returns 422 if the model takes no
+    observations or any observation is invalid, 404 for a participant
+    without a treatment and 409 for a conflicting ``fallback_assignment``.
+    """
+    orch = _orchestrator(raw)
+    try:
+        result = await orch.record_observations(
+            request.participant_id,
+            [(o.observation_id, o.response) for o in request.observations],
+            _fallback(request),
+        )
+    except (KeyError, ValueError, RuntimeError) as exc:
+        raise _outcome_error(exc) from exc
+    orch.metrics.record_observations(result.created + result.updated)
+    return ObservationReceipt(
+        participant_id=request.participant_id,
+        created=result.created,
+        updated=result.updated,
+        unchanged=result.unchanged,
+    )
 
 
 @app.post("/train", response_model=TrainResponse)
