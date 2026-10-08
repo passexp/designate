@@ -280,9 +280,9 @@ curl -X POST http://localhost:8000/submit-response \
   -d '{"participant_id": "user-001", "response": "algo_hybrid"}'
 ```
 
-Responses are not validated when they are submitted. A response that is neither arm of the pair
-nor `"tie"` makes every later model update fail with a `ValueError` until the stored response is
-corrected.
+A response that is neither arm of the pair nor `"tie"` is rejected when it is submitted (`422` on
+the runner, `ValueError` from `Experiment.submit_outcome`), and nothing is stored. Leave out the
+`outcome` block for this model: its responses are arm labels, not numbers.
 
 **When to use:** Participants can compare alternatives side by side but cannot score them on an
 absolute scale. See [Double Thompson Sampling](models/double-thompson-sampling.md).

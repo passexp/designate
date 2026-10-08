@@ -38,10 +38,12 @@ curl -X POST http://localhost:8000/submit-response \
   -d '{"participant_id": "user-001", "response": "algo_hybrid"}'
 ```
 
-Responses are not validated at submission. Any other value makes every later model update fail
-with `ValueError` (`DTS response must be 'algo_collaborative', 'algo_hybrid' or 'tie', got ...`)
-until the stored response is corrected. Arm labels must be non-empty, must not contain a comma, and must not equal the reserved
-response `"tie"`. Invalid labels are rejected when the experiment config loads.
+The response must be one of the two arms shown or `"tie"`. Anything else is rejected when it is
+submitted, and nothing is stored: the runner returns `422`
+(`DTS response must be 'algo_collaborative', 'algo_hybrid' or 'tie', got ...`) and
+`Experiment.submit_outcome` raises `ValueError`. Arm labels must be non-empty, must not contain a
+comma, and must not equal the reserved response `"tie"`. Invalid labels are rejected when the
+experiment config loads.
 
 `compute_treatment_probs` and the logged `assignment_probs` are probabilities over pairs, keyed by
 pair label, so the logged propensity is that of the pair actually shown.

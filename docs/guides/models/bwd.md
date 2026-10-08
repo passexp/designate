@@ -42,15 +42,24 @@ formula, so a change to it fails the test suite.
 ### Conformance to the paper
 
 Designate's implementation follows [Arbour et al. (2022)](https://proceedings.mlr.press/v162/arbour22a.html)
-with one departure: the **auto-doubling horizon** described under
-[Hyperparameters](#hyperparameters). Everything else — the probability formula, the $\alpha$
-constant, the walk update, and the multi-treatment tree — conforms.
+— the probability formula, the $\alpha$ constant and the walk update conform — with two
+departures:
 
-One implementation note for readers comparing against the reference package
-[`ddimmery/balancer-package`](https://github.com/ddimmery/balancer-package): for **unequal** target
-probabilities across more than two arms, Designate's tree weighting differs from that reference.
-Designate's version corrects the published implementation; the two agree when target probabilities
-are equal. Do not treat a numerical mismatch there as a Designate bug.
+- The **auto-doubling horizon** described under [Hyperparameters](#hyperparameters).
+- The **multi-treatment tree** gives each arm exactly one leaf. The arms are split in half
+  recursively, and each walker's target is the share of the target probability on its right
+  subtree, so every arm's marginal probability is still its `q`. The reference package
+  [`ddimmery/balancer-package`](https://github.com/ddimmery/balancer-package) instead pads the tree
+  to a power of two by duplicating leaves. With duplicated leaves, a recorded label does not say
+  which path the walk took, so a model rebuilt from the assignment history (a full retrain, restart
+  catch-up, or [exact replication](../analysis/data-and-replay.md#exact-replication)) could diverge
+  from the live one. With one leaf per arm, the label identifies every walker it moved (see
+  [Stored tree state](#stored-tree-state)).
+
+The two trees coincide only when the number of arms is a power of two and the target probabilities
+are equal. Otherwise the walkers balance different splits: with three arms, Designate's root
+separates arm 1 from arms 2–3 with $q = 2/3$, where the reference's root separates two copies of
+arm 1 from arms 2–3 with $q = 1/2$. Do not treat a numerical mismatch there as a Designate bug.
 
 ### Logged assignment probabilities are exact
 
