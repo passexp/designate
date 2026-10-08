@@ -1,332 +1,182 @@
-"""Tests for preprocessing: normalizer construction and covariate encoding."""
+"""Tests for the feature graph built from config and the Preprocessor."""
 
 from __future__ import annotations
+
+import json
+from typing import Any
 
 import numpy as np
 import pytest
 from designate.config.schema import ExperimentConfig
-from designate.preprocessing import (
-    build_encoders,
-    build_normalizers,
-    build_pipeline,
-    get_normalizable_names,
-    preprocess_covariates,
+from designate.preprocessing import Preprocessor, build_graph, features_to_array
+
+from onorm import (
+    FeatureHasher,
+    MultivariateNormalizer,
+    OneHotEncoder,
+    Pipeline,
+    StandardScaler,
+    Winsorizer,
 )
 
 
-def _config(**overrides) -> ExperimentConfig:
-    base = {
-        "experiment": {"name": "test"},
-        "covariates": {
-            "age": {"type": "numeric", "normalization": {"method": "standard"}},
-            "income": {"type": "numeric", "normalization": {"method": "standard"}},
-            "active": {"type": "boolean"},
-        },
+def _config(covariates: dict, features: dict | None = None, output=None) -> ExperimentConfig:
+    data: dict[str, Any] = {
+        "experiment": {"name": "t"},
+        "covariates": covariates,
         "treatments": {"labels": ["A", "B"]},
         "model": {"type": "fixed_probability"},
     }
-    base.update(overrides)
-    return ExperimentConfig.model_validate(base)
+    if features is not None:
+        data |= {"features": features, "output": output}
+    return ExperimentConfig.model_validate(data)
 
 
-# ── build_normalizers ──
+RICH = {
+    "age": {"type": "numeric", "min": 0},
+    "income": {"type": "numeric", "default": 40_000},
+    "country": {"type": "categorical", "values": ["DE", "FR", "US"]},
+    "city": {"type": "categorical"},
+    "emb": {"type": "vector", "dim": 2},
+    "member": {"type": "boolean", "default": False},
+}
+RICH_FEATURES = {
+    "age_w": {"inputs": ["age"], "steps": [{"winsorize": {"clip_q": [0.01, 0.99]}}]},
+    "inc": {"inputs": ["income"], "steps": ["winsorize", "standard"]},
+    "country_oh": {"inputs": ["country"], "steps": ["onehot"]},
+    "city_h": {"inputs": ["city"], "steps": [{"hash": {"n_features_out": 4}}]},
+    "x": {"inputs": ["age_w", "inc", "country_oh", "city_h", "emb"], "steps": ["whiten"]},
+}
 
 
-def test_build_normalizers_per_covariate():
-    cfg = _config()
-    norms = build_normalizers(cfg)
-    assert set(norms.keys()) == {"age", "income"}
+def _raw(rng: np.random.Generator) -> dict:
+    return {
+        "age": float(rng.uniform(18, 80)),
+        "income": float(rng.lognormal(10, 0.5)),
+        "country": ["DE", "FR", "US"][int(rng.integers(3))],
+        "city": f"city-{int(rng.integers(50))}",
+        "emb": rng.standard_normal(2).tolist(),
+        "member": bool(rng.integers(2)),
+    }
 
 
-def test_build_normalizers_skips_non_normalizable():
-    cfg = _config()
-    norms = build_normalizers(cfg)
-    assert "active" not in norms
+class TestDefaultGraph:
+    def test_passthrough_and_onehot(self):
+        pre = Preprocessor(_config(RICH))
+        assert pre.feature_names == [
+            "age",
+            "income",
+            "country=DE",
+            "country=FR",
+            "country=US",
+            *[f"city#{i}" for i in range(32)],
+            "emb[0]",
+            "emb[1]",
+            "member",
+        ]
+        x = pre.transform({"age": 30, "country": "FR", "city": "Berlin", "emb": [1, 2]})
+        assert x[:5].tolist() == [30.0, 40_000.0, 0.0, 1.0, 0.0]
+        assert x[-3:].tolist() == [1.0, 2.0, 0.0]
+
+    def test_default_graph_learns_nothing(self):
+        pre = Preprocessor(_config({"a": {"type": "numeric"}}))
+        assert pre.partial_fit_transform({"a": 5}).tolist() == [5.0]
 
 
-# ── get_normalizable_names ──
+class TestConfiguredGraph:
+    def test_structure(self):
+        graph = build_graph(_config(RICH, RICH_FEATURES, "x"))
+        assert isinstance(graph.nodes["age_w"].transform, Winsorizer)
+        inc = graph.nodes["inc"].transform
+        assert isinstance(inc, Pipeline)
+        assert [type(t) for t in inc.normalizers] == [Winsorizer, StandardScaler]
+        assert isinstance(graph.nodes["country_oh"].transform, OneHotEncoder)
+        whiten = graph.nodes["x"].transform
+        assert isinstance(whiten, MultivariateNormalizer)
+        assert whiten.n_dim == 1 + 1 + 3 + 4 + 2
+        assert graph.output_names == [f"x[{i}]" for i in range(11)]
+
+    def test_nodes_may_be_declared_before_their_parents(self):
+        features = dict(reversed(list(RICH_FEATURES.items())))
+        assert build_graph(_config(RICH, features, "x")).n_out == 11
+
+    def test_multiple_outputs_are_concatenated(self):
+        config = _config(
+            RICH,
+            {"a": {"inputs": ["age"], "steps": ["standard"]}, "c": RICH_FEATURES["country_oh"]},
+            ["a", "c", "member"],
+        )
+        assert Preprocessor(config).feature_names == [
+            "age",
+            "country=DE",
+            "country=FR",
+            "country=US",
+            "member",
+        ]
+
+    def test_runs_end_to_end(self):
+        pre = Preprocessor(_config(RICH, RICH_FEATURES, "x"))
+        rng = np.random.default_rng(0)
+        out = np.array([pre.partial_fit_transform(_raw(rng)) for _ in range(300)])
+        assert out.shape == (300, 11)
+        assert np.all(np.isfinite(out))
 
 
-def test_get_normalizable_names():
-    cfg = _config()
-    names = get_normalizable_names(cfg)
-    assert names == ["age", "income"]
+class TestPreprocessor:
+    def test_transform_does_not_learn(self):
+        pre = Preprocessor(_config(RICH, RICH_FEATURES, "x"))
+        rng = np.random.default_rng(1)
+        for _ in range(20):
+            pre.partial_fit_transform(_raw(rng))
+        state = pre.to_json()
+        pre.transform(_raw(rng))
+        assert pre.to_json() == state
+
+    def test_state_roundtrip(self):
+        config = _config(RICH, RICH_FEATURES, "x")
+        pre = Preprocessor(config)
+        rng = np.random.default_rng(2)
+        for _ in range(20):
+            pre.partial_fit_transform(_raw(rng))
+        restored = Preprocessor(config)
+        restored.load_json(pre.to_json())
+        raw = _raw(rng)
+        np.testing.assert_allclose(restored.transform(raw), pre.transform(raw))
+
+    def test_state_from_a_different_graph_is_rejected(self):
+        a = Preprocessor(_config(RICH, RICH_FEATURES, "x"))
+        b = Preprocessor(_config(RICH))
+        with pytest.raises(ValueError, match="does not match"):
+            b.load_json(a.to_json())
+
+    def test_state_is_json(self):
+        pre = Preprocessor(_config(RICH, RICH_FEATURES, "x"))
+        assert json.loads(pre.to_json())["class"] == "Graph"
+
+    def test_invalid_input_does_not_touch_state(self):
+        pre = Preprocessor(_config(RICH, RICH_FEATURES, "x"))
+        state = pre.to_json()
+        with pytest.raises(ValueError, match="Invalid value"):
+            pre.partial_fit_transform({**_raw(np.random.default_rng(3)), "country": "XX"})
+        assert pre.to_json() == state
+
+    def test_as_dict_and_back(self):
+        pre = Preprocessor(_config(RICH))
+        x = pre.transform({"age": 30, "country": "US", "city": "c", "emb": [0, 1]})
+        stored = pre.as_dict(x)
+        np.testing.assert_array_equal(features_to_array(stored, pre.feature_names), x)
 
 
-def test_get_normalizable_names_empty():
-    cfg = _config(covariates={"flag": {"type": "boolean"}})
-    assert get_normalizable_names(cfg) == []
-
-
-# ── build_pipeline ──
-
-
-def test_build_pipeline_returns_pipeline():
-    cfg = _config()
-    pipe = build_pipeline(cfg)
-    assert pipe is not None
-    # Pipeline should have n_dim=2 (age + income)
-    inner = pipe.normalizers[0]
-    assert inner.n_dim == 2  # ty can't narrow Normalizer subtype
-
-
-def test_build_pipeline_none_when_no_normalizable():
-    cfg = _config(covariates={"flag": {"type": "boolean"}})
-    assert build_pipeline(cfg) is None
-
-
-def test_build_pipeline_mixed_methods_raises():
-    cfg = _config(
-        covariates={
-            "age": {"type": "numeric", "normalization": {"method": "standard"}},
-            "income": {"type": "numeric", "normalization": {"method": "minmax"}},
-        }
+def test_hash_marks_the_right_columns_categorical():
+    """Regression: categorical positions were input indices, not column offsets."""
+    config = _config(
+        {"emb": {"type": "vector", "dim": 3}, "city": {"type": "categorical"}},
+        {"h": {"inputs": ["emb", "city"], "steps": [{"hash": {"n_features_out": 8}}]}},
+        "h",
     )
-    with pytest.raises(ValueError, match="share one normalization method"):
-        build_pipeline(cfg)
-
-
-def test_build_pipeline_fit_transform():
-    cfg = _config()
-    pipe = build_pipeline(cfg)
-    assert pipe is not None
-    # Feed some data and verify it transforms
-    for _ in range(10):
-        x = np.array([30.0, 50000.0])
-        pipe.partial_fit(x)
-    result = pipe.transform(np.array([30.0, 50000.0]))
-    assert result.shape == (2,)
-
-
-def test_build_pipeline_raises_for_pipeline_chain():
-    cfg = _config(
-        covariates={
-            "age": {
-                "type": "numeric",
-                "normalization": {"method": [{"name": "winsorize"}, "standard"]},
-            },
-        }
-    )
-    with pytest.raises(ValueError, match="parameterized step or pipeline chain"):
-        build_pipeline(cfg)
-
-
-def test_build_pipeline_raises_for_parameterized_step():
-    cfg = _config(
-        covariates={
-            "age": {
-                "type": "numeric",
-                "normalization": {"method": {"name": "winsorize", "clip_q": [0.05, 0.95]}},
-            },
-        }
-    )
-    with pytest.raises(ValueError, match="parameterized step or pipeline chain"):
-        build_pipeline(cfg)
-
-
-# ── build_normalizers with pipeline chains ──
-
-
-def test_build_normalizers_string_method():
-    from onorm import StandardScaler
-
-    cfg = _config(
-        covariates={
-            "age": {"type": "numeric", "normalization": {"method": "standard"}},
-        }
-    )
-    norms = build_normalizers(cfg)
-    assert isinstance(norms["age"], StandardScaler)
-
-
-def test_build_normalizers_parameterized_step():
-    from onorm import Winsorizer
-
-    cfg = _config(
-        covariates={
-            "age": {
-                "type": "numeric",
-                "normalization": {"method": {"name": "winsorize", "clip_q": [0.05, 0.95]}},
-            },
-        }
-    )
-    norms = build_normalizers(cfg)
-    assert isinstance(norms["age"], Winsorizer)
-    assert norms["age"].clip_q == (0.05, 0.95)
-
-
-def test_build_normalizers_pipeline_chain():
-    from onorm import Pipeline
-
-    cfg = _config(
-        covariates={
-            "age": {
-                "type": "numeric",
-                "normalization": {
-                    "method": [{"name": "winsorize", "clip_q": [0.05, 0.95]}, "standard"]
-                },
-            },
-        }
-    )
-    norms = build_normalizers(cfg)
-    assert isinstance(norms["age"], Pipeline)
-    assert len(norms["age"].normalizers) == 2
-
-
-def test_build_normalizers_pipeline_fit_transform():
-    """Per-covariate pipeline can partial_fit_transform individual scalars."""
-    cfg = _config(
-        covariates={
-            "age": {
-                "type": "numeric",
-                "normalization": {
-                    "method": [{"name": "winsorize", "clip_q": [0.01, 0.99]}, "standard"]
-                },
-            },
-        }
-    )
-    norms = build_normalizers(cfg)
-    pipe = norms["age"]
-    for val in [25.0, 30.0, 35.0, 28.0, 40.0]:
-        result = pipe.partial_fit_transform(np.array([val]))
-        assert result.shape == (1,)
-
-
-def test_build_normalizers_pipeline_serialization_round_trip():
-    """Per-covariate pipeline survives to_dict / from_dict."""
-    from onorm import Pipeline
-
-    cfg = _config(
-        covariates={
-            "age": {
-                "type": "numeric",
-                "normalization": {"method": ["winsorize", "standard"]},
-            },
-        }
-    )
-    norms = build_normalizers(cfg)
-    pipe = norms["age"]
-    # Fit some data
-    for val in [25.0, 30.0, 35.0, 28.0, 40.0]:
-        pipe.partial_fit(np.array([val]))
-
-    # Round-trip
-    data = pipe.to_dict()
-    restored = Pipeline.from_dict(data)
-    x = np.array([32.0])
-    np.testing.assert_allclose(pipe.transform(x.copy()), restored.transform(x.copy()))
-
-
-# ── preprocess_covariates ──
-
-
-def test_preprocess_numeric():
-    cfg = _config()
-    result = preprocess_covariates({"age": 25, "income": 50000}, cfg)
-    assert result["age"] == 25.0
-    assert result["income"] == 50000.0
-
-
-def test_preprocess_boolean():
-    cfg = _config()
-    result = preprocess_covariates({"age": 25, "income": 50000, "active": True}, cfg)
-    assert result["active"] == 1.0
-
-
-def test_preprocess_missing_required_raises():
-    cfg = _config(
-        covariates={
-            "age": {"type": "numeric", "required": True},
-        }
-    )
-    with pytest.raises(ValueError, match="Missing required"):
-        preprocess_covariates({}, cfg)
-
-
-def test_preprocess_missing_optional_skipped():
-    cfg = _config()
-    result = preprocess_covariates({}, cfg)
-    assert result == {}
-
-
-# ── build_encoders ──
-
-
-def test_build_encoders_onehot():
-    from onorm import OneHotEncoder
-
-    cfg = _config(
-        covariates={
-            "color": {
-                "type": "categorical",
-                "encoding": "onehot",
-                "validation": {"allowed_values": ["red", "green", "blue"]},
-            },
-        }
-    )
-    encoders = build_encoders(cfg)
-    assert "color" in encoders
-    assert isinstance(encoders["color"], OneHotEncoder)
-
-
-def test_build_encoders_ordinal():
-    from onorm import OrdinalEncoder
-
-    cfg = _config(
-        covariates={
-            "size": {
-                "type": "categorical",
-                "encoding": "ordinal",
-                "validation": {"allowed_values": ["S", "M", "L"]},
-            },
-        }
-    )
-    encoders = build_encoders(cfg)
-    assert "size" in encoders
-    assert isinstance(encoders["size"], OrdinalEncoder)
-
-
-def test_build_encoders_hashing():
-    from onorm import FeatureHasher
-
-    cfg = _config(
-        covariates={
-            "tag": {
-                "type": "categorical",
-                "encoding": "hashing",
-                "hashing": {"n_features_out": 16},
-            },
-        }
-    )
-    encoders = build_encoders(cfg)
-    assert "tag" in encoders
-    assert isinstance(encoders["tag"], FeatureHasher)
-
-
-def test_build_encoders_skips_non_categorical():
-    cfg = _config()
-    encoders = build_encoders(cfg)
-    assert "age" not in encoders
-    assert "income" not in encoders
-    assert "active" not in encoders
-
-
-def test_preprocess_with_cached_encoders():
-    cfg = _config(
-        covariates={
-            "color": {
-                "type": "categorical",
-                "encoding": "onehot",
-                "validation": {"allowed_values": ["red", "green", "blue"]},
-            },
-            "size": {
-                "type": "categorical",
-                "encoding": "ordinal",
-                "validation": {"allowed_values": ["S", "M", "L"]},
-            },
-        }
-    )
-    encoders = build_encoders(cfg)
-    without = preprocess_covariates({"color": "red", "size": "M"}, cfg)
-    with_enc = preprocess_covariates({"color": "red", "size": "M"}, cfg, encoders=encoders)
-    assert without == with_enc
+    hasher = build_graph(config).nodes["h"].transform
+    assert isinstance(hasher, FeatureHasher)
+    assert hasher.categorical == [3]
+    pre = Preprocessor(config)
+    x = pre.transform({"emb": [0.0, 0.0, 0.0], "city": "Berlin"})
+    assert np.abs(x).max() == 1.0  # one ±1 contribution, not the raw hash id

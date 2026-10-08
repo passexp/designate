@@ -32,7 +32,6 @@ _CORE_PACKAGES = [
 
 _OPTIONAL_PACKAGES = [
     "matplotlib",
-    "seaborn",
     "jupyterlab",
     "fastapi",
     "uvicorn",

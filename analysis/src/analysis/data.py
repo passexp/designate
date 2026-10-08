@@ -7,22 +7,19 @@ sorted by assignment time.
 
 from __future__ import annotations
 
-import json
 import logging
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
-from urllib.parse import urlparse
 
 import pandas as pd
-from designate.db.base import DatabaseBackend
+from designate.config.schema import ExperimentConfig
+from designate.db.base import DatabaseBackend, ModelVersion, Predicate
 from designate.models.base import BaseModel
 from designate.models.serialization import deserialize_model
+from designate.preprocessing import Preprocessor
 from designate.storage.base import StorageBackend
 from designate.storage.filesystem import FilesystemStorage
-from onorm.normalization_base import Normalizer
-
-from onorm import Pipeline
-from onorm import normalizer_from_dict as _onorm_normalizer_from_dict
 
 logger = logging.getLogger(__name__)
 
@@ -31,14 +28,13 @@ logger = logging.getLogger(__name__)
 class ParticipantData:
     """Structured participant data from a designate experiment.
 
-    The canonical data container for participant records.  Returned
-    directly by ``load_participants()`` and accepted by the replay
-    engine.  Carries covariates, outcomes, and timestamps so downstream
-    consumers (replay, analysis) can handle ordering concerns based on
-    model update semantics without the caller needing to reason about it.
+    The canonical data container for participant records, in assignment
+    order.  Returned by ``load_participants()`` and accepted by the replay
+    engine, which needs the logged model inputs (``processed``), the
+    version that assigned each participant (``model_version``) and the
+    version that first learned from its response (``trained_version``).
 
-    Additional database columns (e.g. ``processed_data``,
-    ``assignment_probs``) can be included via the ``extra`` dict when
+    Additional database columns can be included via the ``extra`` dict when
     loading with ``load_participants(db, extra_columns=[...])``.
     """
 
@@ -46,8 +42,12 @@ class ParticipantData:
     covariates: list[dict[str, Any]]
     treatments: list[str | None]
     responses: list[Any]
-    created_at: list[str | None]
-    response_time: list[str | None]
+    created_at: list[datetime | None]
+    response_time: list[datetime | None]
+    processed: list[dict[str, float] | None]
+    assignment_probs: list[dict[str, float] | None]
+    model_version: list[str | None]
+    trained_version: list[str | None]
     extra: dict[str, list[Any]]
     """Additional columns keyed by column name.  Empty by default."""
 
@@ -64,11 +64,34 @@ class ParticipantData:
                 "response": self.responses,
                 "created_at": self.created_at,
                 "response_time": self.response_time,
+                "processed_data": self.processed,
+                "assignment_probs": self.assignment_probs,
+                "model_version": self.model_version,
+                "trained_version": self.trained_version,
             }
         )
         for col, values in self.extra.items():
             df[col] = values
         return df
+
+    @classmethod
+    def from_rows(
+        cls, rows: list[dict[str, Any]], extra_columns: list[str] | None = None
+    ) -> ParticipantData:
+        """Build from database rows containing :data:`BASE_COLUMNS` (plus *extra_columns*)."""
+        return cls(
+            participant_id=[r["participant_id"] for r in rows],
+            covariates=[r["raw_data"] for r in rows],
+            treatments=[r["treatment"] for r in rows],
+            responses=[r["response"] for r in rows],
+            created_at=[r["created_at"] for r in rows],
+            response_time=[r["response_time"] for r in rows],
+            processed=[r.get("processed_data") for r in rows],
+            assignment_probs=[r.get("assignment_probs") for r in rows],
+            model_version=[r.get("model_version") for r in rows],
+            trained_version=[r.get("trained_version") for r in rows],
+            extra={col: [r[col] for r in rows] for col in extra_columns or []},
+        )
 
     @classmethod
     def from_covariates(
@@ -78,7 +101,9 @@ class ParticipantData:
     ) -> ParticipantData:
         """Construct from plain covariate dicts (testing / simulation).
 
-        Ordering is taken as-is from the input list.
+        Ordering is taken as-is from the input list.  Nothing is logged, so
+        replay fits a fresh preprocessor and uses
+        :meth:`analysis.replay.Schedule.from_updates`.
         """
         n = len(covariates)
         return cls(
@@ -88,31 +113,18 @@ class ParticipantData:
             responses=list(responses) if responses is not None else [None] * n,
             created_at=[None] * n,
             response_time=[None] * n,
+            processed=[None] * n,
+            assignment_probs=[None] * n,
+            model_version=[None] * n,
+            trained_version=[None] * n,
             extra={},
         )
 
 
 def connect_db(url: str) -> DatabaseBackend:
-    """Create a database backend from a connection URL.
-
-    Supports ``sqlite:///path/to/db``, ``postgresql://...``, and
-    ``dolt://...`` (DoltgreSQL) URLs.
-
-    Args:
-        url: Database connection URL.
-
-    Returns:
-        A connected ``DatabaseBackend`` instance.
-    """
+    """Connect to the experiment database (see :func:`designate.db.connect_db` for URLs)."""
     from designate.db import connect_db as _connect_db
 
-    if url.startswith(("postgresql://", "postgres://", "dolt://")):
-        parsed = urlparse(url)
-        if parsed.password:
-            logger.warning(
-                "Database password detected in connection URL. "
-                "Consider using environment variables or a .pgpass file instead."
-            )
     return _connect_db(url)
 
 
@@ -128,100 +140,75 @@ def connect_storage(path: str) -> FilesystemStorage:
     return FilesystemStorage(path)
 
 
+BASE_COLUMNS = [
+    "participant_id",
+    "raw_data",
+    "treatment",
+    "response",
+    "created_at",
+    "response_time",
+    "processed_data",
+    "assignment_probs",
+    "model_version",
+    "trained_version",
+]
+
+
 def load_participants(
     db: DatabaseBackend,
     extra_columns: list[str] | None = None,
 ) -> ParticipantData:
-    """Load participant data from the experiment database.
-
-    Returns a ``ParticipantData`` instance with rows sorted by
-    ``created_at`` (assignment order).  Use ``.to_dataframe()`` for
-    ad-hoc pandas analysis.
+    """Load the assigned participants from the experiment database, in assignment order.
 
     Args:
         db: Connected database backend.
-        extra_columns: Additional database columns to include (e.g.
-            ``["processed_data", "assignment_probs", "model_version"]``).
-            These are stored in ``ParticipantData.extra``.
+        extra_columns: Additional columns to include, stored in
+            ``ParticipantData.extra``.
     """
-    base_columns = [
-        "participant_id",
-        "raw_data",
-        "treatment",
-        "response",
-        "created_at",
-        "response_time",
-    ]
-    columns = base_columns + list(extra_columns or [])
-    rows = db.query_participants(fields=columns, order_by="created_at")
-    extra: dict[str, list[Any]] = {}
-    for col in extra_columns or []:
-        extra[col] = [r[col] for r in rows]
-    return ParticipantData(
-        participant_id=[r["participant_id"] for r in rows],
-        covariates=[r["raw_data"] for r in rows],
-        treatments=[r["treatment"] for r in rows],
-        responses=[r["response"] for r in rows],
-        created_at=[r["created_at"] for r in rows],
-        response_time=[r["response_time"] for r in rows],
-        extra=extra,
-    )
+    columns = BASE_COLUMNS + list(extra_columns or [])
+    rows = db.query_participants(fields=columns, where=[Predicate.ASSIGNED], order_by="created_at")
+    return ParticipantData.from_rows(rows, extra_columns)
 
 
-def load_model(storage: StorageBackend, version: str | None = None) -> BaseModel:
-    """Load and deserialize a model snapshot from storage.
-
-    Args:
-        storage: Storage backend containing model artifacts.
-        version: Specific version to load. ``None`` loads the latest.
-
-    Returns:
-        A restored ``BaseModel`` instance.
-    """
-    if version is None:
-        version = storage.get_latest_version()
-        if version is None:
-            msg = "No model versions available in storage"
-            raise RuntimeError(msg)
-    data = storage.load_model(version)
-    return deserialize_model(data)
+def _version(db: DatabaseBackend, version: str | None) -> ModelVersion:
+    record = db.get_version(version) if version else db.latest_version()
+    if record is None:
+        msg = "No model versions recorded in the database"
+        raise RuntimeError(msg)
+    return record
 
 
-def load_normalizer(
-    storage: StorageBackend,
+def load_model(
+    db: DatabaseBackend, storage: StorageBackend, version: str | None = None
+) -> BaseModel:
+    """Load a recorded model version (the latest if *version* is ``None``)."""
+    return deserialize_model(storage.load_model(_version(db, version).version))
+
+
+def load_preprocessor(
+    config: ExperimentConfig,
+    db: DatabaseBackend,
     version: str | None = None,
-) -> Pipeline | dict[str, Normalizer]:
-    """Load and deserialize normalizer state from storage.
+) -> Preprocessor:
+    """Load the preprocessor (feature graph and learned state) stored with a version.
 
     Args:
-        storage: Storage backend containing normalizer artifacts.
+        config: The experiment configuration the state belongs to.
+        db: Database with the model versions.
         version: Specific version to load. ``None`` loads the latest.
 
-    Returns:
-        A ``Pipeline`` or dict of per-covariate normalizers.
+    Raises:
+        RuntimeError: If no preprocessor state was stored with the version.
     """
-    if version is None:
-        version = storage.get_latest_version()
-        if version is None:
-            msg = "No model versions available in storage"
-            raise RuntimeError(msg)
-    blob = storage.load_normalizer(version).decode()
-    parsed = json.loads(blob)
-    if "normalizers" in parsed:
-        return {
-            name: _onorm_normalizer_from_dict(state)
-            for name, state in parsed["normalizers"].items()
-        }
-    return Pipeline.from_json(blob)
+    record = _version(db, version)
+    if record.preprocessor is None:
+        msg = f"No preprocessor state stored with version {record.version}"
+        raise RuntimeError(msg)
+    preprocessor = Preprocessor(config)
+    preprocessor.load_json(record.preprocessor)
+    return preprocessor
 
 
-def list_versions(storage: StorageBackend) -> list[str]:
-    """List available model versions in chronological order.
-
-    Args:
-        storage: Storage backend.
-
-    Returns:
-        List of version strings (e.g. ``["v20250824T044752", ...]``).
-    """
-    return storage.list_versions()
+def list_versions(db: DatabaseBackend) -> list[ModelVersion]:
+    """All recorded model versions, oldest first."""
+    return db.list_versions()

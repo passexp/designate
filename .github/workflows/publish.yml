@@ -1,0 +1,42 @@
+name: Publish
+
+# Tag <package>-v<version> to publish that package, e.g. onorm-v0.4.0.
+on:
+  push:
+    tags:
+      - "onorm-v*"
+      - "designate-core-v*"
+      - "designate-runner-v*"
+      - "designate-analysis-v*"
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Resolve package directory from tag
+        id: pkg
+        run: |
+          case "${GITHUB_REF_NAME}" in
+            onorm-v*) dir=onorm ;;
+            designate-core-v*) dir=designate ;;
+            designate-runner-v*) dir=runner ;;
+            designate-analysis-v*) dir=analysis ;;
+            *) echo "Unrecognised tag ${GITHUB_REF_NAME}" >&2; exit 1 ;;
+          esac
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+
+      - run: uv build
+        working-directory: ${{ steps.pkg.outputs.dir }}
+
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: ${{ steps.pkg.outputs.dir }}/dist/

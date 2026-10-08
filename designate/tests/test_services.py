@@ -2,28 +2,29 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Generator
-from datetime import UTC, datetime
+from typing import Any
 
 import pytest
 from designate.config.schema import (
-    CovariateConfig,
-    CovariateType,
+    DiscreteTreatments,
     ExperimentConfig,
     ExperimentMetadata,
+    FeatureConfig,
     ModelConfig,
-    MonitoringConfig,
-    Normalization,
-    NormalizationConfig,
-    TreatmentConfig,
+    NumericCovariate,
+    OutcomeConfig,
+    OutcomeType,
+    UpdatesConfig,
 )
+from designate.db.base import Predicate, VersionKind
 from designate.db.sqlite import SQLiteBackend
-from designate.models import ModelType
-from designate.models.fixed import FixedProbabilityModel
-from designate.models.serialization import deserialize_model, serialize_model
-from designate.models.tsallis_inf import TsallisInfModel
+from designate.models import BWDModel, ModelType, ThompsonSamplingModel, TsallisInfModel
+from designate.models.serialization import deserialize_model
+from designate.preprocessing import features_to_array
 from designate.services.assignment import AssignmentService
-from designate.services.model_update import ModelUpdateService
+from designate.services.model_update import ModelUpdateService, experiment_seed
 from designate.services.monitor import MonitorAction, MonitorService
 from designate.storage.memory import MemoryStorage
 from designate.types import DiscreteAssignment
@@ -31,18 +32,24 @@ from designate.types import DiscreteAssignment
 # ── Fixtures ──
 
 
-@pytest.fixture()
-def config() -> ExperimentConfig:
+def _config(model_type: str = ModelType.FIXED_PROBABILITY, **model: Any) -> ExperimentConfig:
     return ExperimentConfig(
         experiment=ExperimentMetadata(name="test-experiment"),
-        covariates={
-            "age": CovariateConfig(type=CovariateType.NUMERIC),
-        },
-        treatments=TreatmentConfig(labels=["A", "B"]),
-        model=ModelConfig(
-            type=ModelType.FIXED_PROBABILITY, hyperparameters={"treatments": ["A", "B"]}
-        ),
+        covariates={"age": NumericCovariate()},
+        treatments=DiscreteTreatments(labels=["A", "B"]),
+        model=ModelConfig(type=model_type, **model),
+        updates=UpdatesConfig(incremental_every=3, retrain_every=10),
     )
+
+
+@pytest.fixture()
+def config() -> ExperimentConfig:
+    return _config()
+
+
+@pytest.fixture()
+def ts_config() -> ExperimentConfig:
+    return _config(ModelType.THOMPSON_SAMPLING, seed=0)
 
 
 @pytest.fixture()
@@ -57,14 +64,18 @@ def storage() -> MemoryStorage:
     return MemoryStorage()
 
 
-def _seed_model(storage: MemoryStorage, treatments: list[str] | None = None) -> str:
-    """Save a FixedProbabilityModel to storage and return the version."""
-    if treatments is None:
-        treatments = ["A", "B"]
-    model = FixedProbabilityModel(treatments=treatments)
-    version = "v20260101T000000"
-    storage.save_model(version, serialize_model(model))
-    return version
+def _seed_model(config: ExperimentConfig, db: SQLiteBackend, storage: MemoryStorage) -> str:
+    return ModelUpdateService(config, db, storage).ensure_initial_model()
+
+
+def _assign_and_respond(svc: AssignmentService, db: SQLiteBackend, ids: range, response=1) -> None:
+    for i in ids:
+        svc.assign(f"p{i}", {"age": 20 + i})
+        db.record_response(f"p{i}", response)
+
+
+def _latest_model(db, storage):
+    return deserialize_model(storage.load_model(db.latest_version().version))
 
 
 # ── AssignmentService ──
@@ -72,704 +83,426 @@ def _seed_model(storage: MemoryStorage, treatments: list[str] | None = None) -> 
 
 class TestAssignmentService:
     def test_assign_persists_to_db(self, config, db, storage):
-        _seed_model(storage)
+        _seed_model(config, db, storage)
         svc = AssignmentService(config, db, storage)
         svc.load_model()
-
         treatment = svc.assign("p1", {"age": 30})
         assert isinstance(treatment, DiscreteAssignment)
-        assert treatment.label in ("A", "B")
+        row = db.get_participant(
+            "p1", ["treatment", "raw_data", "model_version", "assignment_probs"]
+        )
+        assert row["treatment"] == treatment.label
+        assert row["raw_data"] == {"age": 30}
+        assert row["model_version"] == svc.model_version
+        assert row["assignment_probs"] == {"A": 0.5, "B": 0.5}
 
-        row = db.get_participant("p1", ["treatment", "raw_data", "processed_data"])
-        assert row is not None
-        assert row["treatment"] in ("A", "B")
-        assert row["raw_data"]["age"] == 30
+    def test_duplicate_assign_returns_existing(self, config, db, storage):
+        _seed_model(config, db, storage)
+        svc = AssignmentService(config, db, storage)
+        svc.load_model()
+        first = svc.assign("p1", {"age": 30})
+        assert all(svc.assign("p1", {"age": 99}) == first for _ in range(5))
+        assert db.count_participants() == 1
 
     def test_assign_without_model_raises(self, config, db, storage):
-        svc = AssignmentService(config, db, storage)
         with pytest.raises(RuntimeError, match="No model loaded"):
-            svc.assign("p1", {"age": 30})
+            AssignmentService(config, db, storage).assign("p1", {"age": 30})
 
     def test_load_model_no_versions_raises(self, config, db, storage):
-        svc = AssignmentService(config, db, storage)
         with pytest.raises(RuntimeError, match="No model versions"):
-            svc.load_model()
+            AssignmentService(config, db, storage).load_model()
 
-    def test_load_specific_version(self, config, db, storage):
-        v = _seed_model(storage)
-        svc = AssignmentService(config, db, storage)
-        svc.load_model(v)
-        assert svc.model_version == v
-
-    def test_load_latest_version(self, config, db, storage):
-        _seed_model(storage)
-        v2 = "v20260201T000000"
-        model = FixedProbabilityModel(treatments=["A", "B"])
-        storage.save_model(v2, serialize_model(model))
-
+    def test_load_latest_and_specific_versions(self, config, db, storage):
+        v1 = _seed_model(config, db, storage)
+        v2 = ModelUpdateService(config, db, storage).train()
         svc = AssignmentService(config, db, storage)
         svc.load_model()
         assert svc.model_version == v2
+        svc.load_model(v1)
+        assert svc.model_version == v1
 
-    def test_multiple_assignments(self, config, db, storage):
-        _seed_model(storage)
+    def test_orphan_blob_is_never_loaded(self, config, db, storage):
+        """A blob without a version row (an interrupted update) is ignored."""
+        v1 = _seed_model(config, db, storage)
+        storage.save_model("v99999999T000000000000", storage.load_model(v1))
         svc = AssignmentService(config, db, storage)
         svc.load_model()
-
-        for i in range(10):
-            t = svc.assign(f"p{i}", {"age": 20 + i})
-            assert isinstance(t, DiscreteAssignment)
-            assert t.label in ("A", "B")
-
-        assert db.count_participants() == 10
-
-
-# ── MonitorService ──
-
-
-class TestMonitorService:
-    def test_no_responses_returns_none(self, config, db):
-        svc = MonitorService(config, db, batch_size=5, retrain_threshold=20)
-        assert svc.check_thresholds() == MonitorAction.NONE
-
-    def test_below_batch_returns_none(self, config, db):
-        for i in range(3):
-            db.upsert_participant(
-                f"p{i}",
-                {"response": "yes", "response_time": datetime(2026, 1, 1, tzinfo=UTC).isoformat()},
-            )
-        svc = MonitorService(config, db, batch_size=5, retrain_threshold=20)
-        assert svc.check_thresholds() == MonitorAction.NONE
-
-    def test_at_batch_returns_batch_update(self, config, db):
-        for i in range(5):
-            db.upsert_participant(
-                f"p{i}",
-                {"response": "yes", "response_time": datetime(2026, 1, 1, tzinfo=UTC).isoformat()},
-            )
-        svc = MonitorService(config, db, batch_size=5, retrain_threshold=20)
-        assert svc.check_thresholds() == MonitorAction.BATCH_UPDATE
-
-    def test_at_retrain_returns_full_retrain(self, config, db):
-        for i in range(20):
-            db.upsert_participant(
-                f"p{i}",
-                {"response": "yes", "response_time": datetime(2026, 1, 1, tzinfo=UTC).isoformat()},
-            )
-        svc = MonitorService(config, db, batch_size=5, retrain_threshold=20)
-        assert svc.check_thresholds() == MonitorAction.FULL_RETRAIN
-
-    def test_checkpoint_resets_count(self, config, db):
-        checkpoint_time = datetime(2026, 1, 15, tzinfo=UTC)
-        for i in range(10):
-            db.upsert_participant(
-                f"old{i}",
-                {
-                    "response": "yes",
-                    "response_time": datetime(2026, 1, 1, tzinfo=UTC).isoformat(),
-                },
-            )
-        db.insert_checkpoint(checkpoint_time)
-
-        # Only 2 new responses after checkpoint
-        for i in range(2):
-            db.upsert_participant(
-                f"new{i}",
-                {
-                    "response": "yes",
-                    "response_time": datetime(2026, 2, 1, tzinfo=UTC).isoformat(),
-                },
-            )
-
-        svc = MonitorService(config, db, batch_size=5, retrain_threshold=20)
-        assert svc.check_thresholds() == MonitorAction.NONE
-
-    def test_reads_thresholds_from_config_monitoring(self, db):
-        """When config.monitoring is set and no kwargs, use config values."""
-        cfg = ExperimentConfig(
-            experiment=ExperimentMetadata(name="test"),
-            covariates={"age": CovariateConfig(type=CovariateType.NUMERIC)},
-            treatments=TreatmentConfig(labels=["A", "B"]),
-            model=ModelConfig(
-                type=ModelType.FIXED_PROBABILITY, hyperparameters={"treatments": ["A", "B"]}
-            ),
-            monitoring=MonitoringConfig(batch_size=3, retrain_threshold=10),
-        )
-        for i in range(3):
-            db.upsert_participant(
-                f"p{i}",
-                {"response": "yes", "response_time": datetime(2026, 1, 1, tzinfo=UTC).isoformat()},
-            )
-        svc = MonitorService(cfg, db)
-        assert svc.check_thresholds() == MonitorAction.BATCH_UPDATE
-
-    def test_kwargs_override_config_monitoring(self, db):
-        """Explicit kwargs take precedence over config.monitoring."""
-        cfg = ExperimentConfig(
-            experiment=ExperimentMetadata(name="test"),
-            covariates={"age": CovariateConfig(type=CovariateType.NUMERIC)},
-            treatments=TreatmentConfig(labels=["A", "B"]),
-            model=ModelConfig(
-                type=ModelType.FIXED_PROBABILITY, hyperparameters={"treatments": ["A", "B"]}
-            ),
-            monitoring=MonitoringConfig(batch_size=3, retrain_threshold=10),
-        )
-        for i in range(5):
-            db.upsert_participant(
-                f"p{i}",
-                {"response": "yes", "response_time": datetime(2026, 1, 1, tzinfo=UTC).isoformat()},
-            )
-        # Config says batch_size=3 (would trigger), but kwarg overrides to 10
-        svc = MonitorService(cfg, db, batch_size=10, retrain_threshold=100)
-        assert svc.check_thresholds() == MonitorAction.NONE
-
-    def test_defaults_when_no_monitoring_config(self, config, db):
-        """Without config.monitoring or kwargs, built-in defaults apply."""
-        svc = MonitorService(config, db)
-        assert svc._batch_size == 50
-        assert svc._retrain_threshold == 500
-
-
-@pytest.fixture()
-def ts_config() -> ExperimentConfig:
-    """Thompson Sampling config for outcome-time ModelUpdateService tests."""
-    return ExperimentConfig(
-        experiment=ExperimentMetadata(name="ts-test"),
-        covariates={
-            "age": CovariateConfig(type=CovariateType.NUMERIC),
-        },
-        treatments=TreatmentConfig(labels=["A", "B"]),
-        model=ModelConfig(
-            type=ModelType.THOMPSON_SAMPLING,
-            hyperparameters={
-                "treatment_labels": ["A", "B"],
-                "prior_alpha": 1.0,
-                "prior_beta": 1.0,
-            },
-        ),
-    )
+        assert svc.model_version == v1
 
 
 # ── ModelUpdateService ──
 
 
 class TestModelUpdateService:
-    def _insert_labelled_data(self, db, n=5, response_time=None):
-        """Insert n participants with responses."""
-        if response_time is None:
-            response_time = datetime(2026, 1, 1, tzinfo=UTC)
-        tag = response_time.strftime("%m%d")
-        for i in range(n):
-            db.upsert_participant(
-                f"p{tag}_{i}",
-                {
-                    "processed_data": {"age": 25.0 + i},
-                    "treatment": "A" if i % 2 == 0 else "B",
-                    "response": str(0.5 + 0.1 * i),
-                    "response_time": response_time.isoformat(),
-                },
-            )
-
-    def test_train_produces_version(self, config, db, storage):
-        self._insert_labelled_data(db)
+    def test_initial_model_is_recorded_once(self, config, db, storage):
         svc = ModelUpdateService(config, db, storage)
-        version = svc.train()
-        assert version.startswith("v")
-        assert storage.get_latest_version() == version
+        v = svc.ensure_initial_model()
+        assert svc.ensure_initial_model() == v
+        record = db.latest_version()
+        assert (record.version, record.kind, record.n_responses) == (v, VersionKind.INITIAL, 0)
 
-    def test_train_model_is_loadable(self, config, db, storage):
-        self._insert_labelled_data(db)
-        svc = ModelUpdateService(config, db, storage)
-        version = svc.train()
+    def test_train_outcome_model_stamps_responses(self, ts_config, db, storage):
+        _seed_model(ts_config, db, storage)
+        assign = AssignmentService(ts_config, db, storage)
+        assign.load_model()
+        _assign_and_respond(assign, db, range(4))
+        assign.assign("pending", {"age": 1})
 
-        data = storage.load_model(version)
-        model = deserialize_model(data)
-        assert isinstance(model, FixedProbabilityModel)
+        version = ModelUpdateService(ts_config, db, storage).train()
+        record = db.latest_version()
+        assert (record.version, record.kind, record.n_responses) == (version, VersionKind.FULL, 4)
+        stamped = db.query_participants(
+            ["participant_id", "trained_version"], [Predicate.RESPONDED]
+        )
+        assert {r["trained_version"] for r in stamped} == {version}
+        assert db.get_participant("pending", ["trained_version"])["trained_version"] is None
+        model = _latest_model(db, storage)
+        assert isinstance(model, ThompsonSamplingModel)
+        assert sum(model.alphas.values()) == pytest.approx(2 + 4)
 
-    def test_train_no_data_raises(self, ts_config, db, storage):
-        svc = ModelUpdateService(ts_config, db, storage)
+    def test_train_without_data_raises(self, ts_config, db, storage):
         with pytest.raises(RuntimeError, match="No training data"):
-            svc.train()
+            ModelUpdateService(ts_config, db, storage).train()
 
-    def test_train_inserts_checkpoint(self, config, db, storage):
-        self._insert_labelled_data(db)
-        svc = ModelUpdateService(config, db, storage)
-        svc.train()
-        assert db.get_latest_checkpoint() is not None
+    def test_train_stores_preprocessor(self, ts_config, db, storage):
+        _seed_model(ts_config, db, storage)
+        assign = AssignmentService(ts_config, db, storage)
+        assign.load_model()
+        _assign_and_respond(assign, db, range(2))
+        ModelUpdateService(ts_config, db, storage).train(assign.preprocessor_state())
+        assert db.latest_version().preprocessor == assign.preprocessor_state()
 
-    def test_batch_update_falls_back_to_full(self, config, db, storage):
-        self._insert_labelled_data(db)
-        svc = ModelUpdateService(config, db, storage)
-        version = svc.batch_update()
-        assert storage.get_latest_version() == version
+    def test_incremental_update_uses_each_response_once(self, ts_config, db, storage):
+        _seed_model(ts_config, db, storage)
+        assign = AssignmentService(ts_config, db, storage)
+        assign.load_model()
+        update = ModelUpdateService(ts_config, db, storage)
 
-    def test_batch_update_uses_new_data_after_checkpoint(self, ts_config, db, storage):
-        import time
+        _assign_and_respond(assign, db, range(3))
+        update.incremental_update()
+        _assign_and_respond(assign, db, range(3, 5))
+        v = update.incremental_update()
 
-        # Insert old data and train — creates checkpoint at now()
-        self._insert_labelled_data(db, n=5, response_time=datetime(2025, 1, 1, tzinfo=UTC))
-        svc = ModelUpdateService(ts_config, db, storage)
-        v1 = svc.train()
+        model = _latest_model(db, storage)
+        assert sum(model.alphas.values()) == pytest.approx(2 + 5)
+        record = db.latest_version()
+        assert (record.version, record.kind, record.n_responses) == (v, VersionKind.INCREMENTAL, 5)
+        with pytest.raises(RuntimeError, match="No new responses"):
+            update.incremental_update()
 
-        # Wait so the next version string differs (second-precision)
-        time.sleep(1.1)
+    def test_response_recorded_during_an_update_is_used_next_time(self, ts_config, db, storage):
+        """Regression: a response committed while an update ran was skipped forever."""
+        _seed_model(ts_config, db, storage)
+        assign = AssignmentService(ts_config, db, storage)
+        assign.load_model()
+        update = ModelUpdateService(ts_config, db, storage)
+        _assign_and_respond(assign, db, range(3))
+        assign.assign("late", {"age": 1})
 
-        # Insert new data with current time (after checkpoint)
-        new_time = datetime.now(UTC)
-        self._insert_labelled_data(db, n=3, response_time=new_time)
-        v2 = svc.batch_update()
-        assert v2 != v1
-        assert storage.get_latest_version() == v2
-        assert len(storage.list_versions()) == 2
+        real_query = update._query
 
-    def test_batch_update_no_new_data_raises(self, ts_config, db, storage):
-        self._insert_labelled_data(db)
-        svc = ModelUpdateService(ts_config, db, storage)
-        svc.train()
+        def query_then_respond(*where):
+            rows = real_query(*where)
+            db.record_response("late", 1)  # arrives after the query, before the commit
+            return rows
 
-        with pytest.raises(RuntimeError, match="No new data"):
-            svc.batch_update()
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(update, "_query", query_then_respond)
+            update.incremental_update()
+        assert db.get_participant("late", ["trained_version"])["trained_version"] is None
+        update.incremental_update()
+        assert sum(_latest_model(db, storage).alphas.values()) == pytest.approx(2 + 4)
 
+    def test_full_retrain_after_incrementals_matches(self, ts_config, db, storage):
+        _seed_model(ts_config, db, storage)
+        assign = AssignmentService(ts_config, db, storage)
+        assign.load_model()
+        update = ModelUpdateService(ts_config, db, storage)
+        _assign_and_respond(assign, db, range(3), response=1)
+        update.incremental_update()
+        _assign_and_respond(assign, db, range(3, 6), response=0)
+        update.incremental_update()
+        incremental = _latest_model(db, storage)
+        update.train()
+        full = _latest_model(db, storage)
+        assert full.alphas == pytest.approx(incremental.alphas)
+        assert full.betas == pytest.approx(incremental.betas)
 
-# ── ModelUpdateService with update_semantics branching ──
+    def test_errors_propagate_instead_of_silently_retraining(self, db, storage):
+        config = _config(ModelType.TSALLIS_INF)
+        _seed_model(config, db, storage)
+        db.upsert_participant("p1", {"processed_data": {"age": 1.0}, "treatment": "A"})
+        db.record_response("p1", 1)  # no assignment_probs → no logged propensity
+        with pytest.raises(ValueError, match="logged propensity"):
+            ModelUpdateService(config, db, storage).incremental_update()
+        assert db.latest_version().kind == VersionKind.INITIAL
 
-
-@pytest.fixture()
-def bwd_config() -> ExperimentConfig:
-    return ExperimentConfig(
-        experiment=ExperimentMetadata(name="bwd-test"),
-        covariates={
-            "x": CovariateConfig(type=CovariateType.NUMERIC),
-        },
-        treatments=TreatmentConfig(labels=["A", "B"]),
-        model=ModelConfig(
-            type=ModelType.BWD,
-            hyperparameters={
-                "treatment_labels": ["A", "B"],
-                "D": 1,
-                "seed": 42,
-            },
-        ),
-    )
-
-
-class TestModelUpdateServiceBWD:
-    """Verify ModelUpdateService handles assignment-time models correctly."""
-
-    def test_train_uses_created_at_ordering(self, bwd_config, db, storage):
-        """BWD train() should query by created_at, not response_time."""
-        # p0 created first but responded last; p1 created second but responded first
-        db.upsert_participant(
-            "p0",
-            {
-                "processed_data": {"x": 1.0},
-                "treatment": "A",
-                "response": "y",
-                "created_at": "2025-01-01T00:00:00.000Z",
-                "response_time": "2026-01-02T00:00:00.000Z",
-            },
-        )
-        db.upsert_participant(
-            "p1",
-            {
-                "processed_data": {"x": 2.0},
-                "treatment": "B",
-                "response": "n",
-                "created_at": "2025-01-02T00:00:00.000Z",
-                "response_time": "2026-01-01T00:00:00.000Z",
-            },
-        )
-
-        svc = ModelUpdateService(bwd_config, db, storage)
-        version = svc.train()
-        assert version.startswith("v")
-
-        # Model should be loadable
-        data = storage.load_model(version)
-        model = deserialize_model(data)
-        assert model.__class__.__name__ == "BWDModel"
-
-    def test_train_includes_units_without_responses(self, bwd_config, db, storage):
-        """BWD train() should include units that haven't responded yet."""
-        db.upsert_participant(
-            "p0",
-            {
-                "processed_data": {"x": 1.0},
-                "treatment": "A",
-                "created_at": "2025-01-01T00:00:00.000Z",
-            },
-        )
-        db.upsert_participant(
-            "p1",
-            {
-                "processed_data": {"x": 2.0},
-                "treatment": "B",
-                "created_at": "2025-01-02T00:00:00.000Z",
-            },
-        )
-
-        svc = ModelUpdateService(bwd_config, db, storage)
-        version = svc.train()
-        assert version.startswith("v")
-        assert storage.get_latest_version() == version
-
-    def test_batch_update_falls_through_to_train(self, bwd_config, db, storage):
-        """batch_update() for BWD should do a full retrain."""
-        db.upsert_participant(
-            "p0",
-            {
-                "processed_data": {"x": 1.0},
-                "treatment": "A",
-                "created_at": "2025-01-01T00:00:00.000Z",
-            },
-        )
-        svc = ModelUpdateService(bwd_config, db, storage)
-        version = svc.batch_update()
-        assert version.startswith("v")
-        assert storage.get_latest_version() == version
-
-
-@pytest.fixture()
-def tsallis_config() -> ExperimentConfig:
-    """Tsallis-INF config — an outcome-time model that uses logged propensities."""
-    return ExperimentConfig(
-        experiment=ExperimentMetadata(name="tsallis-test"),
-        covariates={
-            "age": CovariateConfig(type=CovariateType.NUMERIC),
-        },
-        treatments=TreatmentConfig(labels=["A", "B"]),
-        model=ModelConfig(
-            type=ModelType.TSALLIS_INF,
-            hyperparameters={
-                "treatment_labels": ["A", "B"],
-                "outcome_mode": "loss",
-                "seed": 42,
-            },
-        ),
-    )
-
-
-class TestModelUpdateServiceLoggedPropensity:
-    """ModelUpdateService must pass persisted assignment_probs through."""
-
-    @staticmethod
-    def _insert(db, pid, treatment, response, probs, created_at, response_time):
-        fields = {
-            "processed_data": {"age": 30.0},
-            "treatment": treatment,
-            "response": str(response),
-            "created_at": created_at,
-            "response_time": response_time,
-        }
-        if probs is not None:
-            fields["assignment_probs"] = probs
-        db.upsert_participant(pid, fields)
-
-    def test_train_uses_logged_propensities(self, tsallis_config, db, storage):
-        # Both units were assigned under p = 0.25 for their arm; with loss mode
-        # the importance-weighted losses are response / 0.25.
-        self._insert(
-            db,
-            "p0",
-            "A",
-            0.0,
-            {"A": 0.25, "B": 0.75},
-            "2025-01-01T00:00:00.000Z",
-            "2026-01-01T00:00:00.000Z",
-        )
-        self._insert(
-            db,
-            "p1",
-            "B",
-            1.0,
-            {"A": 0.75, "B": 0.25},
-            "2025-01-02T00:00:00.000Z",
-            "2026-01-02T00:00:00.000Z",
-        )
-
-        svc = ModelUpdateService(tsallis_config, db, storage)
-        version = svc.train()
-        model = deserialize_model(storage.load_model(version))
-        assert isinstance(model, TsallisInfModel)
-
-        assert model.cumulative_losses["A"] == pytest.approx(0.0)
-        assert model.cumulative_losses["B"] == pytest.approx(4.0)
-
-    def test_train_without_logged_probs_falls_back(self, tsallis_config, db, storage):
-        """Legacy rows with no assignment_probs reconstruct the probability."""
-        self._insert(
-            db,
-            "p0",
-            "B",
-            1.0,
-            None,
-            "2025-01-01T00:00:00.000Z",
-            "2026-01-01T00:00:00.000Z",
-        )
-
-        svc = ModelUpdateService(tsallis_config, db, storage)
-        model = deserialize_model(storage.load_model(svc.train()))
-        assert isinstance(model, TsallisInfModel)
-        # Reconstructed p = 0.5 for the first round with K = 2.
-        assert model.cumulative_losses["B"] == pytest.approx(2.0)
-
-    def test_batch_update_uses_logged_propensities(self, tsallis_config, db, storage):
-        import time
-
-        self._insert(
-            db,
-            "p0",
-            "A",
-            0.0,
-            {"A": 0.5, "B": 0.5},
-            "2025-01-01T00:00:00.000Z",
-            "2025-01-01T00:00:00.000Z",
-        )
-        svc = ModelUpdateService(tsallis_config, db, storage)
-        v1 = svc.train()
-        time.sleep(1.1)
-
-        now = datetime.now(UTC).isoformat()
-        self._insert(db, "p1", "B", 1.0, {"A": 0.9, "B": 0.1}, now, now)
-
-        # Fail loudly if the incremental path silently falls back to a retrain.
-        def _no_retrain() -> str:
-            raise AssertionError("batch_update fell back to a full retrain")
-
-        svc.train = _no_retrain  # type: ignore[method-assign]
-        v2 = svc.batch_update()
-        assert v2 != v1
-
-        model = deserialize_model(storage.load_model(v2))
-        assert isinstance(model, TsallisInfModel)
-        # Incremental update weighted the new observation by the logged 0.1.
-        assert model.cumulative_losses["B"] == pytest.approx(10.0)
-        assert model.t == 2
-
-
-class TestModelUpdateServiceStatic:
-    """Verify ModelUpdateService handles static models correctly."""
-
-    def test_train_static_no_data_needed(self, config, db, storage):
-        """Static model train() should succeed without any participants."""
-        svc = ModelUpdateService(config, db, storage)
-        version = svc.train()
-        assert version.startswith("v")
-        assert storage.get_latest_version() == version
-
-    def test_batch_update_returns_existing_version(self, config, db, storage):
-        """batch_update() for static models returns existing version."""
-        svc = ModelUpdateService(config, db, storage)
-        v1 = svc.train()
-        v2 = svc.batch_update()
-        assert v2 == v1
-
-
-# ── End-to-end flow ──
-
-
-class TestEndToEnd:
-    """Integration: submit covariates → assign → record response → train → reassign."""
-
-    def test_full_cycle(self, config, db, storage):
-        # 1. Seed initial model
-        _seed_model(storage)
-
-        # 2. Assignment
-        assign_svc = AssignmentService(config, db, storage)
-        assign_svc.load_model()
-        for i in range(10):
-            assign_svc.assign(f"p{i}", {"age": 20 + i})
-
-        # 3. Record responses
-        for i in range(10):
+    def test_tsallis_uses_logged_propensities(self, db, storage):
+        config = _config(ModelType.TSALLIS_INF, hyperparameters={"outcome_mode": "loss"})
+        _seed_model(config, db, storage)
+        for pid, t, p in [("a", "A", 0.25), ("b", "B", 0.5)]:
             db.upsert_participant(
-                f"p{i}",
-                {
-                    "response": "yes" if i % 2 == 0 else "no",
-                    "response_time": datetime(2026, 1, 1, tzinfo=UTC).isoformat(),
-                },
+                pid, {"processed_data": {"age": 1.0}, "treatment": t, "assignment_probs": {t: p}}
             )
+            db.record_response(pid, 1.0)
+        ModelUpdateService(config, db, storage).incremental_update()
+        model = _latest_model(db, storage)
+        assert isinstance(model, TsallisInfModel)
+        assert model.cumulative_losses == pytest.approx({"A": 4.0, "B": 2.0})
 
-        # 4. Monitor detects threshold
-        monitor = MonitorService(config, db, batch_size=5, retrain_threshold=100)
-        assert monitor.check_thresholds() == MonitorAction.BATCH_UPDATE
+    def test_bwd_replays_every_assignment(self, db, storage):
+        config = _config(ModelType.BWD, seed=1)
+        _seed_model(config, db, storage)
+        assign = AssignmentService(config, db, storage)
+        assign.load_model()
+        for i in range(6):
+            assign.assign(f"p{i}", {"age": float(i)})
+        db.record_response("p0", 1)
+        ModelUpdateService(config, db, storage).incremental_update()  # falls back to train
+        model = _latest_model(db, storage)
+        assert isinstance(model, BWDModel)
+        assert model.metadata.n_training_samples == 6
+        record = db.latest_version()
+        assert (record.kind, record.n_responses) == (VersionKind.FULL, 1)
+        assert db.count_participants([Predicate.RESPONDED, Predicate.UNTRAINED]) == 0
 
-        # 5. Train new model
-        update_svc = ModelUpdateService(config, db, storage)
-        new_version = update_svc.train()
+    def test_bwd_restart_absorbs_assignments_after_the_loaded_version(self, db, storage):
+        """Regression: a restarted service served a walk missing recent assignments."""
+        config = _config(ModelType.BWD, seed=3)
+        _seed_model(config, db, storage)
+        live = AssignmentService(config, db, storage)
+        live.load_model()
+        for i in range(8):
+            live.assign(f"p{i}", {"age": float(i)})
 
-        # 6. Load new model and assign
-        assign_svc.load_model(new_version)
-        assert assign_svc.model_version == new_version
-        t = assign_svc.assign("p_new", {"age": 35})
-        assert isinstance(t, DiscreteAssignment)
-        assert t.label in ("A", "B")
+        restarted = AssignmentService(config, db, storage)
+        restarted.load_model()
+        assert restarted.model.to_dict()["state"] == live.model.to_dict()["state"]
+        assert restarted.model.to_dict()["rng_state"] == live.model.to_dict()["rng_state"]
+        assert restarted.assign("next", {"age": 1.0}) == live.model.result_type.from_label(
+            db.get_participant("next", ["treatment"])["treatment"]
+        )
+
+    def test_bwd_retrain_keeps_assignments_made_while_training(self, db, storage):
+        config = _config(ModelType.BWD, seed=4)
+        _seed_model(config, db, storage)
+        assign = AssignmentService(config, db, storage)
+        assign.load_model()
+        for i in range(5):
+            assign.assign(f"p{i}", {"age": float(i)})
+        version = ModelUpdateService(config, db, storage).train()
+        for i in range(5, 8):  # assigned after the training query, before the swap
+            assign.assign(f"p{i}", {"age": float(i)})
+        expected = assign.model.to_dict()["state"]
+        assign.load_model(version)
+        assert assign.model.metadata.n_training_samples == 8
+        assert assign.model.to_dict()["state"] == expected
+
+    def test_static_model(self, config, db, storage):
+        update = ModelUpdateService(config, db, storage)
+        v = update.ensure_initial_model()
+        assert update.incremental_update() == v
+        assert update.train() != v  # a manual rebuild still records a version
 
 
-# ── AssignmentService with normalizers (designate-a4k) ──
+# ── MonitorService ──
+
+
+class TestResponseValidation:
+    def _svc(self, config, db, storage) -> AssignmentService:
+        _seed_model(config, db, storage)
+        svc = AssignmentService(config, db, storage)
+        svc.load_model()
+        svc.assign("p1", {"age": 30})
+        return svc
+
+    @pytest.mark.parametrize("bad", ["yes", float("nan"), [1], {"r": 1}])
+    def test_outcome_model_needs_a_number(self, ts_config, db, storage, bad):
+        svc = self._svc(ts_config, db, storage)
+        with pytest.raises(ValueError, match="finite numeric"):
+            svc.record_response("p1", bad)
+        assert db.get_participant("p1", ["response"])["response"] is None
+
+    def test_numbers_and_booleans_accepted(self, ts_config, db, storage):
+        svc = self._svc(ts_config, db, storage)
+        svc.record_response("p1", True)
+        assert db.get_participant("p1", ["response"])["response"] is True
+
+    def test_outcome_block_is_enforced(self, db, storage):
+        config = _config(ModelType.THOMPSON_SAMPLING).model_copy(
+            update={"outcome": OutcomeConfig(type=OutcomeType.BINARY)}
+        )
+        svc = self._svc(config, db, storage)
+        with pytest.raises(ValueError, match="0 or 1"):
+            svc.record_response("p1", 0.5)
+        svc.record_response("p1", 1)
+
+    def test_static_model_accepts_any_non_null_value(self, config, db, storage):
+        svc = self._svc(config, db, storage)
+        with pytest.raises(ValueError, match="null"):
+            svc.record_response("p1", None)
+        svc.record_response("p1", {"clicked": True})
+
+    def test_unassigned_participant(self, config, db, storage):
+        svc = self._svc(config, db, storage)
+        with pytest.raises(KeyError):
+            svc.record_response("nobody", 1)
+
+
+class TestExperimentSeed:
+    def test_retrains_keep_the_initial_seed(self, db, storage):
+        config = _config(ModelType.THOMPSON_SAMPLING)  # no seed configured
+        _seed_model(config, db, storage)
+        seed = _latest_model(db, storage).seed
+        assert experiment_seed(db, storage) == seed
+        svc = AssignmentService(config, db, storage)
+        svc.load_model()
+        _assign_and_respond(svc, db, range(4))
+        ModelUpdateService(config, db, storage).train()
+        assert _latest_model(db, storage).seed == seed
+
+    def test_assignment_is_reproducible_from_version_and_participant(self, db, storage):
+        """The stored version, processed covariates and participant id determine
+        the logged treatment and probabilities (no dependence on process history)."""
+        config = _config(ModelType.THOMPSON_SAMPLING)
+        _seed_model(config, db, storage)
+        svc = AssignmentService(config, db, storage)
+        svc.load_model()
+        _assign_and_respond(svc, db, range(5))
+        row = db.get_participant("p4", ["treatment", "assignment_probs", "processed_data"])
+        model = _latest_model(db, storage)
+        x = features_to_array(row["processed_data"], svc.feature_names)
+        assert model.assign(x, key="p4").to_label() == row["treatment"]
+        assert model.last_assignment_probs == row["assignment_probs"]
+
+
+class TestMonitorService:
+    def test_static_models_never_update(self, config, db, storage):
+        _seed_model(config, db, storage)
+        assign = AssignmentService(config, db, storage)
+        assign.load_model()
+        _assign_and_respond(assign, db, range(20))
+        assert MonitorService(config, db).check_thresholds() == MonitorAction.NONE
+
+    def test_incremental_then_retrain_cadence(self, ts_config, db, storage):
+        """Regression: one shared counter reset at every update, so retrains never ran."""
+        _seed_model(ts_config, db, storage)
+        assign = AssignmentService(ts_config, db, storage)
+        assign.load_model()
+        update = ModelUpdateService(ts_config, db, storage)
+        monitor = MonitorService(ts_config, db)  # incremental_every=3, retrain_every=10
+
+        actions = []
+        for i in range(12):
+            _assign_and_respond(assign, db, range(i, i + 1))
+            action = monitor.check_thresholds()
+            actions.append(action)
+            if action == MonitorAction.INCREMENTAL_UPDATE:
+                update.incremental_update()
+            elif action == MonitorAction.FULL_RETRAIN:
+                update.train()
+
+        incremental, full, none = (
+            MonitorAction.INCREMENTAL_UPDATE,
+            MonitorAction.FULL_RETRAIN,
+            MonitorAction.NONE,
+        )
+        assert actions == [none, none, incremental] * 3 + [full, none, none]
+
+    def test_nothing_due_initially(self, ts_config, db, storage):
+        _seed_model(ts_config, db, storage)
+        assert MonitorService(ts_config, db).check_thresholds() == MonitorAction.NONE
+
+
+# ── AssignmentService with a feature graph ──
 
 
 @pytest.fixture()
 def norm_config() -> ExperimentConfig:
-    """Config with standard normalization on a numeric covariate."""
+    """Standardize age and income together; income is optional with a default."""
     return ExperimentConfig(
         experiment=ExperimentMetadata(name="norm-experiment"),
         covariates={
-            "age": CovariateConfig(
-                type=CovariateType.NUMERIC,
-                normalization=NormalizationConfig(method=Normalization.STANDARD),
-            ),
+            "age": NumericCovariate(),
+            "income": NumericCovariate(default=50_000.0),
         },
-        treatments=TreatmentConfig(labels=["A", "B"]),
-        model=ModelConfig(
-            type=ModelType.FIXED_PROBABILITY, hyperparameters={"treatments": ["A", "B"]}
-        ),
+        features={"x": FeatureConfig(inputs=["age", "income"], steps=["standard"])},
+        output="x",
+        treatments=DiscreteTreatments(labels=["A", "B"]),
+        model=ModelConfig(type=ModelType.FIXED_PROBABILITY),
     )
 
 
-@pytest.fixture()
-def mixed_norm_config() -> ExperimentConfig:
-    """Config with different normalization methods per covariate (per-covariate mode)."""
-    return ExperimentConfig(
-        experiment=ExperimentMetadata(name="mixed-norm-experiment"),
-        covariates={
-            "age": CovariateConfig(
-                type=CovariateType.NUMERIC,
-                normalization=NormalizationConfig(method=Normalization.STANDARD),
-            ),
-            "income": CovariateConfig(
-                type=CovariateType.NUMERIC,
-                normalization=NormalizationConfig(method=Normalization.MINMAX),
-            ),
-        },
-        treatments=TreatmentConfig(labels=["A", "B"]),
-        model=ModelConfig(
-            type=ModelType.FIXED_PROBABILITY, hyperparameters={"treatments": ["A", "B"]}
-        ),
-    )
+def _stats(svc: AssignmentService) -> dict:
+    return json.loads(svc._preprocessor.to_json())
 
 
-class TestAssignmentServiceNormalization:
-    """Test normalizer pipeline and per-covariate normalizer code paths."""
-
-    def test_assign_with_pipeline_normalization(self, norm_config, db, storage):
-        """Pipeline normalization path is exercised during assign()."""
-        _seed_model(storage)
+class TestAssignmentServicePreprocessing:
+    def test_processed_data_is_the_feature_vector(self, norm_config, db, storage):
+        _seed_model(norm_config, db, storage)
         svc = AssignmentService(norm_config, db, storage)
         svc.load_model()
-
-        # Pipeline should be initialized
-        assert svc._pipeline is not None
-
-        treatment = svc.assign("p1", {"age": 30})
-        assert isinstance(treatment, DiscreteAssignment)
-        assert treatment.label in ("A", "B")
-
-        row = db.get_participant("p1", ["processed_data"])
-        assert row is not None
-        # After standard normalization with a single observation, the normalized
-        # value is 0.0 (mean=30, std=0 → transform returns 0 for first obs)
-        assert "age" in row["processed_data"]
-
-    def test_assign_with_per_covariate_normalization(self, mixed_norm_config, db, storage):
-        """Per-covariate normalizer path is exercised when methods differ."""
-        _seed_model(storage)
-        svc = AssignmentService(mixed_norm_config, db, storage)
-        svc.load_model()
-
-        # Per-covariate normalizers should be initialized (pipeline raises ValueError
-        # for mixed methods)
-        assert svc._normalizers is not None
-        assert svc._pipeline is None
-
-        treatment = svc.assign("p1", {"age": 30, "income": 50000})
-        assert isinstance(treatment, DiscreteAssignment)
-        assert treatment.label in ("A", "B")
-
-        row = db.get_participant("p1", ["processed_data"])
-        assert row is not None
-        assert "age" in row["processed_data"]
-        assert "income" in row["processed_data"]
-
-    def test_normalizer_updates_across_assignments(self, norm_config, db, storage):
-        """Pipeline state changes across multiple assignments."""
-        _seed_model(storage)
-        svc = AssignmentService(norm_config, db, storage)
-        svc.load_model()
-
-        # Assign multiple participants with different ages
         for i in range(5):
-            svc.assign(f"p{i}", {"age": 20 + i * 10})
-
-        # After 5 observations, normalized values should vary
+            svc.assign(f"p{i}", {"age": 20 + 10 * i, "income": 1000.0 * i})
         rows = [db.get_participant(f"p{i}", ["processed_data"]) for i in range(5)]
-        ages = [r["processed_data"]["age"] for r in rows]
-        # Not all normalized values should be the same (pipeline has learned a distribution)
-        assert len(set(ages)) > 1
+        assert all(set(r["processed_data"]) == {"age", "income"} for r in rows)
+        assert len({r["processed_data"]["age"] for r in rows}) > 1
 
-    def test_save_and_load_pipeline_normalizer(self, norm_config, db, storage):
-        """Pipeline normalizer state persists and restores across model loads."""
-        _seed_model(storage)
+    def test_missing_optional_covariate_uses_default(self, norm_config, db, storage):
+        """Regression: a missing optional normalized covariate used to raise KeyError."""
+        _seed_model(norm_config, db, storage)
         svc = AssignmentService(norm_config, db, storage)
         svc.load_model()
+        svc.assign("p1", {"age": 30})
+        assert db.get_participant("p1", ["raw_data"])["raw_data"] == {"age": 30}
 
-        # Make assignments to build normalizer state
-        for i in range(5):
-            svc.assign(f"p{i}", {"age": 20 + i * 10})
-
-        # Save normalizer
-        svc.save_normalizer()
-
-        # Create fresh service and load model (should restore normalizer)
-        svc2 = AssignmentService(norm_config, db, storage)
-        svc2.load_model()
-
-        # Restored pipeline should exist
-        assert svc2._pipeline is not None
-
-        # Assign another participant — should use restored normalizer state
-        treatment = svc2.assign("p_new", {"age": 35})
-        assert isinstance(treatment, DiscreteAssignment)
-        assert treatment.label in ("A", "B")
-
-    def test_save_and_load_per_covariate_normalizer(self, mixed_norm_config, db, storage):
-        """Per-covariate normalizers persist and restore across model loads."""
-        _seed_model(storage)
-        svc = AssignmentService(mixed_norm_config, db, storage)
+    def test_missing_required_covariate_raises(self, norm_config, db, storage):
+        _seed_model(norm_config, db, storage)
+        svc = AssignmentService(norm_config, db, storage)
         svc.load_model()
+        with pytest.raises(ValueError, match="Missing required covariate: age"):
+            svc.assign("p1", {"income": 1.0})
+        assert db.get_participant("p1", ["treatment"]) is None
 
+    def test_state_survives_model_reload(self, norm_config, db, storage):
+        """Regression: loading a new model version used to reset normalizer statistics."""
+        _seed_model(norm_config, db, storage)
+        svc = AssignmentService(norm_config, db, storage)
+        svc.load_model()
         for i in range(5):
-            svc.assign(f"p{i}", {"age": 20 + i * 10, "income": 30000 + i * 10000})
+            svc.assign(f"p{i}", {"age": 20 + 10 * i})
+        before = _stats(svc)
+        svc.load_model(ModelUpdateService(norm_config, db, storage).train())
+        assert _stats(svc) == before
 
-        svc.save_normalizer()
+    def test_state_restored_by_a_fresh_service(self, norm_config, db, storage):
+        _seed_model(norm_config, db, storage)
+        svc = AssignmentService(norm_config, db, storage)
+        svc.load_model()
+        for i in range(5):
+            svc.assign(f"p{i}", {"age": 20 + 10 * i})
+        svc.save_preprocessor()
 
-        # Create fresh service and load model
-        svc2 = AssignmentService(mixed_norm_config, db, storage)
-        svc2.load_model()
+        fresh = AssignmentService(norm_config, db, storage)
+        fresh.load_model()
+        assert _stats(fresh) == _stats(svc)
 
-        assert svc2._normalizers is not None
-        assert "age" in svc2._normalizers
-        assert "income" in svc2._normalizers
+    def test_predict_normalizes_without_learning(self, norm_config, db, storage):
+        """Regression: Experiment.predict used to skip normalization entirely."""
+        _seed_model(norm_config, db, storage)
+        svc = AssignmentService(norm_config, db, storage)
+        svc.load_model()
+        for i in range(5):
+            svc.assign(f"p{i}", {"age": 20 + 10 * i})
+        before = _stats(svc)
+        probs = svc.predict({"age": 1e6})
+        assert probs == pytest.approx({"A": 0.5, "B": 0.5})
+        assert _stats(svc) == before
 
-        treatment = svc2.assign("p_new", {"age": 35, "income": 55000})
-        assert isinstance(treatment, DiscreteAssignment)
-        assert treatment.label in ("A", "B")
-
-    def test_save_normalizer_without_model_raises(self, norm_config, db, storage):
-        """save_normalizer() raises when no model is loaded."""
+    def test_save_preprocessor_without_model_raises(self, norm_config, db, storage):
         svc = AssignmentService(norm_config, db, storage)
         with pytest.raises(RuntimeError, match="No model loaded"):
-            svc.save_normalizer()
+            svc.save_preprocessor()
 
-    def test_load_model_with_no_persisted_normalizer_uses_fresh(self, norm_config, db, storage):
-        """Loading a model version with no persisted normalizer uses fresh pipeline."""
-        _seed_model(storage)
-        svc = AssignmentService(norm_config, db, storage)
-        svc.load_model()
-
-        # Pipeline should be fresh (no saved normalizer for this version)
-        assert svc._pipeline is not None
-        treatment = svc.assign("p1", {"age": 30})
-        assert isinstance(treatment, DiscreteAssignment)
-        assert treatment.label in ("A", "B")
+    def test_feature_names(self, norm_config, db, storage):
+        assert AssignmentService(norm_config, db, storage).feature_names == ["age", "income"]

@@ -4,9 +4,8 @@ __version__ = "0.1.0"
 
 from designate.config.schema import (
     CovariateType,
-    Encoding,
-    Normalization,
     OutcomeType,
+    Step,
     TreatmentStructure,
 )
 from designate.experiment import (
@@ -20,6 +19,7 @@ from designate.experiment import (
     DoubleThompsonSampling,
     Experiment,
     FactorialTreatments,
+    Feature,
     FixedProbability,
     Integer,
     LinearThompsonSampling,
@@ -27,12 +27,14 @@ from designate.experiment import (
     ThompsonSampling,
     TreatmentSpec,
     TsallisInf,
+    Vector,
 )
 from designate.types import (
     AssignmentResult,
     ContinuousAssignment,
     DiscreteAssignment,
     FactorialAssignment,
+    PairAssignment,
 )
 
 __all__ = [
@@ -48,18 +50,20 @@ __all__ = [
     "DiscreteAssignment",
     "DiscreteTreatments",
     "DoubleThompsonSampling",
-    "Encoding",
     "Experiment",
     "FactorialAssignment",
     "FactorialTreatments",
+    "Feature",
     "FixedProbability",
     "Integer",
     "LinearThompsonSampling",
-    "Normalization",
     "Numeric",
     "OutcomeType",
+    "PairAssignment",
+    "Step",
     "ThompsonSampling",
     "TreatmentSpec",
     "TreatmentStructure",
     "TsallisInf",
+    "Vector",
 ]

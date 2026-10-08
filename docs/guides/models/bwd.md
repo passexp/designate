@@ -2,7 +2,11 @@
 
 Covariate-adaptive online treatment assignment based on [Arbour et al. (ICML 2022)](https://proceedings.mlr.press/v162/arbour22a.html). Implemented natively in designate-core as `BWDModel`.
 
-**Update semantics:** `ASSIGNMENT_TIME` — BWD's model state changes inside `assign_treatment()`, not when outcomes arrive. Training replays all assigned units in `created_at` order, including those without responses.
+**Base class:** `AssignmentTimeModel` — BWD's state changes inside `assign_treatment()`, not when
+outcomes arrive. A full retrain replays every assigned participant in assignment (`created_at`)
+order, including those without responses. Whenever a version is loaded for assignment, the
+assignments recorded after that version was built are replayed into it, so the walk includes every
+assignment made during a retrain or before a restart.
 
 ## When to Use
 
@@ -38,21 +42,31 @@ formula, so a change to it fails the test suite.
 ### Conformance to the paper
 
 Designate's implementation follows [Arbour et al. (2022)](https://proceedings.mlr.press/v162/arbour22a.html)
-with one departure: the **auto-doubling horizon** described under
-[Hyperparameters](#hyperparameters). Everything else — the probability formula, the $\alpha$
-constant, the walk update, and the multi-treatment tree — conforms.
+— the probability formula, the $\alpha$ constant and the walk update conform — with two
+departures:
 
-One implementation note for readers comparing against the reference package
-[`ddimmery/balancer-package`](https://github.com/ddimmery/balancer-package): for **unequal** target
-probabilities across more than two arms, Designate's tree weighting differs from that reference.
-Designate's version corrects the published implementation; the two agree when target probabilities
-are equal. Do not treat a numerical mismatch there as a Designate bug.
+- The **auto-doubling horizon** described under [Hyperparameters](#hyperparameters).
+- The **multi-treatment tree** gives each arm exactly one leaf. The arms are split in half
+  recursively, and each walker's target is the share of the target probability on its right
+  subtree, so every arm's marginal probability is still its `q`. The reference package
+  [`ddimmery/balancer-package`](https://github.com/ddimmery/balancer-package) instead pads the tree
+  to a power of two by duplicating leaves. With duplicated leaves, a recorded label does not say
+  which path the walk took, so a model rebuilt from the assignment history (a full retrain, restart
+  catch-up, or [exact replication](../analysis/data-and-replay.md#exact-replication)) could diverge
+  from the live one. With one leaf per arm, the label identifies every walker it moved (see
+  [Stored tree state](#stored-tree-state)).
+
+The two trees coincide only when the number of arms is a power of two and the target probabilities
+are equal. Otherwise the walkers balance different splits: with three arms, Designate's root
+separates arm 1 from arms 2–3 with $q = 2/3$, where the reference's root separates two copies of
+arm 1 from arms 2–3 with $q = 1/2$. Do not treat a numerical mismatch there as a Designate bug.
 
 ### Logged assignment probabilities are exact
 
 BWD's logged propensities are the true conditional assignment probabilities, not estimates.
-`_compute_tree_probs` reads each node's state *before* any update, and only nodes on the realized
-assignment path advance, so the vector written to `assignment_probs` is exactly
+`compute_treatment_probs` reads each walker's state *before* any update, applying the same horizon
+and restart rules the walker will apply when it steps, and only walkers on the realized assignment
+path advance. The vector written to `assignment_probs` is therefore exactly
 $\Pr(A_i \mid \mathcal{H}_{i-1}, X_i)$.
 
 This is stronger than the Monte Carlo propensities logged by Thompson Sampling and Linear Thompson
@@ -62,31 +76,47 @@ Sampling, which are quantized to `1/n_mc` and can round to zero. See
 ## Configuration
 
 ```yaml
+covariates:
+  age:      {type: numeric, min: 18, max: 85}
+  bmi:      {type: numeric}
+  severity: {type: integer, min: 0, max: 10}
+
+features:
+  x:
+    inputs: [age, bmi, severity]
+    steps: [{winsorize: {clip_q: [0.01, 0.99]}}, standard]
+
+output: x
+
+treatments:
+  labels: [placebo, treatment]
+
 model:
   type: bwd
   hyperparameters:
-    treatment_labels: ["placebo", "treatment"]  # Required — not read from treatments.labels
-    D: 3         # Required — processed feature count, excluding the intercept
-    delta: 0.05  # Imbalance tolerance
-    q: 0.5       # Target assignment probability
+    delta: 0.05  # Failure-probability bound
+    q: 0.5       # Probability of the second arm (treatment)
 ```
 
-`D` counts **processed** features, so one-hot categoricals contribute one column per allowed value.
-Verify with `len(get_feature_order(config))` from `designate.preprocessing`. See
-[Configuring Experiments](../configuration.md).
+The arms come from `treatments.labels`, and the covariate dimension `D` is the width of `output`
+(3 here), so neither appears under `hyperparameters`. One-hot categoricals contribute one column per
+value. Check the width with `len(Preprocessor(config).feature_names)` from `designate.preprocessing`;
+see [Feature Graphs](../feature-graph.md#feature-names).
 
 ### Python API
 
 ```python
-from designate import Experiment, DiscreteTreatments, Numeric, BWD
+from designate import BWD, DiscreteTreatments, Experiment, Feature, Numeric
 
 exp = Experiment(
-    treatments=DiscreteTreatments(labels=("placebo", "treatment")),
+    treatments=DiscreteTreatments(labels=["placebo", "treatment"]),
     covariates={
         "age": Numeric(min=18, max=85),
         "bmi": Numeric(),
         "severity": Numeric(min=0, max=10),
     },
+    features={"x": Feature(inputs=["age", "bmi", "severity"], steps=["standard"])},
+    output="x",
     model=BWD(delta=0.05, q=0.5, phi=1.0),
 )
 ```
@@ -98,11 +128,12 @@ import numpy as np
 from designate.models.bwd_model import BWDModel
 
 model = BWDModel(
-    treatment_labels=["control", "treatment"],
-    D=2,           # covariate dimension (must match number of covariates)
-    delta=0.05,    # imbalance tolerance
-    q=0.5,         # target assignment probability
+    ["control", "treatment"],
+    D=2,           # covariate dimension (length of the vectors passed in)
+    delta=0.05,    # failure-probability bound
+    q=0.5,         # probability of the second arm
     phi=1.0,       # balance-randomization tradeoff (1=full balance)
+    seed=0,
 )
 
 treatment = model.assign_treatment(np.array([0.3, -0.5]))
@@ -112,13 +143,14 @@ treatment = model.assign_treatment(np.array([0.3, -0.5]))
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `D` | int | *required* | Covariate dimension before intercept expansion |
-| `delta` | float | 0.05 | Probability-of-failure bound. Lower values tighten the balance guarantee |
-| `q` | float | 0.5 | Target marginal probability for each arm (0.5 = equal allocation) |
+| `delta` | float | 0.05 | Probability-of-failure bound, in (0, 1). Lower values tighten the balance guarantee |
+| `q` | float \| list[float] \| None | `None` | Target allocation. `None` is uniform; a float is the probability of the second arm (two arms only); a list gives one positive weight per arm, normalized to sum to 1 |
 | `intercept` | bool | True | Add an intercept term to the covariate vector |
-| `phi` | float | 1.0 | Robustness parameter. 1.0 = full balance, 0.0 = pure random |
-| `seed` | int | None | Random seed for reproducibility |
+| `phi` | float | 1.0 | Robustness parameter in [0, 1]. 1.0 = full balance, 0.0 = pure random |
 | `initial_N` | int | 128 | Initial horizon for the walk (auto-expands by doubling) |
+
+`D`, the covariate dimension before the intercept, is supplied from the feature graph. The seed is
+set with `model.seed` in a config, or `seed=` in the Python API.
 
 !!! note "Horizon and theoretical guarantees — the one departure from the paper"
     This is the **only** place Designate's BWD deviates from
@@ -135,11 +167,13 @@ treatment = model.assign_treatment(np.array([0.3, -0.5]))
 For experiments with more than two arms, BWDModel uses a binary tree of walkers. Each internal node balances between the treatment groups on its left and right subtrees.
 
 ```yaml
+treatments:
+  labels: [placebo, low_dose, high_dose]
+
 model:
   type: bwd
   hyperparameters:
-    treatment_labels: ["placebo", "low_dose", "high_dose"]
-    D: 3
+    q: [2, 1, 1]   # half the participants to placebo
 ```
 
 ## BWD vs. Other Models
@@ -150,11 +184,15 @@ model:
 | Outcome-adaptive | No | Yes | No |
 | Use case | Standard RCT | Regret minimization | Balanced trials |
 
-BWD pairs well with normalization — use `standard`, `minmax`, or `winsorize` normalization on numeric covariates to ensure the walk operates on comparable scales. See [Normalization](../normalization.md).
+BWD pairs well with normalization. Without a feature graph, covariates reach the walk on their raw
+scales; use `standard`, `minmax`, `winsorize` or `whiten` steps so the walk operates on comparable
+scales. See [Normalization](../normalization.md).
 
 ## What to Watch For
 
-- **Normalize your covariates.** BWD's balance quality depends on covariates being on comparable scales. If one covariate ranges from 0–1 and another from 0–100,000, the walk will be dominated by the larger one. Use `standard` or `winsorize` normalization.
+- **Normalize your covariates.** BWD's balance quality depends on covariates being on comparable
+  scales. If one covariate ranges from 0–1 and another from 0–100,000, the walk will be dominated by
+  the larger one. Nothing is normalized by default; add `standard`, `winsorize` or `whiten` steps.
 - **BWD ignores outcomes.** Assignment depends on covariates and assignment history, never on
   responses, so standard estimators (difference-in-means, OLS with covariate adjustment) are valid
   without weighting. The cost is that BWD does not shift traffic toward better-performing arms. Its
@@ -164,3 +202,13 @@ BWD pairs well with normalization — use `standard`, `minmax`, or `winsorize` n
   horizon and are the one thing auto-doubling costs you. Setting `initial_N` to your planned sample
   size restores them.
 - **`phi` controls the balance-randomization trade-off.** At `phi=1.0` (default), the model actively balances covariates. At `phi=0.0`, it reduces to pure random assignment. Values in between provide partial balance with more randomness.
+
+### Stored tree state
+
+Each treatment occupies one leaf, so its recorded label identifies the path taken
+through the walkers. This makes full retraining and restart catch-up reconstruct
+the live walk, including experiments with non-power-of-two treatment counts.
+
+Snapshots record the `unique_leaves_v1` tree layout. Earlier BWD snapshots are
+rejected; rebuild them from the recorded assignment history before loading them
+with this implementation.

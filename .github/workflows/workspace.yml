@@ -8,6 +8,18 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: designate_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      # Runs the database backend contract tests against PostgreSQL as well as SQLite.
+      DESIGNATE_TEST_POSTGRES_URL: postgresql://postgres:postgres@localhost:5432/designate_test
     steps:
       - uses: actions/checkout@v6
 
@@ -21,7 +33,7 @@ jobs:
 
       - run: uv run ruff format --check .
 
-      - run: uv run ty check designate/src/ onorm/src/ runner/src/
+      - run: uv run ty check
 
       - name: Test onorm
         run: uv run pytest onorm/tests
@@ -31,6 +43,9 @@ jobs:
 
       - name: Test runner
         run: uv run pytest runner/tests
+
+      - name: Test analysis
+        run: uv run pytest analysis/tests
 
       - name: Integration tests
         run: uv run pytest integration_tests/

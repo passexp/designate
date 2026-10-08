@@ -32,9 +32,8 @@ provisioning infrastructure through to a running production service.
     | Multiple runner replicas | Not safe — see [Scaling](#scaling-and-replicas) |
     | Backup and restore | Manual `pg_dump` only; no tested restore procedure |
     | Rollback | No supported procedure for reverting a model version |
-    | Schema migrations | No migration tooling; schema changes are manual |
-    | Model-artifact/database consistency | Not transactional across the two stores |
-    | Health checks | Do not verify model readiness — see [Monitoring](#monitoring) |
+    | Schema migrations | None; a database created by an older release is rejected at startup |
+    | Model-artifact/database backups | Must be taken together — see [Persistent Storage](#persistent-storage) |
 
 !!! note "DevOps experience expected"
     This guide assumes you can provision a server, point DNS, and read Docker
@@ -57,7 +56,7 @@ cd runner/
 
 # Create your environment file
 cp .env.example .env
-# Edit .env — set DESIGNATE_CONFIG (and DOLT_PASSWORD if auth is configured)
+# Edit .env — set DESIGNATE_CONFIG and DOLT_PASSWORD
 
 # Place your experiment config
 mkdir -p config
@@ -77,13 +76,13 @@ curl http://localhost:8000/health
 
 Docker Compose runs two services:
 
-- **doltgresql** — [DoltgreSQL](https://github.com/dolthub/doltgresql) for participant and checkpoint storage with Git-style versioning
+- **doltgresql** — [DoltgreSQL](https://github.com/dolthub/doltgresql) for participant and model-version records with Git-style versioning
 - **runner** — FastAPI application serving the designate API
 
-The runner waits for DoltgreSQL to pass health checks before starting. DoltgreSQL speaks the Postgres wire protocol, so all standard PostgreSQL tools (psql, pg_dump, etc.) work with it.
+The runner waits for DoltgreSQL to pass health checks before starting. On startup it creates its tables (`participants` and `model_versions`) if they do not exist and records an initial model version if there is none. DoltgreSQL speaks the Postgres wire protocol, so all standard PostgreSQL tools (psql, pg_dump, etc.) work with it.
 
 !!! note "Why DoltgreSQL?"
-    DoltgreSQL provides automatic audit trails for your experiment. Every model checkpoint creates a Dolt commit that snapshots the entire database state. You can query historical states with `AS OF` syntax, diff between model versions, and reconstruct the exact experiment state at any point in time. See the [Database Schemas](../development/internals.md#doltgresql-backend) docs for details.
+    DoltgreSQL provides automatic audit trails for your experiment. Every model version creates a Dolt commit that snapshots the entire database state. You can query historical states with `AS OF` syntax, diff between model versions, and reconstruct the exact experiment state at any point in time. See the [Database Schemas](../development/internals.md#doltgresql-backend) docs for details.
 
 ## Configuration
 
@@ -94,31 +93,30 @@ Set these in your `.env` file. See [Environment Variables](../reference/environm
 Required:
 - `DESIGNATE_CONFIG` — path to experiment config (inside container: `/app/config/experiment.yaml`)
 
-!!! warning "Database authentication is not configured for you"
-    DoltgreSQL runs without authentication. Any process that can reach port 5432 on the database
-    container has full read/write access to experiment data.
+Optional: `DATABASE_URL`, `STORAGE_PATH`, `MONITOR_POLL_INTERVAL`, `MODEL_REFRESH_INTERVAL`,
+`MAX_WORKERS`, `LOG_LEVEL` and `DESIGNATE_PLUGINS`. Update thresholds are set in the experiment config's
+[`updates`](configuration.md#updates) block, not in the environment. `PORT` in `.env` is read by
+Docker Compose only, as the host port published for the runner.
 
-    Setting `DOLT_PASSWORD` in `.env` is **not sufficient on its own**. That variable is only
-    interpolated into the runner's `DATABASE_URL`; the shipped `doltgresql` service sets
-    `DOLTGRES_DB` and nothing else, so the database itself never starts requiring a password. You
-    must configure DoltgreSQL to demand one as well, and until you do, the only real protection is
-    keeping port 5432 off any reachable network.
+`DATABASE_URL` accepts `dolt://...`, `postgresql://...` and SQLite URLs. For SQLite, three slashes
+give a path relative to the working directory (`sqlite:///designate.db`, the default outside
+Docker) and four give an absolute path (`sqlite:////data/designate.db`, the default in the runner
+image).
 
-!!! warning "`DATABASE_URL` in `.env` is silently ignored"
-    `runner/docker-compose.yml` sets `DATABASE_URL` under the `environment:` key. Compose gives
-    `environment:` precedence over `env_file:`, so setting `DATABASE_URL` in `.env` has **no effect**
-    — the container always receives the `dolt://...@doltgresql:5432/designate` value from the compose
-    file.
+!!! warning "Set your own database password"
+    `DOLT_PASSWORD` in `.env` is the DoltgreSQL super-user's password: the compose file passes it
+    to the `doltgresql` service (`DOLTGRES_PASSWORD`) and puts it in the runner's `DATABASE_URL`.
+    Unset, both use the image's default, `password`, which anyone who can reach port 5432 can
+    guess. Set it before exposing the database to any network, and give the analysis stack
+    (`analysis/.env`) the same value.
 
-    This matters for [Using a Managed PostgreSQL](#using-a-managed-postgresql) below, where you must
-    edit or override the compose file rather than `.env`. The same `DATABASE_URL` line appears in
-    `analysis/docker-compose.yml` and behaves the same way.
+`DATABASE_URL` and `STORAGE_PATH` in the compose files are defaults: values set in `.env` take
+precedence, which is how [Using a Managed PostgreSQL](#using-a-managed-postgresql) below points the
+runner elsewhere. Verify what the container actually got:
 
-    Verify what the container actually got:
-
-    ```bash
-    docker compose exec runner printenv DATABASE_URL
-    ```
+```bash
+docker compose exec runner printenv DATABASE_URL
+```
 
 ### Experiment Config
 
@@ -139,8 +137,8 @@ To run designate in production you need four things:
 
 ### Sizing Guidelines
 
-Designate is lightweight by design. Normalizers use constant-memory algorithms
-(Welford's, TDigest), participant rows are small JSONB documents, model retrains
+Designate is lightweight by design. Feature-graph steps use constant-memory algorithms
+(Welford's, TDigest), participant rows hold small JSON documents, model updates
 are infrequent, and traffic is bursty but low-throughput.
 
 | Resource | Small (up to 2k participants) | Medium (2k–20k participants) |
@@ -235,10 +233,7 @@ This is the simplest and cheapest path. It works with any VPS provider.
    DATABASE_URL=postgresql://designate:<password>@<rds-endpoint>:5432/designate
    ```
 
-7. Apply the schema:
-   ```bash
-   psql $DATABASE_URL < database/01-init-schema.sql
-   ```
+7. No schema step is needed: the runner creates its tables on first start.
 
 **AWS pricing summary:** ~$10/mo (Lightsail only) to ~$25–40/mo (Lightsail + RDS).
 
@@ -270,10 +265,7 @@ This is the simplest and cheapest path. It works with any VPS provider.
 6. Note the connection string from the Cloud SQL overview page and use it as
    `DATABASE_URL` during deployment.
 
-7. Apply the schema:
-   ```bash
-   psql $DATABASE_URL < database/01-init-schema.sql
-   ```
+7. No schema step is needed: the runner creates its tables on first start.
 
 **GCP pricing summary:** ~$7/mo (Compute Engine only) to ~$20–30/mo (Compute Engine + Cloud SQL).
 
@@ -349,7 +341,7 @@ with Docker installed.
 5. Verify the deployment:
    ```bash
    curl http://localhost:8000/health
-   # {"status": "healthy", "model_version": "v...", "database": true}
+   # {"status": "healthy", "model_version": "v...", "database": true, "ready": true}
    ```
 
 ### Using a Managed PostgreSQL
@@ -358,21 +350,12 @@ To use an external PostgreSQL instance without Dolt versioning (e.g., AWS RDS, C
 
 1. Remove the `doltgresql` service from `docker-compose.yml`, along with the runner's `depends_on`
    block that waits for it.
-2. Change `DATABASE_URL` in the `environment:` block of `docker-compose.yml` — **not** in `.env`,
-   which the compose file overrides:
-   ```yaml
-   runner:
-     environment:
-       DATABASE_URL: postgresql://user:password@your-host:5432/designate
-   ```
-   Alternatively delete the `DATABASE_URL` line from `environment:` entirely, after which the value
-   in `.env` takes effect.
-3. Apply the schema manually:
+2. Set `DATABASE_URL` in `.env`; it takes precedence over the compose file's default:
    ```bash
-   psql $DATABASE_URL < database/01-init-schema.sql
+   DATABASE_URL=postgresql://user:password@your-host:5432/designate
    ```
-
-This uses `PostgresBackend` without Dolt versioning. Tables are still auto-created, but you lose audit trails and time-travel queries.
+This uses `PostgresBackend` without Dolt versioning. The runner creates its tables on first start;
+you lose audit trails and time-travel queries.
 
 ### Reverse Proxy and TLS
 
@@ -408,7 +391,7 @@ Docker Compose defines two named volumes:
 | Volume | Purpose | Mount point |
 |--------|---------|-------------|
 | `doltdata` | DoltgreSQL data | `/var/lib/doltgresql` |
-| `model_storage` | Serialized model artifacts | `/data/model_storage` |
+| `model_storage` | Serialized model blobs, one per version | `/data/model_storage` |
 
 Both persist across container restarts. Back them up with:
 
@@ -419,22 +402,24 @@ docker compose exec doltgresql pg_dump -U postgres designate > backup.sql
 docker compose cp runner:/data/model_storage ./model_storage_backup
 ```
 
-!!! warning "These two backups are not consistent with each other"
-    Participant data lives in the database and model artifacts live on a volume, with no transaction
-    spanning them. A backup taken while the runner is serving traffic can capture a checkpoint whose
-    model artifact is missing, or an artifact for a checkpoint the database does not have.
+!!! warning "Take both backups together"
+    The database says which model versions exist (`model_versions`), and storage holds one blob per
+    version. A new version writes its blob first and then its database row, so a running system
+    never lists a version without a blob. Backups taken separately while the runner is serving
+    traffic do not have that guarantee: a database backup newer than the storage backup lists
+    versions whose blobs are missing, and the runner fails to load them.
 
     Designate ships no restore procedure and no rollback command. Before relying on these backups:
 
     1. Stop the runner (`docker compose stop runner`) before taking both snapshots, so the pair is
-       consistent.
+       consistent. Stopping also saves the feature graph's current statistics with the loaded
+       version.
     2. Test the restore path end to end on a scratch environment. An untested backup is not a backup.
-    3. To revert to an earlier model, stop the runner and remove the newer artifacts from
-       `STORAGE_PATH` — the runner loads the latest version present. There is no supported command
-       for this, and the database checkpoint rows will still reference the removed versions.
+    3. The runner always loads the latest version recorded in the database. Deleting blobs from
+       `STORAGE_PATH` does not revert to an earlier model; it makes the runner fail to load.
 
-    There is also no schema migration tooling. Upgrades that change the database schema require
-    manual `ALTER` statements against `database/01-init-schema.sql`.
+    There is no schema migration tooling. A database created by an older release of Designate is
+    rejected at startup with an error asking you to start from a new database.
 
 ## Monitoring
 
@@ -442,45 +427,42 @@ docker compose cp runner:/data/model_storage ./model_storage_backup
 
 ```bash
 curl http://localhost:8000/health
-# {"status": "healthy", "model_version": "v20260217T120000", "database": true}
+# {"status": "healthy", "model_version": "v20260217T120000123456", "database": true, "ready": true}
 ```
 
-Status values:
-- `healthy` — the database health check passed
-- `degraded` — the database health check failed (returned as HTTP 503)
+The runner is healthy when the database answers a query and a model version is loaded. Otherwise
+`/health` returns HTTP 503 with the same fields under `detail`, `status` set to `degraded`, and
+`database` or `ready` false. A 503 from `/health` means assignment requests will fail, so the
+endpoint can serve directly as a load-balancer or orchestrator readiness probe.
 
-!!! warning "`healthy` does not mean the runner can assign"
-    The check tests the database connection only. `model_version` is reported but not validated: if
-    no model has loaded, the endpoint still returns `healthy` with `"model_version": null`, and
-    assignment requests will fail.
+### Model Updates
 
-    If you use `/health` as a load-balancer or orchestrator probe, also assert that `model_version`
-    is non-null, or the platform will route traffic to a runner that cannot serve it:
-
-    ```bash
-    curl -sf http://localhost:8000/health | jq -e '.model_version != null' > /dev/null
-    ```
+The runner's monitor loop checks the experiment's `updates` thresholds every
+`MONITOR_POLL_INTERVAL` seconds (default 30) and runs an incremental update or a full retrain when
+one is due. See [Updates](configuration.md#updates). A failed update is logged
+(`Error in monitor loop`) and retried at the next poll; the runner keeps assigning with the current
+version.
 
 ## Scaling and Replicas
 
 !!! danger "Run one runner replica per experiment"
     The runner keeps state in-process that is not shared across replicas — most importantly the
-    normalizer state that `AssignmentService` updates on every assignment. Two replicas normalize the
+    feature graph statistics that `AssignmentService` updates on every assignment. Two replicas normalize the
     same covariate stream against divergent running statistics, so identical participants can receive
     different assignment probabilities depending on which replica served them, and the logged
     propensities become inconsistent with each other.
 
-    `MODEL_REFRESH_INTERVAL` lets replicas pick up new model artifacts from shared storage, but that
-    only synchronizes serialized models — not normalizer state, and not the monitor loop, which will
-    run independently on every replica and can trigger concurrent conflicting updates.
+    `MODEL_REFRESH_INTERVAL` lets replicas pick up new model versions from the shared database, but
+    that only synchronizes models — not feature graph statistics, and not the monitor loop, which
+    runs independently on every replica and can trigger concurrent conflicting updates.
 
     Scale vertically (`MAX_WORKERS`, larger instance) rather than horizontally until this is
     addressed.
 
 !!! warning "One experiment per runner and storage namespace"
-    A runner is bound to a single `DESIGNATE_CONFIG`, and models are stored by version timestamp with
+    A runner is bound to a single `DESIGNATE_CONFIG`, and model versions are keyed by timestamp with
     no experiment identifier. Pointing two runners with different experiment configs at the same
-    `STORAGE_PATH` or database causes them to load each other's model artifacts. Give every
+    `STORAGE_PATH` or database causes them to load each other's model versions. Give every
     experiment its own database and storage volume.
 
 ### Metrics Endpoint
@@ -489,7 +471,9 @@ Status values:
 curl http://localhost:8000/metrics
 ```
 
-Returns counters and histograms for assignment latency, training duration, and throughput.
+Returns counters since the runner started (`assignments_total`, `responses_total`,
+`training_runs_total`, which counts every model update), the current model version, and summaries
+of assignment latency and training duration.
 
 ## Upgrading
 
@@ -500,17 +484,24 @@ cd runner/
 docker compose up -d --build
 ```
 
-The runner seeds an initial model on first start. Existing models and data are preserved across upgrades via the named volumes.
+The runner seeds an initial model on first start. Existing models and data are preserved across
+upgrades via the named volumes, provided the release does not change the database schema; a
+database from an older schema is rejected at startup.
 
 ## Troubleshooting
 
 **Runner won't start:** Check logs with `docker compose logs runner`. Common causes:
 - Missing `DESIGNATE_CONFIG` or invalid config file
-- PostgreSQL not ready (the health check should handle this, but check `docker compose logs postgres`)
+- Database not ready (the health check should handle this, but check `docker compose logs doltgresql`)
+- `This database was created by an older version of designate` — the database predates the
+  current schema; point `DATABASE_URL` at a new database
 
-**Database connection errors:** Verify `DATABASE_URL` matches your database credentials. If you configured DoltgreSQL authentication, ensure `DOLT_PASSWORD` is set consistently.
+**Database connection errors:** Verify `DATABASE_URL` matches your database credentials. Ensure `DOLT_PASSWORD` is the same in `runner/.env` and `analysis/.env`, and that it has not changed since the `doltgresql` volume was created (the password is set when the database is first initialised).
 
-**Model not training:** The monitor loop checks thresholds every `MONITOR_POLL_INTERVAL` seconds. A full retrain requires `RETRAIN_THRESHOLD` responses. Check `/metrics` to see current counts.
+**Model not updating:** The monitor loop checks thresholds every `MONITOR_POLL_INTERVAL` seconds.
+An incremental update needs `updates.incremental_every` responses that no version has used yet; a
+full retrain needs `updates.retrain_every` responses since the last full rebuild. Fixed Probability
+never updates. Update errors appear in `docker compose logs runner` as `Error in monitor loop`.
 
 **DNS or TLS not working:** Verify the A record resolves (`dig experiment.yourdomain.com`). Check that ports 80 and 443 are open in the firewall. If using Caddy, check `journalctl -u caddy`. If using certbot, check `sudo certbot certificates`.
 
@@ -530,7 +521,7 @@ cd analysis/
 
 # Create your environment file
 cp .env.example .env
-# Edit .env — set POSTGRES_PASSWORD (must match runner/.env) and JUPYTER_TOKEN
+# Edit .env — set JUPYTER_TOKEN and the runner's DOLT_PASSWORD
 
 # Start JupyterLab
 docker compose up -d
@@ -547,8 +538,8 @@ Set these in `analysis/.env`:
 
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
-| `POSTGRES_PASSWORD` | Yes | — | Password for the runner's DoltgreSQL instance. Must match `POSTGRES_PASSWORD` in `runner/.env` |
 | `JUPYTER_TOKEN` | Yes | — | Access token for JupyterLab (acts as a password) |
+| `DOLT_PASSWORD` | No | `password` (image default) | Password for the runner's DoltgreSQL instance. Must match `DOLT_PASSWORD` in `runner/.env` |
 | `JUPYTER_PORT` | No | `8888` | Port to expose JupyterLab on the host |
 
 ### How It Works
@@ -557,13 +548,14 @@ The analysis container connects to the runner's infrastructure without
 duplicating any services:
 
 - **Database access** — joins the runner's Docker network (`runner_default`) and
-  connects to DoltgreSQL at `postgres:5432` using the shared password. DoltgreSQL
+  connects to DoltgreSQL at `doltgresql:5432` using the shared password. DoltgreSQL
   speaks the PostgreSQL wire protocol, so standard PostgreSQL clients work
   transparently. Use a `dolt://` URL scheme if you need snapshot/time-travel
   features.
 - **Model storage** — mounts the runner's `runner_model_storage` volume at
-  `/data/model_storage` in read-only mode. This gives access to all serialized
-  model and normalizer snapshots.
+  `/data/model_storage` in read-only mode. This gives access to every model
+  version's blob. Feature graph snapshots are stored in the database with each
+  version.
 - **Notebooks** — mounts `./notebooks/` from the host for live editing.
   Changes are saved directly to your local filesystem.
 

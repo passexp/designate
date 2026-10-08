@@ -1,14 +1,23 @@
-"""Database backends for participant and checkpoint storage."""
+"""Database backends for participant records and model versions."""
 
-from designate.db.base import DatabaseBackend, Dialect
+from designate.db.base import (
+    DatabaseBackend,
+    ModelVersion,
+    Predicate,
+    ResponseAlreadyRecordedError,
+    VersionKind,
+)
 from designate.db.sqlite import SQLiteBackend
 
 __all__ = [
     "DatabaseBackend",
-    "Dialect",
     "DoltBackend",
+    "ModelVersion",
     "PostgresBackend",
+    "Predicate",
+    "ResponseAlreadyRecordedError",
     "SQLiteBackend",
+    "VersionKind",
     "connect_db",
 ]
 
@@ -16,25 +25,20 @@ __all__ = [
 def connect_db(url: str) -> DatabaseBackend:
     """Create a database backend from a connection URL.
 
-    Supports ``sqlite:///path``, ``postgresql://...``, ``postgres://...``,
-    and ``dolt://...`` (DoltgreSQL) URLs.
-
-    Args:
-        url: Database connection URL.
-
-    Returns:
-        A connected ``DatabaseBackend`` instance.
+    * ``sqlite:///relative/path.db`` and ``sqlite:////absolute/path.db``
+      (three slashes are relative, four absolute, as in SQLAlchemy);
+      ``sqlite://`` or ``sqlite:///:memory:`` is in-memory.
+    * ``postgresql://...`` / ``postgres://...``
+    * ``dolt://...`` — a DoltgreSQL server, addressed like PostgreSQL.
     """
-    if url.startswith("sqlite"):
-        path = url.split("://", 1)[1].lstrip("/")
-        path = ":memory:" if not path else "/" + path
-        return SQLiteBackend(path)
+    if url.startswith("sqlite:"):
+        path = url.removeprefix("sqlite://").removeprefix("/")
+        return SQLiteBackend(path or ":memory:")
 
     if url.startswith("dolt://"):
         from designate.db.dolt import DoltBackend
 
-        conninfo = url.replace("dolt://", "postgresql://", 1)
-        return DoltBackend(conninfo)
+        return DoltBackend(url.replace("dolt://", "postgresql://", 1))
 
     from designate.db.postgres import PostgresBackend
 

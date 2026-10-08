@@ -181,7 +181,7 @@ def test_quantile_partial_fit_transform(rng):
 def test_quantile_invalid_distribution():
     """Test that invalid target_distribution raises error."""
     with pytest.raises(ValueError, match="is not a valid TargetDistribution"):
-        QuantileTransformer(n_dim=3, target_distribution="invalid")  # type: ignore[arg-type]
+        QuantileTransformer(n_dim=3, target_distribution="invalid")  # ty: ignore[invalid-argument-type]
 
 
 def test_quantile_serialization_to_dict(fitted_transformer):
@@ -195,7 +195,7 @@ def test_quantile_serialization_to_dict(fitted_transformer):
     assert "state" in data
 
     # Check values
-    assert data["version"] == "1.0"
+    assert data["version"] == "2"
     assert data["class"] == "QuantileTransformer"
     assert data["config"]["n_dim"] == fitted_transformer.n_dim
     assert data["config"]["max_centroids"] == fitted_transformer.max_centroids

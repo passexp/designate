@@ -1,24 +1,38 @@
+"""Base classes for online normalizers and stateless transforms."""
+
+from __future__ import annotations
+
+import base64
+import json
 from abc import ABCMeta, abstractmethod
-from typing import Any
+from typing import Any, ClassVar, Self
 
 import numpy as np
+
+FORMAT_VERSION = "2"
+
+_REGISTRY: dict[str, type[Normalizer]] = {}
 
 
 class Normalizer(metaclass=ABCMeta):
     """
-    Abstract base class for online data normalizers.
+    Abstract base class for online (streaming) normalizers.
 
-    This class defines the standard API for all normalizers in the onorm package.
-    All normalizers support incremental (online) learning, where the normalization
-    parameters are updated as new data arrives without storing historical data.
+    A normalizer learns from one observation at a time with bounded memory
+    (``partial_fit``) and maps an input vector of length ``n_dim`` to an
+    output vector of length ``n_out`` (``transform``).
 
-    All concrete normalizer implementations must implement the abstract methods:
+    Subclasses implement ``partial_fit``, ``transform`` and ``reset`` and
+    declare, for serialization, the constructor arguments in
+    ``_config_fields`` and the learned attributes in ``_state_fields``.
+    Numpy arrays in the state are stored as base64.  Subclasses with
+    non-array state override ``_get_state`` / ``_set_state``.  Every
+    concrete subclass is registered by class name, so
+    :func:`normalizer_from_dict` can restore any of them.
 
-    Attributes
-    ----------
-    n_dim : int
-        Number of dimensions/features. Set by concrete subclasses.
-    partial_fit, transform, and reset.
+    Inputs must be finite 1-D arrays of length ``n_dim``; anything else
+    raises ``ValueError`` (or ``TypeError`` for non-arrays), so a single bad
+    observation cannot silently corrupt learned statistics.
 
     Examples
     --------
@@ -28,194 +42,153 @@ class Normalizer(metaclass=ABCMeta):
     scaler = MinMaxScaler(n_dim=3)
     for x in np.random.normal(size=(100, 3)):
         scaler.partial_fit(x)
-    x_new = np.array([1.0, 2.0, 3.0])
-    x_normalized = scaler.transform(x_new)
+    x_normalized = scaler.transform(np.array([1.0, 2.0, 3.0]))
     ```
     """
 
     n_dim: int
+    _config_fields: ClassVar[tuple[str, ...]] = ("n_dim",)
+    _state_fields: ClassVar[tuple[str, ...]] = ()
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        _REGISTRY[cls.__name__] = cls
+
+    # ── Contract ─────────────────────────────────────────────────────
 
     @abstractmethod
-    def __init__(self, **kwargs: object) -> None:
-        """Initialize the normalizer."""
+    def partial_fit(self, x: np.ndarray) -> None:
+        """Incrementally update learned statistics with one observation."""
+
+    @abstractmethod
+    def transform(self, x: np.ndarray) -> np.ndarray:
+        """Return the transformed observation (a new array; ``x`` is not modified)."""
+
+    @abstractmethod
+    def reset(self) -> None:
+        """Clear learned statistics, as if no observations had been seen."""
+
+    @property
+    def n_out(self) -> int:
+        """Length of the transformed vector (``n_dim`` for elementwise transforms)."""
+        return self.n_dim
+
+    def output_names(self, input_names: list[str], prefix: str = "") -> list[str]:
+        """Names of the output features, given names for the inputs.
+
+        Elementwise transforms keep the input names.  Transforms that change
+        the width override this; those that mix inputs name their outputs
+        ``{prefix}[i]`` (a :class:`~onorm.Graph` passes the node name).
+        """
+        return list(input_names)
+
+    def partial_fit_transform(self, x: np.ndarray) -> np.ndarray:
+        """Update with ``x``, then transform it using the updated statistics."""
+        self.partial_fit(x)
+        return self.transform(x)
 
     def _validate_input(self, x: np.ndarray) -> None:
-        """
-        Validate that input has the expected shape.
-
-        Parameters
-        ----------
-        x : np.ndarray
-            Input array to validate.
-
-        Raises
-        ------
-        ValueError
-            If x is not 1-D or has the wrong number of dimensions.
-        """
+        """Raise unless ``x`` is a finite 1-D array of length ``n_dim``."""
         if not isinstance(x, np.ndarray):
             raise TypeError(f"Expected numpy ndarray, got {type(x).__name__}")
         if x.ndim != 1 or x.shape[0] != self.n_dim:
             raise ValueError(f"Expected 1-D array of length {self.n_dim}, got shape {x.shape}")
+        if not np.all(np.isfinite(x)):
+            raise ValueError(f"{type(self).__name__} received non-finite input {x}")
 
-    @abstractmethod
-    def partial_fit(self, x: np.ndarray) -> None:
-        """
-        Incrementally update the normalization model with a new observation.
+    # ── Serialization ────────────────────────────────────────────────
 
-        This method updates the internal state of the normalizer based on a new
-        observation without storing the observation itself. This enables online
-        learning with bounded memory usage.
+    def _get_config(self) -> dict[str, Any]:
+        return {f: _jsonable(getattr(self, f)) for f in self._config_fields}
 
-        Parameters
-        ----------
-        x : np.ndarray
-            A 1-D array representing a new observation. The length should match
-            the n_dim parameter used during initialization.
+    def _get_state(self) -> dict[str, Any]:
+        return {f: _encode(getattr(self, f)) for f in self._state_fields}
 
-        Notes
-        -----
-        This method modifies the normalizer's internal state but does not
-        transform the input data. Use `transform` or `partial_fit_transform`
-        to normalize data.
-        """
-        raise NotImplementedError
+    def _set_state(self, state: dict[str, Any]) -> None:
+        for f, value in state.items():
+            setattr(self, f, _decode(value))
 
-    @abstractmethod
-    def transform(self, x: np.ndarray) -> np.ndarray:
-        """
-        Transform data using the current normalization model.
-
-        This method applies the normalization transformation based on the
-        statistics learned from previous observations via `partial_fit`.
-
-        Parameters
-        ----------
-        x : np.ndarray
-            A 1-D array representing an observation to normalize. The length
-            should match the n_dim parameter used during initialization.
-
-        Returns
-        -------
-        np.ndarray
-            The normalized observation as a 1-D array with the same shape as input.
-
-        Notes
-        -----
-        This method returns a new array and does not modify the input.
-        """
-        raise NotImplementedError
-
-    def partial_fit_transform(self, x: np.ndarray) -> np.ndarray:
-        """
-        Update the normalization model and transform the data in one step.
-
-        This is a convenience method equivalent to calling `partial_fit(x)`
-        followed by `transform(x)`. It updates the model with the new observation
-        and returns the normalized version.
-
-        Parameters
-        ----------
-        x : np.ndarray
-            A 1-D array representing a new observation to fit and normalize.
-
-        Returns
-        -------
-        np.ndarray
-            The normalized observation as a 1-D array with the same shape as input.
-
-        Notes
-        -----
-        The normalization is based on the statistics AFTER incorporating the
-        new observation. This means the first observation will typically not
-        be well-normalized since the model has minimal data.
-        """
-        self.partial_fit(x)
-        return self.transform(x)
-
-    @abstractmethod
-    def reset(self) -> None:
-        """
-        Reset the normalizer to its initial state.
-
-        This method clears all learned statistics and returns the normalizer
-        to its initial state, as if no observations have been seen. After
-        calling reset(), the normalizer can be used on a new dataset.
-
-        Notes
-        -----
-        This is useful when you want to reuse the same normalizer object on
-        a completely different dataset without creating a new instance.
-        """
-        raise NotImplementedError
-
-    @abstractmethod
     def to_dict(self) -> dict[str, Any]:
-        """
-        Serialize the normalizer state to a dictionary.
-
-        Returns a dictionary containing the normalizer's configuration and
-        learned state in a JSON-serializable format. The dictionary can be
-        stored in databases, files, or transmitted over networks.
-
-        Returns
-        -------
-        dict
-            Dictionary with keys:
-            - "version": str - Serialization format version
-            - "class": str - Normalizer class name
-            - "config": dict - Configuration parameters
-            - "state": dict - Learned statistics (arrays are base64-encoded)
-
-        See Also
-        --------
-        from_dict : Deserialize from dictionary
-        to_json : Serialize to JSON string
-        from_json : Deserialize from JSON string
-
-        Examples
-        --------
-        ```{python}
-        from onorm import StandardScaler
-        import numpy as np
-        scaler = StandardScaler(n_dim=3)
-        for x in np.random.randn(100, 3):
-            scaler.partial_fit(x)
-        data = scaler.to_dict()
-        restored = StandardScaler.from_dict(data)
-        ```
-        """
-        raise NotImplementedError
+        """Serialize configuration and learned state to a JSON-compatible dict."""
+        return {
+            "version": FORMAT_VERSION,
+            "class": type(self).__name__,
+            "config": self._get_config(),
+            "state": self._get_state(),
+        }
 
     @classmethod
-    @abstractmethod
-    def from_dict(cls, data: dict[str, Any]) -> "Normalizer":
-        """
-        Deserialize a normalizer from a dictionary.
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        """Rebuild a normalizer serialized by :meth:`to_dict`."""
+        if data.get("class") != cls.__name__:
+            raise ValueError(f"Cannot deserialize {data.get('class')} as {cls.__name__}")
+        if data.get("version") != FORMAT_VERSION:
+            raise ValueError(f"Unsupported normalizer format version {data.get('version')!r}")
+        instance = cls(**data["config"])
+        instance._set_state(data["state"])
+        return instance
 
-        Creates a new normalizer instance from a dictionary created by to_dict().
-        The normalizer will have the exact same configuration and learned state
-        as the original.
+    def to_json(self) -> str:
+        """Serialize to a JSON string."""
+        return json.dumps(self.to_dict())
 
-        Parameters
-        ----------
-        data : dict
-            Dictionary created by to_dict() containing serialized state.
+    @classmethod
+    def from_json(cls, json_str: str) -> Self:
+        """Deserialize from a JSON string produced by :meth:`to_json`."""
+        return cls.from_dict(json.loads(json_str))
 
-        Returns
-        -------
-        Normalizer
-            Deserialized normalizer instance with restored state.
 
-        Raises
-        ------
-        ValueError
-            If the data dictionary is for a different normalizer class.
+class StatelessTransform(Normalizer):
+    """A transform with nothing to learn (encoders, hashing).
 
-        See Also
-        --------
-        to_dict : Serialize to dictionary
-        to_json : Serialize to JSON string
-        from_json : Deserialize from JSON string
-        """
-        raise NotImplementedError
+    ``partial_fit`` only validates its input and ``reset`` does nothing.
+    """
+
+    def partial_fit(self, x: np.ndarray) -> None:
+        self._validate_input(x)
+
+    def reset(self) -> None:
+        pass
+
+
+def normalizer_from_dict(data: dict[str, Any]) -> Normalizer:
+    """Deserialize any registered normalizer from :meth:`Normalizer.to_dict` output.
+
+    Raises
+    ------
+    ValueError
+        If the ``"class"`` value is not a registered normalizer.
+    """
+    cls = _REGISTRY.get(data.get("class", ""))
+    if cls is None or getattr(cls, "__abstractmethods__", None):
+        raise ValueError(f"Unknown normalizer class: {data.get('class')}")
+    return cls.from_dict(data)
+
+
+def _encode(value: Any) -> Any:
+    if isinstance(value, np.ndarray):
+        arr = np.ascontiguousarray(value, dtype=np.float64)
+        return {
+            "ndarray": base64.b64encode(arr.tobytes()).decode("ascii"),
+            "shape": list(arr.shape),
+        }
+    return _jsonable(value)
+
+
+def _decode(value: Any) -> Any:
+    if isinstance(value, dict) and "ndarray" in value:
+        flat = np.frombuffer(base64.b64decode(value["ndarray"]), dtype=np.float64)
+        return flat.reshape(value["shape"]).copy()
+    return value
+
+
+def _jsonable(value: Any) -> Any:
+    if isinstance(value, np.integer):
+        return int(value)
+    if isinstance(value, np.floating):
+        return float(value)
+    if isinstance(value, tuple):
+        return list(value)
+    if isinstance(value, set):
+        return sorted(value)
+    return value

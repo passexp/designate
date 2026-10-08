@@ -1,27 +1,49 @@
 # designate-core
 
-Core library for adaptive experimental design. Provides models, services, storage backends, and configuration loading.
+Core library for adaptive experimental design: experiment config schema,
+preprocessing (feature graph), assignment models, services, database and storage
+backends, and the interactive `Experiment` API.
 
 ## Key Imports
 
 ```python
-from designate.models import BaseModel, FixedProbabilityModel, DoubleThompsonSamplingModel
-from designate.models import EpsGreedyMixin, BootstrapTSMixin, JoblibMixin
-from designate.services import AssignmentService, MonitorService, ModelUpdateService
-from designate.storage import StorageBackend, FilesystemStorage, MemoryStorage
-from designate.db import DatabaseBackend, SQLiteBackend, PostgresBackend
+from designate import Experiment, DiscreteTreatments, Numeric, Integer, Boolean, Categorical, Vector, Feature
+from designate import ThompsonSampling, BWD, FixedProbability, DoubleThompsonSampling, LinearThompsonSampling, TsallisInf
 from designate.config import load_config, ExperimentConfig
+from designate.preprocessing import Preprocessor, build_graph, features_to_array
+from designate.models import (
+    BaseModel, StaticModel, AssignmentTimeModel, OutcomeModel, IncrementalModel, CovariateModel,
+    ModelParams, build_model, register_model, get_model_class, serialize_model, deserialize_model,
+    EpsGreedyMixin, EpsGreedyParams, BootstrapTSMixin, BootstrapTSParams, JoblibMixin,
+)
+from designate.services import AssignmentService, ModelUpdateService, MonitorService, MonitorAction
+from designate.db import connect_db, DatabaseBackend, SQLiteBackend, PostgresBackend, DoltBackend
+from designate.db import ModelVersion, VersionKind, Predicate, ResponseAlreadyRecordedError
+from designate.storage import StorageBackend, FilesystemStorage, MemoryStorage
+from designate.types import Observation, DiscreteAssignment, PairAssignment
 ```
+
+`PostgresBackend` and `DoltBackend` are imported lazily and need the
+`postgres` / `dolt` extras (psycopg).
 
 ## Key Paths
 
-- `src/designate/models/` — pluggable model system (fixed probability, Thompson sampling, dueling bandits, Balancing Walk Design, Tsallis-INF) with composable mixins (EpsGreedyMixin, BootstrapTSMixin, JoblibMixin)
-- `src/designate/services/` — assignment, monitoring, model update orchestration
-- `src/designate/storage/` — filesystem and in-memory model artifact backends
-- `src/designate/db/` — SQLite and PostgreSQL participant/checkpoint storage
-- `src/designate/config/` — experiment schema, YAML/JSON config loading
-- `tests/` — comprehensive test suite
+- `src/designate/config/` — `schema.py` (covariates = input schema, `features`/`output` graph, treatments, model, updates; unknown keys rejected), `loader.py` (JSON/YAML)
+- `src/designate/preprocessing.py` — `build_graph` (config → `onorm.Graph`, default graph), `Preprocessor` (validate/encode/transform, JSON state)
+- `src/designate/models/` — `base.py` (base types, `ModelParams`), `registry.py` (`ModelType`, `register_model`, `build_model`), `mixins.py`, `serialization.py`, one module per built-in model (fixed, Thompson sampling, DTS, BWD, linear TS, Tsallis-INF)
+- `src/designate/services/` — `assignment.py`, `model_update.py`, `monitor.py`
+- `src/designate/db/` — `base.py` (all SQL, `DatabaseBackend`), `sqlite.py`, `postgres.py`, `dolt.py`
+- `src/designate/storage/` — model blob storage (filesystem, memory)
+- `src/designate/experiment.py` — `Experiment` and the constructor aliases
+- `src/designate/types.py` — `Observation`, assignment result types
+- `tests/` — test suite
 
 ## Design Notes
 
-- Balancing Walk Design (BWD) is implemented natively in this package (`designate.models.bwd_model`), not as an external dependency
+- The database is the authority for model versions: a version exists iff it has a `model_versions` row (`version, version_time, kind [initial|full|incremental], n_responses, preprocessor`). Storage only holds blobs by version (`save_model`/`load_model`, atomic on the filesystem); a blob without a row is ignored.
+- `participants.trained_version` is the first version that used a response; incremental updates consume exactly the responses with `trained_version IS NULL` and stamp them in the same transaction as the version row.
+- Timestamps are integer UTC microseconds set by the server clock; JSON columns are TEXT. Old databases are rejected at connect.
+- `covariates` only validates/encodes; every learned transformation is a node of the feature graph in `preprocessing.py` (onorm `Graph`). The graph is compiled during config validation. The live preprocessor state belongs to `AssignmentService` and is snapshotted into each version row.
+- Models subclass exactly one of `StaticModel`, `AssignmentTimeModel` (implements `assign_treatment` + `absorb`), `OutcomeModel` (`train`) or `IncrementalModel` (`_update`); `CovariateModel` adds `D`. Hyperparameters are a nested `Params(ModelParams)`. `build_model(config)` is the only config → model path (injects labels, `D`, seed). Stored model = JSON of `to_dict()` (`format_version` 2).
+- `compute_treatment_probs` is a pure query (RNG may advance).
+- Balancing Walk Design (BWD) is implemented natively (`designate.models.bwd_model`), not as an external dependency.

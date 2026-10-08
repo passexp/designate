@@ -1,17 +1,48 @@
 # designate-runner
 
-FastAPI deployment app that wires designate-core and onorm into a web service.
+FastAPI app that serves one experiment. At startup it reads its environment
+(`RuntimeConfig.from_env`: `DESIGNATE_CONFIG` required; `DATABASE_URL`,
+`STORAGE_PATH`, `MONITOR_POLL_INTERVAL`, `MODEL_REFRESH_INTERVAL`,
+`MAX_WORKERS` (≥ 4), `LOG_LEVEL`, `DESIGNATE_PLUGINS`), imports the plugin modules, loads and validates the experiment config, connects
+the database (`designate.db.connect_db`) and `FilesystemStorage`, and starts an
+`AsyncOrchestrator`. The orchestrator records the initial model if none exists,
+loads the latest version, runs assignments and model updates in a thread pool,
+and runs two background loops: the monitor loop (`MonitorService` thresholds
+from the config's `updates:` block → full or incremental update) and the refresh
+loop (loads newer versions recorded by other processes). On shutdown it saves
+the preprocessor state.
+
+Endpoints: `POST /assign`, `POST /submit-covariates` (202),
+`GET /assign-treatment/{id}`, `GET /get-treatment/{id}`,
+`POST /submit-response` (204; server stamps `response_time`), `POST /train`,
+`GET /health` (503 unless the DB answers and a model is loaded), `GET /schema`,
+`GET /metrics`. Invalid covariates → 422, unknown participant → 404, second
+response → 409, no model → 503, background assignment still running → 408.
 
 ## Key Imports
 
 ```python
-from runner.main import app
-from runner.config import Settings
-from runner.orchestration import Orchestrator
-from runner.metrics import MetricsCollector
+from runner.main import app                       # FastAPI app (lifespan builds everything)
+from runner.config import RuntimeConfig           # env-var settings
+from runner.orchestration import AsyncOrchestrator
+from runner.metrics import Metrics                # in-process counters for GET /metrics
+from runner.middleware import RequestLoggingMiddleware  # X-Request-ID + request logging
 ```
 
 ## Key Paths
 
-- `src/runner/` — app entry point, config, metrics, middleware, and orchestration
+- `src/runner/main.py` — app, lifespan, request/response schemas, endpoints
+- `src/runner/config.py` — `RuntimeConfig`
+- `src/runner/orchestration.py` — `AsyncOrchestrator` (thread pool, `asyncio.Lock` around updates, background assignments)
+- `src/runner/metrics.py` — `Metrics`
+- `src/runner/middleware.py` — `RequestLoggingMiddleware`
+- `Dockerfile`, `docker-compose.yml`, `.env.example` — container image and DoltgreSQL deployment
 - `tests/` — test suite
+
+## Design Notes
+
+- Custom models are registered (`designate.models.register_model`) by modules
+  listed in `DESIGNATE_PLUGINS`, which the lifespan imports before loading the
+  experiment config.
+- The image runs `uvicorn runner.main:app --host 0.0.0.0 --port 8000`; host and
+  port are not environment settings.

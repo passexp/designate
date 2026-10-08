@@ -23,6 +23,6 @@ jobs:
 
       - run: uv run ruff format --check designate/
 
-      - run: uv run ty check designate/src/
+      - run: uv run ty check designate/
 
       - run: uv run pytest designate/tests

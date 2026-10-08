@@ -5,14 +5,15 @@ experiment:
 covariates:
   age:
     type: numeric
-    required: true
-    normalization:
-      method: standard
   score:
     type: numeric
-    required: true
-    normalization:
-      method: standard
+
+features:
+  x:
+    inputs: [age, score]
+    steps: [standard]
+
+output: x
 
 treatments:
   labels:
@@ -24,13 +25,8 @@ outcome:
 
 model:
   type: fixed_probability
-  hyperparameters:
-    treatments:
-      - control
-      - treatment
 
-# Optional: version-control training thresholds with the experiment.
-# Environment variables BATCH_SIZE / RETRAIN_THRESHOLD override these.
-# monitoring:
-#   batch_size: 50
-#   retrain_threshold: 500
+# When the runner updates the model, counted in responses (defaults shown).
+updates:
+  incremental_every: 5
+  retrain_every: 20

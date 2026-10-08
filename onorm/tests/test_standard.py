@@ -447,7 +447,7 @@ def test_standard_serialization_to_dict(fitted_scaler):
     assert "state" in data
 
     # Check values
-    assert data["version"] == "1.0"
+    assert data["version"] == "2"
     assert data["class"] == "StandardScaler"
     assert data["config"]["n_dim"] == fitted_scaler.n_dim
     assert data["config"]["with_mean"] == fitted_scaler.with_mean
@@ -458,8 +458,8 @@ def test_standard_serialization_to_dict(fitted_scaler):
     assert "M" in data["state"]
 
     # Check that state arrays are base64 encoded strings
-    assert isinstance(data["state"]["mean"], str)
-    assert isinstance(data["state"]["M"], str)
+    assert isinstance(data["state"]["mean"]["ndarray"], str)
+    assert isinstance(data["state"]["M"]["ndarray"], str)
     assert isinstance(data["state"]["n"], int)
 
 

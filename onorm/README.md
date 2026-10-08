@@ -216,6 +216,6 @@ restored_result = restored_pipeline.transform(test_point.copy())
 print(f"Results match: {np.allclose(original_result, restored_result)}")
 ```
 
-    Serialized size: 33191 bytes
+    Serialized size: 11813 bytes
     Results match: True
 

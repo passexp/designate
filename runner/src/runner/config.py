@@ -6,13 +6,16 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+_MIN_WORKERS = 4
+
 
 @dataclass(frozen=True)
 class RuntimeConfig:
     """Runtime configuration for the designate runner.
 
     All values are loaded from environment variables.  Every setting except
-    ``config_path`` has a sensible default.
+    ``config_path`` has a default.  When the model updates is set in the
+    experiment config (``updates:``), not in the environment.
 
     Attributes:
         config_path: Path to the experiment YAML/JSON config file.
@@ -21,18 +24,13 @@ class RuntimeConfig:
         storage_path: Directory for model artifact storage.
         monitor_poll_interval: Seconds between monitor threshold checks.
         model_refresh_interval: Seconds between model reload checks.
-        batch_size: Number of new responses that triggers a batch update.
-            When ``None`` (env var not set), defers to the experiment config's
-            ``monitoring`` section or built-in defaults.
-        retrain_threshold: Number of new responses that triggers a full retrain.
-            When ``None`` (env var not set), defers to the experiment config's
-            ``monitoring`` section or built-in defaults.
-        max_workers: Maximum number of thread pool workers for the async
-            orchestrator.  Must be >= 4 to avoid background loops starving
-            assignment requests.
-        host: Bind address for the HTTP server.
-        port: Bind port for the HTTP server.
+        max_workers: Thread pool workers for the async orchestrator.  At
+            least 4, so the background loops cannot starve assignment
+            requests.
         log_level: Python logging level name.
+        plugins: Modules imported before the experiment config is loaded,
+            so custom models they register (``register_model``) can be
+            named in ``model.type``.
     """
 
     config_path: Path
@@ -40,12 +38,14 @@ class RuntimeConfig:
     storage_path: str = "./model_storage"
     monitor_poll_interval: float = 30.0
     model_refresh_interval: float = 30.0
-    batch_size: int | None = None
-    retrain_threshold: int | None = None
     max_workers: int = 4
-    host: str = "0.0.0.0"  # noqa: S104
-    port: int = 8000
     log_level: str = "INFO"
+    plugins: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if self.max_workers < _MIN_WORKERS:
+            msg = f"MAX_WORKERS must be at least {_MIN_WORKERS}, got {self.max_workers}"
+            raise ValueError(msg)
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> RuntimeConfig:
@@ -59,7 +59,8 @@ class RuntimeConfig:
             A populated ``RuntimeConfig``.
 
         Raises:
-            ValueError: If ``DESIGNATE_CONFIG`` is not set.
+            ValueError: If ``DESIGNATE_CONFIG`` is not set or ``MAX_WORKERS``
+                is below 4.
         """
         if env is None:
             env = dict(os.environ)
@@ -79,10 +80,9 @@ class RuntimeConfig:
             model_refresh_interval=float(
                 env.get("MODEL_REFRESH_INTERVAL", cls.model_refresh_interval)
             ),
-            batch_size=int(env["BATCH_SIZE"]) if "BATCH_SIZE" in env else None,
-            retrain_threshold=int(env["RETRAIN_THRESHOLD"]) if "RETRAIN_THRESHOLD" in env else None,
             max_workers=int(env.get("MAX_WORKERS", cls.max_workers)),
-            host=env.get("HOST", cls.host),
-            port=int(env.get("PORT", cls.port)),
             log_level=env.get("LOG_LEVEL", cls.log_level),
+            plugins=tuple(
+                m.strip() for m in env.get("DESIGNATE_PLUGINS", "").split(",") if m.strip()
+            ),
         )

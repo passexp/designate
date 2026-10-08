@@ -2,7 +2,6 @@
 Quantile-based normalization using TDigest for online CDF estimation.
 """
 
-import json
 from enum import StrEnum
 from typing import Any
 
@@ -89,6 +88,8 @@ class QuantileTransformer(Normalizer):
     StandardScaler : For Gaussian-based normalization
     """
 
+    _config_fields = ("n_dim", "max_centroids", "target_distribution")
+
     def __init__(
         self,
         n_dim: int,
@@ -174,65 +175,8 @@ class QuantileTransformer(Normalizer):
             TDigest(max_centroids=self.max_centroids) for _ in range(self.n_dim)
         ]
 
-    def to_dict(self) -> dict[str, Any]:
-        """
-        Serialize the transformer state to a dictionary.
+    def _get_state(self) -> dict[str, Any]:
+        return {"digests": [digest.to_dict() for digest in self.digests]}
 
-        Returns
-        -------
-        dict
-            Dictionary with JSON-serializable metadata and TDigest states.
-
-        Notes
-        -----
-        Uses TDigest's native to_dict() method - fully JSON-serializable.
-        """
-        return {
-            "version": "1.0",
-            "class": "QuantileTransformer",
-            "config": {
-                "n_dim": self.n_dim,
-                "max_centroids": self.max_centroids,
-                "target_distribution": self.target_distribution,
-            },
-            "state": {"digests": [digest.to_dict() for digest in self.digests]},
-        }
-
-    @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "QuantileTransformer":
-        """
-        Deserialize a transformer from a dictionary.
-
-        Parameters
-        ----------
-        data : dict
-            Dictionary created by to_dict().
-
-        Returns
-        -------
-        QuantileTransformer
-            Deserialized transformer instance.
-        """
-        if data.get("class") != "QuantileTransformer":
-            raise ValueError(f"Cannot deserialize {data.get('class')} as QuantileTransformer")
-
-        config = data["config"]
-        instance = cls(
-            n_dim=config["n_dim"],
-            max_centroids=config["max_centroids"],
-            target_distribution=config["target_distribution"],
-        )
-
-        state = data["state"]
-        instance.digests = [TDigest.from_dict(digest_dict) for digest_dict in state["digests"]]
-
-        return instance
-
-    def to_json(self) -> str:
-        """Serialize the transformer to a JSON string."""
-        return json.dumps(self.to_dict(), indent=2)
-
-    @classmethod
-    def from_json(cls, json_str: str) -> "QuantileTransformer":
-        """Deserialize a transformer from a JSON string."""
-        return cls.from_dict(json.loads(json_str))
+    def _set_state(self, state: dict[str, Any]) -> None:
+        self.digests = [TDigest.from_dict(d) for d in state["digests"]]

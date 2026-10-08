@@ -4,6 +4,7 @@ services:
     restart: unless-stopped
     environment:
       DOLTGRES_DB: designate
+      DOLTGRES_PASSWORD: ${DOLT_PASSWORD:-password}
     volumes:
       - doltdata:/var/lib/doltgresql
     healthcheck:
@@ -22,8 +23,9 @@ services:
         condition: service_healthy
     env_file: .env
     environment:
-      DATABASE_URL: dolt://postgres:${DOLT_PASSWORD:-}@doltgresql:5432/designate
-      STORAGE_PATH: /data/model_storage
+      # Defaults only: DATABASE_URL / STORAGE_PATH set in .env take precedence.
+      DATABASE_URL: ${DATABASE_URL:-dolt://postgres:${DOLT_PASSWORD:-password}@doltgresql:5432/designate}
+      STORAGE_PATH: ${STORAGE_PATH:-/data/model_storage}
     volumes:
       - model_storage:/data/model_storage
       - ./config:/app/config:ro
