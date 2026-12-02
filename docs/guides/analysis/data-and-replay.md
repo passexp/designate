@@ -73,6 +73,7 @@ A structured dataclass carrying covariates, outcomes, and timestamps:
 | `model_version` | `list[str \| None]` | The version that assigned the participant |
 | `trained_version` | `list[str \| None]` | The first version that learned from the response |
 | `extra` | `dict[str, list[Any]]` | Additional columns requested via `extra_columns` |
+| `observations` | `list[ObservationRecord]` | Independently keyed outcomes of an observation-stream model, in first-recorded order (empty for other models) |
 
 Both timestamps are set by the server when the row is written; clients cannot supply them.
 
@@ -81,6 +82,19 @@ For ad-hoc pandas analysis:
 ```python
 df = participants.to_dataframe()
 df[df.treatment == "A"].describe()
+```
+
+### Observations
+
+`bt_set_disagreement` and `pairwise_rank_then_evaluate` record one outcome per pair instead
+of one response per participant, so `responses` is all `None` and the outcomes are in
+`participants.observations`. Each `ObservationRecord` has `participant_id`,
+`observation_id` (the pair id), `response`, `recorded_at` (when the pair was first answered;
+a revision keeps it) and `trained_version`.
+
+```python
+obs = participants.observations_to_dataframe()
+obs.groupby("observation_id").response.mean()   # share of wins of each pair's first item
 ```
 
 For manual construction (simulations, testing):
@@ -270,6 +284,15 @@ Replay has two uses:
 Double Thompson Sampling logs the winner of the pair actually shown, which means nothing for a
 different pair, so it supports exact replication only: `replay` raises `ValueError` as soon as a
 simulated pair differs from the logged one for a participant whose response is learned from.
+The same holds for `bt_set_disagreement` and `pairwise_rank_then_evaluate`, whose outcomes are
+keyed by the pairs of the logged batch.
+
+For those two models, `Schedule.from_db` also reads which version first learned from each
+observation, and replication rebuilds every version from the observations in the order they
+were first recorded, as the update service does. `pairwise_rank_then_evaluate` participants
+get their position within the frozen version, so the evaluation schedule is reproduced. A
+participant registered through a [uniform fallback](../../reference/rest-api.md#uniform-fallback-assignments)
+was not assigned by any version and keeps its logged batch.
 
 ## Exact Replication
 
@@ -294,7 +317,8 @@ report.probability_mismatches   # ... whose logged probabilities differ (rtol=1e
 
 A mismatch means production did something the simulation does not: a config that differs from
 the one the experiment ran with, a custom model whose training is not deterministic given its
-seed, or rows edited in the database.
+seed, or rows edited in the database. For the pair-batch models there is one more cause: an
+outcome revised after a version had learned from it, because replay sees only the latest value.
 
 ## Sharp-Null Randomization Distribution
 

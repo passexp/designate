@@ -9,16 +9,13 @@ Granular tasks for this project. Schema:
 
 ---
 
-## Replay observation-stream models from their stored observations
+## Load observations as of a Dolt ref
 
-`analysis/src/analysis/replay.py` rebuilds versions from `participants.response`, which
-`bt_set_disagreement` and `pairwise_rank_then_evaluate` never set: their outcomes exist only in the
-`observations` table (`POST /submit-observations`), so replay cannot rebuild these models at all. Load
-the observations (`DatabaseBackend.query_observations`) into `ParticipantData` and rebuild
-`ObservationStreamModel` versions from them, as `ModelUpdateService._train_observations` does.
-Replay must also pass the per-version assignment index to `uses_assignment_index` models
-(`BaseModel.assign(..., assignment_index=...)`); `pairwise_rank_then_evaluate` raises without it once
-its ranking is frozen.
+`analysis/src/analysis/snapshots.py` `load_participants_at` reads only the `participants` table
+(`DoltBackend.query_participants_as_of`), so the `ParticipantData` it returns has no `observations`
+for `bt_set_disagreement` and `pairwise_rank_then_evaluate`. Add `query_observations_as_of(ref, fields)`
+to `designate/src/designate/db/dolt.py` and pass its rows to `ParticipantData.from_rows`, so a
+snapshot also carries the outcome values a version actually trained on (before later revisions).
 
 ## Make response-barrier updates safe across runner replicas
 

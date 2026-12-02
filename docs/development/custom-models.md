@@ -545,7 +545,7 @@ and the replay engine dispatch on it with `isinstance`:
 | `AssignmentTimeModel` | `replay` over assigned participants (`treatment IS NOT NULL`), ordered by `created_at` | Delegates to `train` | Assigns every participant in order; state advances inside `assign_treatment` |
 | `OutcomeModel` | `train` over responded participants, ordered by `created_at`; `RuntimeError` if there are none | Delegates to `train` | Rebuilds each full version from the responses it used |
 | `IncrementalModel` | As `OutcomeModel` | Loads the latest version and calls `partial_fit` for each response with `trained_version IS NULL`, ordered by `created_at`; `RuntimeError` if there are none | As `OutcomeModel`, plus `partial_fit` at each incremental version with the responses it consumed |
-| `ObservationStreamModel` | `train` over every stored observation, ordered by first-recorded time; `n_responses` counts observations | Delegates to `train` | Not supported yet: replay reads participant-level responses, which these models do not have |
+| `ObservationStreamModel` | `train` over every stored observation, ordered by first-recorded time; `n_responses` counts observations | Delegates to `train` | Rebuilds each full version from the observations it used, in first-recorded order; exact replication only |
 
 Every version keeps the experiment's seed (a full rebuild uses the seed of the
 initial model), and services assign through `BaseModel.assign(x, key=participant_id)`,
