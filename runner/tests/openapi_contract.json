@@ -1,0 +1,816 @@
+{
+  "components": {
+    "schemas": {
+      "AcceptedResponse": {
+        "properties": {
+          "participant_id": {
+            "title": "Participant Id",
+            "type": "string"
+          },
+          "status": {
+            "default": "accepted",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "participant_id"
+        ],
+        "title": "AcceptedResponse",
+        "type": "object"
+      },
+      "ErrorCode": {
+        "description": "Machine-readable reason for an error response.",
+        "enum": [
+          "invalid_request",
+          "invalid_covariates",
+          "invalid_response",
+          "invalid_observation",
+          "invalid_fallback",
+          "unsupported_for_model",
+          "participant_not_assigned",
+          "response_conflict",
+          "fallback_conflict",
+          "assignment_pending",
+          "training_failed",
+          "service_unavailable"
+        ],
+        "title": "ErrorCode",
+        "type": "string"
+      },
+      "ErrorResponse": {
+        "description": "Body of every error response.",
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/ErrorCode"
+          },
+          "detail": {
+            "title": "Detail"
+          }
+        },
+        "required": [
+          "detail",
+          "code"
+        ],
+        "title": "ErrorResponse",
+        "type": "object"
+      },
+      "FallbackAssignmentInput": {
+        "additionalProperties": false,
+        "description": "A batch the client drew itself because it could not get an assignment.",
+        "properties": {
+          "method": {
+            "const": "browser_uniform_fallback",
+            "title": "Method",
+            "type": "string"
+          },
+          "treatment": {
+            "$ref": "#/components/schemas/PairBatch"
+          }
+        },
+        "required": [
+          "method",
+          "treatment"
+        ],
+        "title": "FallbackAssignmentInput",
+        "type": "object"
+      },
+      "HealthResponse": {
+        "properties": {
+          "database": {
+            "title": "Database",
+            "type": "boolean"
+          },
+          "model_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Version"
+          },
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "model_version",
+          "database",
+          "ready"
+        ],
+        "title": "HealthResponse",
+        "type": "object"
+      },
+      "ObservationInput": {
+        "properties": {
+          "observation_id": {
+            "minLength": 1,
+            "title": "Observation Id",
+            "type": "string"
+          },
+          "response": {
+            "title": "Response"
+          }
+        },
+        "required": [
+          "observation_id",
+          "response"
+        ],
+        "title": "ObservationInput",
+        "type": "object"
+      },
+      "ObservationReceipt": {
+        "properties": {
+          "created": {
+            "title": "Created",
+            "type": "integer"
+          },
+          "participant_id": {
+            "title": "Participant Id",
+            "type": "string"
+          },
+          "unchanged": {
+            "title": "Unchanged",
+            "type": "integer"
+          },
+          "updated": {
+            "title": "Updated",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "participant_id",
+          "created",
+          "updated",
+          "unchanged"
+        ],
+        "title": "ObservationReceipt",
+        "type": "object"
+      },
+      "PairBatch": {
+        "additionalProperties": false,
+        "description": "One participant's batch of pairs, with its aligned assignment probabilities.",
+        "properties": {
+          "conditional_probabilities": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Conditional Probabilities",
+            "type": "array"
+          },
+          "nominal_probabilities": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Nominal Probabilities",
+            "type": "array"
+          },
+          "pair_ids": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Pair Ids",
+            "type": "array"
+          },
+          "schema": {
+            "const": "designate.bt_set_disagreement.batch.v1",
+            "title": "Schema",
+            "type": "string"
+          }
+        },
+        "required": [
+          "schema",
+          "pair_ids",
+          "nominal_probabilities",
+          "conditional_probabilities"
+        ],
+        "title": "PairBatch",
+        "type": "object"
+      },
+      "SubmitCovariatesRequest": {
+        "properties": {
+          "covariates": {
+            "additionalProperties": true,
+            "title": "Covariates",
+            "type": "object"
+          },
+          "participant_id": {
+            "title": "Participant Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "participant_id",
+          "covariates"
+        ],
+        "title": "SubmitCovariatesRequest",
+        "type": "object"
+      },
+      "SubmitObservationsRequest": {
+        "properties": {
+          "fallback_assignment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FallbackAssignmentInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "observations": {
+            "items": {
+              "$ref": "#/components/schemas/ObservationInput"
+            },
+            "minItems": 1,
+            "title": "Observations",
+            "type": "array"
+          },
+          "participant_id": {
+            "title": "Participant Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "participant_id",
+          "observations"
+        ],
+        "title": "SubmitObservationsRequest",
+        "type": "object"
+      },
+      "SubmitResponseRequest": {
+        "properties": {
+          "participant_id": {
+            "title": "Participant Id",
+            "type": "string"
+          },
+          "response": {
+            "title": "Response"
+          }
+        },
+        "required": [
+          "participant_id",
+          "response"
+        ],
+        "title": "SubmitResponseRequest",
+        "type": "object"
+      },
+      "TrainResponse": {
+        "properties": {
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "TrainResponse",
+        "type": "object"
+      },
+      "TreatmentResponse": {
+        "properties": {
+          "model_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Version"
+          },
+          "participant_id": {
+            "title": "Participant Id",
+            "type": "string"
+          },
+          "treatment": {
+            "title": "Treatment",
+            "type": "string"
+          }
+        },
+        "required": [
+          "participant_id",
+          "treatment",
+          "model_version"
+        ],
+        "title": "TreatmentResponse",
+        "type": "object"
+      }
+    }
+  },
+  "paths": {
+    "/assign": {
+      "post": {
+        "description": "Submit covariates and return the treatment assignment synchronously.",
+        "operationId": "assign_assign_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitCovariatesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TreatmentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error code: `invalid_request`, `invalid_covariates`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error code: `service_unavailable`"
+          }
+        },
+        "summary": "Assign"
+      }
+    },
+    "/assign-treatment/{participant_id}": {
+      "get": {
+        "description": "Wait for a background assignment (if one is running), then return the treatment.",
+        "operationId": "assign_treatment_assign_treatment__participant_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "participant_id",
+            "required": true,
+            "schema": {
+              "title": "Participant Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "timeout",
+            "required": false,
+            "schema": {
+              "default": 30.0,
+              "exclusiveMinimum": 0,
+              "maximum": 300,
+              "title": "Timeout",
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TreatmentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error code: `participant_not_assigned`"
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error code: `assignment_pending`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error code: `invalid_request`, `invalid_covariates`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error code: `service_unavailable`"
+          }
+        },
+        "summary": "Assign Treatment"
+      }
+    },
+    "/get-treatment/{participant_id}": {
+      "get": {
+        "description": "Look up the assigned treatment for a participant.",
+        "operationId": "get_treatment_get_treatment__participant_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "participant_id",
+            "required": true,
+            "schema": {
+              "title": "Participant Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TreatmentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error code: `participant_not_assigned`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error code: `invalid_request`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error code: `service_unavailable`"
+          }
+        },
+        "summary": "Get Treatment"
+      }
+    },
+    "/health": {
+      "get": {
+        "description": "Healthy only when the database answers and a model is loaded (503 otherwise).",
+        "operationId": "health_health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error code: `service_unavailable`"
+          }
+        },
+        "summary": "Health"
+      }
+    },
+    "/metrics": {
+      "get": {
+        "description": "Return runner metrics.",
+        "operationId": "metrics_metrics_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Metrics Metrics Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error code: `service_unavailable`"
+          }
+        },
+        "summary": "Metrics"
+      }
+    },
+    "/schema": {
+      "get": {
+        "description": "Return the experiment configuration.",
+        "operationId": "schema_schema_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Schema Schema Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error code: `service_unavailable`"
+          }
+        },
+        "summary": "Schema"
+      }
+    },
+    "/submit-covariates": {
+      "post": {
+        "description": "Start assigning a participant in the background; fetch it with ``/assign-treatment``.\n\nInvalid covariates are rejected here (422) and nothing is started.",
+        "operationId": "submit_covariates_submit_covariates_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitCovariatesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcceptedResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error code: `invalid_request`, `invalid_covariates`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error code: `service_unavailable`"
+          }
+        },
+        "summary": "Submit Covariates"
+      }
+    },
+    "/submit-observations": {
+      "post": {
+        "description": "Record independently keyed outcomes for an observation-stream model.\n\nThe request is validated in full against the participant's stored\ntreatment and then stored atomically.  Identical retries are no-ops; a\nchanged value revises the stored one.  Returns 422 if the model takes no\nobservations or any observation is invalid, and 404 for a participant\nwithout a treatment.\n\n``fallback_assignment`` first registers a batch the client drew\nuniformly because it could not get an assignment (pair-batch models);\n409 if it conflicts with the stored assignment.",
+        "operationId": "submit_observations_submit_observations_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitObservationsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObservationReceipt"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error code: `participant_not_assigned`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error code: `fallback_conflict`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error code: `invalid_request`, `invalid_observation`, `invalid_fallback`, `unsupported_for_model`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error code: `service_unavailable`"
+          }
+        },
+        "summary": "Submit Observations"
+      }
+    },
+    "/submit-response": {
+      "post": {
+        "description": "Record a participant's response, once; the server stamps ``response_time``.\n\nResubmitting the stored response is a no-op; a different one is a\nconflict (409) and the first is kept.  Returns 422 for an invalid\nresponse (null, or not valid for the model or the ``outcome`` config)\nand 404 for a participant without a treatment.\n\nAn observation-stream model takes no participant-level response (422\n``unsupported_for_model``); its outcomes go to ``/submit-observations``.",
+        "operationId": "submit_response_submit_response_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitResponseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error code: `participant_not_assigned`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error code: `response_conflict`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error code: `invalid_request`, `invalid_response`, `unsupported_for_model`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error code: `service_unavailable`"
+          }
+        },
+        "summary": "Submit Response"
+      }
+    },
+    "/train": {
+      "post": {
+        "description": "Rebuild the model from all data and switch to it.",
+        "operationId": "train_train_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrainResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error code: `training_failed`"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error code: `service_unavailable`"
+          }
+        },
+        "summary": "Train"
+      }
+    }
+  }
+}

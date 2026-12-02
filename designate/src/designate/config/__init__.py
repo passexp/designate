@@ -21,6 +21,7 @@ from designate.config.schema import (
     Step,
     TreatmentConfig,
     TreatmentStructure,
+    UpdateMode,
     UpdatesConfig,
     VectorCovariate,
 )
@@ -45,6 +46,7 @@ __all__ = [
     "Step",
     "TreatmentConfig",
     "TreatmentStructure",
+    "UpdateMode",
     "UpdatesConfig",
     "VectorCovariate",
     "load_config",

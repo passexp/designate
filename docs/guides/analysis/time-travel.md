@@ -49,7 +49,9 @@ participants = load_participants_at(
 ```
 
 This returns a standard `ParticipantData` instance — the same type used by
-`load_participants()` and the replay engine.
+`load_participants()` and the replay engine. It reads the `participants` table only, so its
+`observations` list is empty; the keyed outcomes of `bt_set_disagreement` and
+`pairwise_rank_then_evaluate` are loaded by `load_participants()`.
 
 ## State Timeline
 

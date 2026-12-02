@@ -9,6 +9,22 @@ Granular tasks for this project. Schema:
 
 ---
 
+## Load observations as of a Dolt ref
+
+`analysis/src/analysis/snapshots.py` `load_participants_at` reads only the `participants` table
+(`DoltBackend.query_participants_as_of`), so the `ParticipantData` it returns has no `observations`
+for `bt_set_disagreement` and `pairwise_rank_then_evaluate`. Add `query_observations_as_of(ref, fields)`
+to `designate/src/designate/db/dolt.py` and pass its rows to `ParticipantData.from_rows`, so a
+snapshot also carries the outcome values a version actually trained on (before later revisions).
+
+## Make response-barrier updates safe across runner replicas
+
+`updates.mode: response_barrier` serializes assignments, submissions and updates with the
+process-local `asyncio.Lock` in `runner/src/runner/orchestration.py`, so two replicas sharing a
+database can each assign from the old version after a threshold. Take a database-level lock (e.g. a
+PostgreSQL advisory lock) around the same sections, or refuse to start a barrier experiment whose
+database another runner is using; until then the docs say to run one replica.
+
 ## Scale Thompson Sampling's Monte Carlo draw count to the update cadence
 
 `thompson_sampling.py` (~lines 157–173) hardcodes 1000 posterior draws per probability computation
@@ -109,6 +125,28 @@ examples against a real runner lifecycle, compare endpoint examples with OpenAPI
 environment precedence, and check links, anchors, and primary-paper URLs. Add a claim ledger mapping
 each algorithm claim to its paper, code path, and conformance test — `TestBWDPaperConformance` and
 `TestTsallisInfPaperConformance` are the model for the rest.
+
+## Make `Experiment` usable with the pair-batch models
+
+`Experiment` (`designate/src/designate/experiment.py`) has no `updates` argument, so
+`pairwise_rank_then_evaluate` fails config validation (`final_update_at` must equal
+`transition_after_observations`), and `train()` is a manual rebuild that applies no thresholds and
+no `final_update_at` freeze (only `MonitorService`, driven by the runner, does). Add `updates=` and
+make submissions run the due update with the same `MonitorService` decision as the runner's
+`response_barrier` mode, first checking whether a `train()` after the freeze is refused anywhere;
+export `BTSetDisagreement` / `PairwiseRankThenEvaluate` aliases; expose
+`register_uniform_fallback`; and decide whether `assign` / `get_treatment` return a typed batch
+instead of a `DiscreteAssignment` with a JSON-string label. Then move
+`docs/examples/pair-batch-ranking.ipynb` off the service layer.
+
+## Use one link style in the example notebooks
+
+`docs/examples/pair-batch-ranking.ipynb` links to other pages with site URLs
+(`../../guides/models/bt-set-disagreement/`), which work in the built site but not on GitHub. The
+other notebooks in `docs/examples/` (e.g. `end-to-end.ipynb`, `experiment-api.ipynb`) use `.md` and
+`.ipynb` paths, which mkdocs-jupyter does not rewrite, so they are dead links in the built site
+(`mkdocs build --strict` does not report them). Pick one style that works in the site, apply it to
+every notebook, and add a check of notebook links to the docs build.
 
 ## Make assignment concurrency finer than one lock
 

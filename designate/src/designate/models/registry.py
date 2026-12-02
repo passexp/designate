@@ -6,10 +6,12 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
 from .base import BaseModel, CovariateModel
+from .bt_set_disagreement import BTSetDisagreementModel
 from .bwd_model import BWDModel
 from .dts import DoubleThompsonSamplingModel
 from .fixed import FixedProbabilityModel
 from .linear_thompson_sampling import LinearThompsonSamplingModel
+from .pairwise_rank_then_evaluate import PairwiseRankThenEvaluateModel
 from .thompson_sampling import ThompsonSamplingModel
 from .tsallis_inf import TsallisInfModel
 
@@ -26,6 +28,8 @@ class ModelType(StrEnum):
     BWD = "bwd"
     TSALLIS_INF = "tsallis_inf"
     LINEAR_THOMPSON_SAMPLING = "linear_thompson_sampling"
+    BT_SET_DISAGREEMENT = "bt_set_disagreement"
+    PAIRWISE_RANK_THEN_EVALUATE = "pairwise_rank_then_evaluate"
 
 
 _MODEL_REGISTRY: dict[str, type[BaseModel]] = {
@@ -35,6 +39,8 @@ _MODEL_REGISTRY: dict[str, type[BaseModel]] = {
     ModelType.BWD: BWDModel,
     ModelType.TSALLIS_INF: TsallisInfModel,
     ModelType.LINEAR_THOMPSON_SAMPLING: LinearThompsonSamplingModel,
+    ModelType.BT_SET_DISAGREEMENT: BTSetDisagreementModel,
+    ModelType.PAIRWISE_RANK_THEN_EVALUATE: PairwiseRankThenEvaluateModel,
 }
 
 

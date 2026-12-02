@@ -15,6 +15,7 @@ experiment is, and when the model updates, is in the
 | `MAX_WORKERS` | int ≥ 4 | `4` | Size of the orchestrator's thread pool |
 | `LOG_LEVEL` | string | `INFO` | Python logging level name (`DEBUG`, `INFO`, `WARNING`, `ERROR`) |
 | `DESIGNATE_PLUGINS` | comma-separated module names | empty | Modules imported before the config is loaded, to register custom models |
+| `CORS_ALLOWED_ORIGINS` | comma-separated origins | empty | Browser origins allowed to call the API cross-origin |
 
 Startup fails with `ValueError` if `DESIGNATE_CONFIG` is unset or empty, if a
 numeric variable does not parse, or if `MAX_WORKERS` is below 4. No other variables are read by the
@@ -70,7 +71,9 @@ experiment's [`updates`](config-schema.md#updates) thresholds and, if one is
 reached, runs a full rebuild (`retrain_every`, checked first) or an
 incremental update (`incremental_every`). A threshold therefore triggers up to
 one interval after it is reached. Models that never learn
-(`fixed_probability`) are never updated.
+(`fixed_probability`) are never updated. Not used with
+`updates.mode: response_barrier`, which checks after every stored response
+instead.
 
 ### `MODEL_REFRESH_INTERVAL`
 
@@ -93,6 +96,22 @@ before the experiment config is loaded. A module that calls
 `designate.models.register_model` at import time makes its models usable as
 `model.type` (see [Custom Models](../development/custom-models.md#under-the-runner)).
 An import error stops startup.
+
+### `CORS_ALLOWED_ORIGINS`
+
+Comma-separated browser origins that may call the runner cross-origin, for
+example a survey page that requests assignments and posts outcomes directly:
+
+```bash
+CORS_ALLOWED_ORIGINS=https://survey.example.org,https://preview.example.org
+```
+
+Give exact origins: scheme and host (and port), no path. Empty entries and
+surrounding whitespace are ignored. Unset, cross-origin requests are not
+allowed. `GET` and `POST` with a `Content-Type` header are permitted and
+`X-Request-ID` is exposed. Do not use `*` for a public deployment; the runner
+has no authentication (see the [deployment guide](../guides/deployment.md)).
+The variable is read when the application module is imported.
 
 ### `LOG_LEVEL`
 
@@ -132,4 +151,5 @@ MODEL_REFRESH_INTERVAL=30
 MAX_WORKERS=4
 
 LOG_LEVEL=INFO
+# CORS_ALLOWED_ORIGINS=https://survey.example.org
 ```
