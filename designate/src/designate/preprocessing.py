@@ -203,7 +203,13 @@ def _encoder(
 
 
 def features_to_array(processed: Mapping[str, float], feature_names: list[str]) -> np.ndarray:
-    """Order a stored ``processed_data`` mapping as the model's feature vector."""
+    """Order a stored ``processed_data`` mapping as the model's feature vector.
+
+    An empty mapping (a uniform fallback registration, which has no
+    covariates) gives a vector of NaN.
+    """
+    if not processed:
+        return np.full(len(feature_names), np.nan)
     return np.array([processed[name] for name in feature_names], dtype=np.float64)
 
 

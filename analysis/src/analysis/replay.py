@@ -17,7 +17,11 @@ It has two uses:
   probabilities and, optionally, a test statistic per replication.
 
 Pairwise models (DTS) log the winner of the pair shown, which has no
-meaning for a different pair, so they support exact replication only.
+meaning for a different pair, so they support exact replication only.  The
+same holds for the observation-stream models (``bt_set_disagreement``,
+``pairwise_rank_then_evaluate``), whose outcomes are keyed by the pairs of
+the logged batch.  Their versions are rebuilt from the stored observations
+(``ParticipantData.observations``), not from participant-level responses.
 """
 
 from __future__ import annotations
@@ -35,6 +39,7 @@ from designate.models import (
     AssignmentTimeModel,
     BaseModel,
     IncrementalModel,
+    ObservationStreamModel,
     StaticModel,
     build_model,
     deserialize_model,
@@ -42,6 +47,7 @@ from designate.models import (
     register_model,
     serialize_model,
 )
+from designate.models.base import ASSIGNMENT_METHOD_KEY, UNIFORM_FALLBACK
 from designate.preprocessing import Preprocessor, features_to_array
 from designate.services.model_update import fold, rebuild
 from designate.types import Observation, PairAssignment
@@ -72,41 +78,65 @@ class Schedule:
     Attributes:
         kinds: Kind of each version, oldest first.
         assigned_with: For each participant, the index of the version that
-            assigned it.
+            assigned it (``None`` for a client-drawn uniform fallback, which
+            no version assigned).
         trained_by: For each participant, the index of the first version
             that learned from its response (``None`` if none did).
+        observations_trained_by: The same for each of
+            ``ParticipantData.observations`` (observation-stream models).
     """
 
     kinds: list[VersionKind]
-    assigned_with: list[int]
+    assigned_with: list[int | None]
     trained_by: list[int | None]
+    observations_trained_by: list[int | None] = field(default_factory=list)
 
     @classmethod
     def from_db(cls, db: DatabaseBackend, data: ParticipantData) -> Schedule:
         """The schedule production actually followed (versions and stamps in *db*)."""
         versions = db.list_versions()
         index = {v.version: i for i, v in enumerate(versions)}
-        unknown = {str(v) for v in data.model_version if v not in index}
+        unknown = {
+            str(v)
+            for i, v in enumerate(data.model_version)
+            if v not in index and not (v is None and _is_fallback(data, i))
+        }
         if unknown:
             msg = (
                 f"Participants without a known model version: {sorted(unknown)} "
                 "(load assigned participants only)"
             )
             raise ValueError(msg)
+
+        def stamp(version: str | None) -> int | None:
+            return None if version is None else index[version]
+
         return cls(
             kinds=[v.kind for v in versions],
-            assigned_with=[index[v] for v in data.model_version if v is not None],
-            trained_by=[None if v is None else index[v] for v in data.trained_version],
+            assigned_with=[stamp(v) for v in data.model_version],
+            trained_by=[stamp(v) for v in data.trained_version],
+            observations_trained_by=[stamp(o.trained_version) for o in data.observations],
         )
 
     @classmethod
     def from_updates(cls, config: ExperimentConfig, data: ParticipantData) -> Schedule:
         """The schedule the config's ``updates`` rule gives if every response
-        arrives right after its assignment (for data without a logged schedule)."""
+        arrives right after its assignment (for data without a logged schedule).
+
+        Raises:
+            ValueError: For an observation-stream model, whose outcomes only
+                exist for logged batches (use :meth:`from_db`).
+        """
         model_cls = get_model_class(config.model.type)
+        if issubclass(model_cls, ObservationStreamModel):
+            msg = (
+                f"{model_cls.__name__} learns from observations keyed by the logged "
+                "treatments; use Schedule.from_db"
+            )
+            raise ValueError(msg)
         every, retrain = config.updates.incremental_every, config.updates.retrain_every
         kinds = [VersionKind.INITIAL]
-        assigned_with: list[int] = []
+        assigned_with: list[int | None] = []
         trained_by: list[int | None] = [None] * len(data)
         untrained: list[int] = []
         responses = at_last_full = 0
@@ -206,8 +236,14 @@ def _features(config: ExperimentConfig, data: ParticipantData) -> list[np.ndarra
     return [preprocessor.partial_fit_transform(c) for c in data.covariates]
 
 
-def _group(versions: list[int] | list[int | None]) -> dict[int, list[int]]:
-    """Participant indices (in order) per version index."""
+def _is_fallback(data: ParticipantData, i: int) -> bool:
+    """Whether participant *i* drew its own treatment (a uniform fallback registration)."""
+    raw = data.covariates[i]
+    return isinstance(raw, dict) and raw.get(ASSIGNMENT_METHOD_KEY) == UNIFORM_FALLBACK
+
+
+def _group(versions: list[int | None]) -> dict[int, list[int]]:
+    """Participant (or observation) indices, in order, per version index."""
     groups: dict[int, list[int]] = {}
     for i, k in enumerate(versions):
         if k is not None:
@@ -223,8 +259,11 @@ def _copy(model: BaseModel) -> BaseModel:
 class _Run:
     """State of one simulation: the features and what has been assigned so far."""
 
-    def __init__(self, config: ExperimentConfig, data: ParticipantData, seed: int) -> None:
+    def __init__(
+        self, config: ExperimentConfig, data: ParticipantData, seed: int, *, replicating: bool
+    ) -> None:
         self.config, self.data, self.seed = config, data, seed
+        self.replicating = replicating
         self.features = _features(config, data)
         self.prior = build_model(config, seed=seed)
         self.labels = self.prior.assignment_labels()
@@ -232,27 +271,64 @@ class _Run:
         self.probs = np.zeros((n, len(self.labels)))
         self.assignments: list[str] = [""] * n
         self.propensity: list[float | None] = [None] * n
+        self._row = {pid: i for i, pid in enumerate(data.participant_id)}
 
-    def assign(self, model: BaseModel, i: int) -> None:
-        result = model.assign(self.features[i], key=self.data.participant_id[i])
+    def assign(self, model: BaseModel, i: int, position: int) -> None:
+        """Assign participant *i*, the *position*-th one its model version assigns."""
+        index = position if model.uses_assignment_index else None
+        result = model.assign(
+            self.features[i], key=self.data.participant_id[i], assignment_index=index
+        )
         label = result.to_label()
         p = model.last_assignment_probs or {}
         self.probs[i] = [p.get(t, 0.0) for t in self.labels]
         self.assignments[i] = label
         self.propensity[i] = p.get(label)
 
+    def keep_logged(self, i: int) -> None:
+        """Participant *i* drew its own treatment (a uniform fallback): no model assigns it."""
+        label = self.data.treatments[i]
+        assert label is not None
+        p = self.data.assignment_probs[i] or {}
+        self.probs[i] = [p.get(t, 0.0) for t in self.labels]
+        self.assignments[i] = label
+
+    def _outcome_treatment(self, i: int, kind: str) -> str:
+        """The treatment participant *i*'s outcome is learned under.
+
+        The outcomes of *kind* are defined only for the logged treatment.
+        If the simulation assigned another one, an exact replication goes on
+        with the logged treatment (the report lists the mismatch) and a
+        sharp-null replay is not defined.
+        """
+        logged = self.data.treatments[i]
+        if self.assignments[i] == logged:
+            return self.assignments[i]
+        if self.replicating and logged is not None:
+            return logged
+        msg = (
+            f"Sharp-null replay is not defined for {kind} responses: participant "
+            f"{self.data.participant_id[i]!r} was shown {self.assignments[i]!r}, not the "
+            f"logged {logged!r}; use replicate()"
+        )
+        raise ValueError(msg)
+
     def observation(self, i: int) -> Observation:
         """Participant *i*'s logged response under its simulated treatment (sharp null)."""
-        logged = self.data.treatments[i]
-        if self.prior.result_type is PairAssignment and self.assignments[i] != logged:
-            msg = (
-                "Sharp-null replay is not defined for pairwise (DTS) responses: participant "
-                f"{self.data.participant_id[i]!r} was shown {self.assignments[i]!r}, not the "
-                f"logged {logged!r}; use replicate()"
-            )
-            raise ValueError(msg)
+        treatment = self.assignments[i]
+        if self.prior.result_type is PairAssignment:
+            treatment = self._outcome_treatment(i, "pairwise (DTS)")
+        return Observation(self.features[i], treatment, self.data.responses[i], self.propensity[i])
+
+    def keyed_observation(self, j: int) -> Observation:
+        """Stored observation *j*, which is keyed by its participant's logged treatment."""
+        record = self.data.observations[j]
+        i = self._row[record.participant_id]
         return Observation(
-            self.features[i], self.assignments[i], self.data.responses[i], self.propensity[i]
+            self.features[i],
+            self._outcome_treatment(i, "independently keyed"),
+            record.response,
+            observation_id=record.observation_id,
         )
 
     def version(
@@ -261,11 +337,17 @@ class _Run:
         """The model of version *k*, built from the previous one as production did.
 
         *trained* maps a version index to the participants whose responses
-        it used first, in assignment order.
+        it used first, in assignment order — for an observation-stream
+        model, to the stored observations it used first, in recorded order.
         """
         if kind is VersionKind.FULL:
             used = sorted(i for j, rows in trained.items() if j <= k for i in rows)
-            return rebuild(self.config, [self.observation(i) for i in used], seed=self.seed)
+            unit = (
+                self.keyed_observation
+                if isinstance(self.prior, ObservationStreamModel)
+                else self.observation
+            )
+            return rebuild(self.config, [unit(i) for i in used], seed=self.seed)
         if kind is VersionKind.INCREMENTAL:
             if k == 0 or not isinstance(model, IncrementalModel):
                 msg = f"Version {k} is incremental but there is no incremental model to update"
@@ -295,27 +377,55 @@ def simulate(
         schedule: Update schedule (:meth:`Schedule.from_db` for production's).
         seed: Experiment seed keying every assignment.
 
+    A participant without an assigning version (a client-drawn uniform
+    fallback) keeps its logged treatment.  An observation-stream model's
+    versions are rebuilt from ``data.observations``.
+
     Raises:
-        ValueError: If a pairwise model is assigned a pair other than the
-            logged one for a participant whose response it learns from.
+        ValueError: If a pairwise or observation-stream model is assigned a
+            treatment other than the logged one for a participant whose
+            outcomes it learns from.
     """
+    return _simulate(config, data, schedule, seed, replicating=False)
+
+
+def _simulate(
+    config: ExperimentConfig,
+    data: ParticipantData,
+    schedule: Schedule,
+    seed: int,
+    *,
+    replicating: bool,
+) -> ReplicationResult:
     n = len(data)
-    if len(schedule.assigned_with) != n or len(schedule.trained_by) != n:
+    if (
+        len(schedule.assigned_with) != n
+        or len(schedule.trained_by) != n
+        or len(schedule.observations_trained_by) != len(data.observations)
+    ):
         msg = "schedule does not match the participants"
         raise ValueError(msg)
-    run = _Run(config, data, seed)
+    run = _Run(config, data, seed, replicating=replicating)
     if isinstance(run.prior, AssignmentTimeModel):
         # Learns from each assignment; production's replay + catch-up is the same walk.
         for i in range(n):
-            run.assign(run.prior, i)
+            run.assign(run.prior, i, i)
         return run.result()
 
-    assigned, trained = _group(schedule.assigned_with), _group(schedule.trained_by)
+    for i, k in enumerate(schedule.assigned_with):
+        if k is None:
+            run.keep_logged(i)
+    assigned = _group(schedule.assigned_with)
+    trained = _group(
+        schedule.observations_trained_by
+        if isinstance(run.prior, ObservationStreamModel)
+        else schedule.trained_by
+    )
     model = run.prior
     for k, kind in enumerate(schedule.kinds):
         model = run.version(k, kind, model, trained)
-        for i in assigned.get(k, []):
-            run.assign(model, i)
+        for position, i in enumerate(assigned.get(k, [])):
+            run.assign(model, i, position)
     return run.result()
 
 
@@ -329,12 +439,18 @@ def replicate(
 ) -> ReplicationReport:
     """Reproduce production exactly and report any participant that differs.
 
+    For a pairwise or observation-stream model, a participant whose
+    simulated treatment differs is reported and its outcomes are learned
+    under the logged treatment, so one mismatch does not end the run.  An
+    outcome revised after a version learned from it is replayed with its
+    latest value, which can itself cause mismatches.
+
     Args:
         seed: The production seed
             (:func:`designate.services.experiment_seed`).
         rtol: Relative tolerance for comparing logged probabilities.
     """
-    result = simulate(config, data, schedule, seed=seed)
+    result = _simulate(config, data, schedule, seed, replicating=True)
     report = ReplicationReport(result)
     for i, logged in enumerate(data.treatments):
         if result.assignments[i] != logged:

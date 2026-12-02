@@ -7,9 +7,15 @@ from designate.models.base import (
     IncrementalModel,
     ModelMetadata,
     ModelParams,
+    ObservationStreamModel,
     OutcomeModel,
     StaticModel,
     validate_probabilities,
+)
+from designate.models.bt_set_disagreement import (
+    BTSetDisagreementModel,
+    BTSetDisagreementParams,
+    PairBatchModel,
 )
 from designate.models.bwd_model import BWDModel
 from designate.models.dts import DoubleThompsonSamplingModel
@@ -21,6 +27,10 @@ from designate.models.mixins import (
     EpsGreedyMixin,
     EpsGreedyParams,
     JoblibMixin,
+)
+from designate.models.pairwise_rank_then_evaluate import (
+    PairwiseRankThenEvaluateModel,
+    PairwiseRankThenEvaluateParams,
 )
 from designate.models.registry import (
     ModelType,
@@ -36,6 +46,8 @@ from designate.models.tsallis_inf import TsallisInfModel
 
 __all__ = [
     "AssignmentTimeModel",
+    "BTSetDisagreementModel",
+    "BTSetDisagreementParams",
     "BWDModel",
     "BaseModel",
     "BootstrapTSMixin",
@@ -51,7 +63,11 @@ __all__ = [
     "ModelMetadata",
     "ModelParams",
     "ModelType",
+    "ObservationStreamModel",
     "OutcomeModel",
+    "PairBatchModel",
+    "PairwiseRankThenEvaluateModel",
+    "PairwiseRankThenEvaluateParams",
     "StaticModel",
     "ThompsonSamplingModel",
     "TsallisInfModel",

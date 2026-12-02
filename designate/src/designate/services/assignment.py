@@ -2,20 +2,49 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
-from datetime import datetime
+from collections.abc import Sequence
 from typing import Any
 
 from designate.config.schema import ExperimentConfig
-from designate.db.base import DatabaseBackend, Predicate
-from designate.models.base import AssignmentTimeModel, BaseModel
+from designate.db.base import (
+    DatabaseBackend,
+    ObservationWrite,
+    Predicate,
+    ResponseAlreadyRecordedError,
+)
+from designate.models.base import (
+    ASSIGNMENT_METHOD_KEY,
+    UNIFORM_FALLBACK,
+    AssignmentTimeModel,
+    BaseModel,
+    ObservationStreamModel,
+)
 from designate.models.serialization import deserialize_model
 from designate.preprocessing import Preprocessor, features_to_array
 from designate.storage.base import StorageBackend
-from designate.types import AssignmentResult, Observation
+from designate.types import AssignmentResult, DiscreteAssignment, Observation
 
 logger = logging.getLogger(__name__)
+
+
+class AssignmentConflictError(ValueError):
+    """A fallback assignment conflicts with the participant's existing assignment."""
+
+
+class UnsupportedSubmissionError(ValueError):
+    """The experiment's model does not take this kind of submission.
+
+    A participant-level response for an observation-stream model, keyed
+    observations for any other model, or a fallback assignment for a model
+    (or model stage) that accepts none.
+    """
+
+
+class InvalidFallbackError(ValueError):
+    """A fallback assignment is not a valid uniform draw for the model."""
 
 
 class AssignmentService:
@@ -125,7 +154,11 @@ class AssignmentService:
                 return model.result_type.from_label(existing["treatment"])
 
             features = self._preprocessor.graph.partial_fit_transform(encoded)
-            result = model.assign(features, key=participant_id)
+            index = None
+            if model.uses_assignment_index:
+                assert self._model_version is not None
+                index = self._db.count_assigned(self._model_version)
+            result = model.assign(features, key=participant_id, assignment_index=index)
             fields: dict[str, Any] = {
                 "raw_data": covariates,
                 "processed_data": self._preprocessor.as_dict(features),
@@ -168,30 +201,150 @@ class AssignmentService:
         """Raise ``ValueError`` if *covariates* fail validation (nothing is recorded)."""
         self._preprocessor.encode(covariates)
 
-    def record_response(self, participant_id: str, response: Any) -> datetime:
+    def record_response(self, participant_id: str, response: Any) -> bool:
         """Validate and store a participant's response; the server stamps its time.
 
         The response is checked against the loaded model
         (:meth:`BaseModel.validate_response`) and the config's ``outcome``
         block, so a bad value is rejected here instead of breaking a later
-        model update.
+        model update.  A response is written once: resubmitting the stored
+        one is a no-op and a different one is a conflict.
 
         Returns:
-            The recorded ``response_time``.
+            ``True`` if the response was stored, ``False`` for a retry of
+            the stored one.
 
         Raises:
+            UnsupportedSubmissionError: If the model is an
+                :class:`ObservationStreamModel`, whose outcomes go through
+                :meth:`record_observations` only.
             KeyError: If the participant has not been assigned.
             ValueError: If the response is invalid.
-            ResponseAlreadyRecordedError: If a response is already stored.
+            ResponseAlreadyRecordedError: If a different response is already stored.
         """
-        row = self._db.get_participant(participant_id, ["treatment"])
+        model = self.model
+        if isinstance(model, ObservationStreamModel):
+            msg = (
+                f"{type(model).__name__} takes independently keyed observations, "
+                "not a participant-level response"
+            )
+            raise UnsupportedSubmissionError(msg)
+        row = self._assigned(participant_id, ["treatment"])
+        model.validate_response(row["treatment"], response)
+        if self._config.outcome is not None:
+            self._config.outcome.validate_response(response)
+        try:
+            self._db.record_response(participant_id, response)
+        except ResponseAlreadyRecordedError:
+            stored = self._db.get_participant(participant_id, ["response"])
+            if stored is not None and _canonical(stored["response"]) == _canonical(response):
+                return False
+            raise
+        return True
+
+    def record_observations(
+        self, participant_id: str, observations: Sequence[tuple[str, Any]]
+    ) -> ObservationWrite:
+        """Validate and store independently keyed outcomes for an observation-stream model.
+
+        The whole request is validated against the participant's stored
+        treatment before anything is written, then stored in one
+        transaction.  Identical retries are no-ops; a changed value revises
+        the stored one without counting as a new unit.
+
+        Raises:
+            UnsupportedSubmissionError: If the model does not take observations.
+            KeyError: If the participant has not been assigned.
+            ValueError: If an id is repeated or does not belong to the
+                assignment, or a value is invalid.
+        """
+        model = self.model
+        if not isinstance(model, ObservationStreamModel):
+            msg = f"{type(model).__name__} does not accept independent observations"
+            raise UnsupportedSubmissionError(msg)
+        if not observations:
+            msg = "At least one observation is required"
+            raise ValueError(msg)
+        ids = [observation_id for observation_id, _ in observations]
+        if len(ids) != len(set(ids)):
+            msg = "Observation IDs must be unique within a submission"
+            raise ValueError(msg)
+        treatment = self._assigned(participant_id, ["treatment"])["treatment"]
+        for observation_id, response in observations:
+            model.validate_observation(treatment, observation_id, response)
+        return self._db.upsert_observations(participant_id, observations)
+
+    def register_uniform_fallback(self, participant_id: str, treatment: str) -> DiscreteAssignment:
+        """Register a batch the client drew uniformly because it could not get an assignment.
+
+        An availability contingency for models that override
+        :meth:`BaseModel.uniform_fallback` (the pair-batch models; see
+        :meth:`PairBatchModel.uniform_fallback` for what they accept).  The
+        row records ``"assignment_method": "browser_uniform_fallback"`` in
+        ``raw_data`` (next to any covariates already stored, which are
+        kept with their ``processed_data``), the uniform distribution as
+        ``assignment_probs`` and no model version.  Registering the same
+        batch again is a no-op.  A different existing assignment is
+        replaced only if it was made by the service and has no response or
+        observation yet (its result was lost in transit); otherwise the
+        conflict is raised.
+
+        Raises:
+            UnsupportedSubmissionError: If the model takes no fallback now.
+            InvalidFallbackError: If the batch is not a valid uniform draw.
+            AssignmentConflictError: If the participant already has a
+                different fallback, or outcomes for another assignment.
+        """
+        with self._lock:
+            model = self.model
+            if type(model).uniform_fallback is BaseModel.uniform_fallback:
+                msg = f"{type(model).__name__} does not accept fallback assignments"
+                raise UnsupportedSubmissionError(msg)
+            try:
+                canonical = model.uniform_fallback(treatment)
+            except ValueError as exc:
+                raise InvalidFallbackError(str(exc)) from exc
+            existing = self._db.get_participant(
+                participant_id, ["treatment", "raw_data", "processed_data", "response"]
+            )
+            if existing is not None and existing["treatment"] is not None:
+                if model.canonical_treatment(existing["treatment"]) == canonical:
+                    return DiscreteAssignment(existing["treatment"])
+                raw = existing["raw_data"]
+                if (
+                    (isinstance(raw, dict) and raw.get(ASSIGNMENT_METHOD_KEY) == UNIFORM_FALLBACK)
+                    or existing["response"] is not None
+                    or self._db.has_observations(participant_id)
+                ):
+                    msg = f"Participant {participant_id!r} already has another assignment"
+                    raise AssignmentConflictError(msg)
+            if not model.allows_uniform_fallback:
+                msg = f"{type(model).__name__} does not accept a uniform fallback at this stage"
+                raise UnsupportedSubmissionError(msg)
+            fields: dict[str, Any] = {
+                "raw_data": {ASSIGNMENT_METHOD_KEY: UNIFORM_FALLBACK},
+                "treatment": canonical,
+                "assignment_probs": model.uniform_probs(),
+                "model_version": None,
+            }
+            # Keep the covariates of a row the service already has: the
+            # preprocessor learned from them.
+            if existing is not None and isinstance(existing["raw_data"], dict):
+                fields["raw_data"] = {**existing["raw_data"], **fields["raw_data"]}
+            if existing is None or existing["processed_data"] is None:
+                fields["processed_data"] = {}
+            self._db.upsert_participant(participant_id, fields)
+        logger.warning(
+            "Registered a uniform fallback assignment for participant %s", participant_id
+        )
+        return DiscreteAssignment(canonical)
+
+    def _assigned(self, participant_id: str, fields: list[str]) -> dict[str, Any]:
+        row = self._db.get_participant(participant_id, fields)
         if row is None or row.get("treatment") is None:
             msg = f"Participant {participant_id!r} has not been assigned"
             raise KeyError(msg)
-        self.model.validate_response(row["treatment"], response)
-        if self._config.outcome is not None:
-            self._config.outcome.validate_response(response)
-        return self._db.record_response(participant_id, response)
+        return row
 
     @property
     def model(self) -> BaseModel:
@@ -214,3 +367,7 @@ class AssignmentService:
     def feature_names(self) -> list[str]:
         """Names of the model-input features."""
         return self._preprocessor.feature_names
+
+
+def _canonical(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"))

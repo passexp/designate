@@ -33,7 +33,7 @@ class DoltBackend(PostgresBackend):
 
     # DoltgreSQL does not support the EXCLUDED pseudo-table in upserts.
     use_excluded = False
-    _valid_tables = frozenset({"participants", "model_versions"})
+    _valid_tables = frozenset({"participants", "observations", "model_versions"})
 
     def __init__(self, conninfo: str, *, commit_on_version: bool = True) -> None:
         self._commit_on_version = commit_on_version

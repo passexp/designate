@@ -3,10 +3,26 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
 _MIN_WORKERS = 4
+
+
+def cors_allowed_origins_from_env(env: Mapping[str, str] | None = None) -> tuple[str, ...]:
+    """Exact browser origins allowed to call the runner, from ``CORS_ALLOWED_ORIGINS``.
+
+    A comma-separated list; empty entries and surrounding whitespace are
+    ignored and order is preserved.  Read when the app is created, since
+    middleware cannot be added once it is running.
+    """
+    source = os.environ if env is None else env
+    return tuple(
+        origin.strip()
+        for origin in source.get("CORS_ALLOWED_ORIGINS", "").split(",")
+        if origin.strip()
+    )
 
 
 @dataclass(frozen=True)

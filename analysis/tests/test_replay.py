@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ProcessPoolExecutor
+from dataclasses import replace
 from functools import partial
 from multiprocessing import get_context
 from typing import Any
@@ -22,8 +23,25 @@ from designate.config.schema import (
 )
 from designate.db.base import VersionKind
 from designate.db.sqlite import SQLiteBackend
-from designate.models import ModelType, ThompsonSamplingModel, register_model
-from designate.services import AssignmentService, ModelUpdateService, experiment_seed
+from designate.models import (
+    ModelType,
+    PairwiseRankThenEvaluateModel,
+    ThompsonSamplingModel,
+    deserialize_model,
+    register_model,
+)
+from designate.models.bt_set_disagreement import (
+    BTBatchAssignment,
+    decode_batch_assignment,
+    encode_batch_assignment,
+)
+from designate.services import (
+    AssignmentService,
+    ModelUpdateService,
+    MonitorAction,
+    MonitorService,
+    experiment_seed,
+)
 from designate.storage.memory import MemoryStorage
 from designate.types import PairAssignment
 
@@ -224,3 +242,161 @@ def test_parallel_replay_registers_custom_models_in_spawned_workers(monkeypatch,
     assert parallel.treatment_labels == sequential.treatment_labels
     np.testing.assert_array_equal(parallel.assignment_counts, sequential.assignment_counts)
     np.testing.assert_array_equal(parallel.marginal_probs, sequential.marginal_probs)
+
+
+# ── Observation-stream (pair-batch) models ──
+
+
+def _pair_config(model_type: str, covariates: dict | None = None, **hyperparameters: Any):
+    return ExperimentConfig(
+        experiment=ExperimentMetadata(name=f"{model_type}-replay"),
+        covariates=covariates or {},
+        treatments=DiscreteTreatments(labels=["R1", "R2", "R3", "R4", "R5"]),
+        model=ModelConfig(
+            type=model_type,
+            hyperparameters={"batch_size": 3, "n_mc": 20, "initial_uniform_tasks": 4}
+            | hyperparameters,
+            seed=11,
+        ),
+        updates=UpdatesConfig(
+            incremental_every=5,
+            retrain_every=40,
+            final_update_at=hyperparameters.get("transition_after_observations"),
+        ),
+    )
+
+
+PAIR_CONFIGS = {
+    "bt": _pair_config(ModelType.BT_SET_DISAGREEMENT),
+    "bt_covariates": _pair_config(ModelType.BT_SET_DISAGREEMENT, {"x": NumericCovariate()}),
+    "staged": _pair_config(
+        ModelType.PAIRWISE_RANK_THEN_EVALUATE,
+        transition_after_observations=20,
+        selected_count=2,
+        challenger_count=2,
+    ),
+}
+
+
+def _uniform_fallback(n_pairs: int = 10) -> str:
+    pair_ids = ("pair:1:2", "pair:3:4", "pair:2:5")
+    return encode_batch_assignment(
+        BTBatchAssignment(
+            pair_ids,
+            (1 / n_pairs,) * 3,
+            tuple(1 / (n_pairs - slot) for slot in range(3)),
+        )
+    )
+
+
+def _run_pair_production(config: ExperimentConfig, n: int = 30):
+    """Serve *n* participants who answer some of their pairs, with threshold updates.
+
+    Includes a participant who never answers, a client-drawn uniform
+    fallback (while the model accepts one) and a restart.
+    """
+    db, storage = SQLiteBackend(":memory:"), MemoryStorage()
+    rng = np.random.default_rng(3)
+    updater = ModelUpdateService(config, db, storage)
+    updater.ensure_initial_model()
+    monitor = MonitorService(config, db)
+    svc = AssignmentService(config, db, storage)
+    svc.load_model()
+    for i in range(n):
+        pid = f"p{i}"
+        if i == 3:
+            pairs = decode_batch_assignment(_uniform_fallback()).pair_ids
+            svc.register_uniform_fallback(pid, _uniform_fallback())
+        else:
+            covariates = {"x": float(rng.normal())} if config.covariates else {}
+            pairs = decode_batch_assignment(svc.assign(pid, covariates).to_label()).pair_ids
+        answered = 0 if i == 5 else int(rng.integers(1, 4))  # some leave partway
+        if answered:
+            outcomes = [(pair, int(rng.random() < 0.6)) for pair in pairs[:answered]]
+            svc.record_observations(pid, outcomes)
+        if monitor.check_thresholds() is not MonitorAction.NONE:
+            updater.incremental_update(svc.preprocessor_state())
+            svc.load_model()
+        if i == 17:  # restart: a fresh service reloads the latest version
+            svc.save_preprocessor()
+            svc = AssignmentService(config, db, storage)
+            svc.load_model()
+    return db, storage
+
+
+@pytest.mark.parametrize("name", list(PAIR_CONFIGS))
+def test_replicate_reproduces_observation_stream_production(name):
+    config = PAIR_CONFIGS[name]
+    db, storage = _run_pair_production(config)
+    data = load_participants(db)
+    assert data.responses == [None] * len(data)
+    assert len(data.observations) == db.count_observations() > 20
+    frame = data.observations_to_dataframe()
+    assert len(frame) == len(data.observations)
+    assert set(frame.response) <= {0, 1} and frame.recorded_at.is_monotonic_increasing
+    schedule = Schedule.from_db(db, data)
+    assert schedule.assigned_with[3] is None  # the fallback participant
+    assert len(schedule.kinds) > 3
+    seed = experiment_seed(db, storage)
+    assert seed is not None
+    report = replicate(config, data, schedule, seed=seed)
+    assert report.ok, (report.treatment_mismatches, report.probability_mismatches)
+    assert report.result.assignments[3] == _uniform_fallback()
+    np.testing.assert_allclose(report.result.probs[3], 1 / 10)
+
+
+def test_staged_replication_covers_the_evaluation_schedule():
+    """The frozen schedule depends on each participant's index within its version."""
+    config = PAIR_CONFIGS["staged"]
+    db, storage = _run_pair_production(config)
+    latest = db.latest_version()
+    assert latest is not None
+    model = deserialize_model(storage.load_model(latest.version))
+    assert isinstance(model, PairwiseRankThenEvaluateModel) and model.phase == "evaluation"
+    data = load_participants(db)
+    evaluated = [i for i, v in enumerate(data.model_version) if v == latest.version]
+    assert len(evaluated) > 2
+    seed = experiment_seed(db, storage)
+    assert seed is not None
+    result = simulate(config, data, Schedule.from_db(db, data), seed=seed)
+    for position, i in enumerate(evaluated):
+        batch = decode_batch_assignment(result.assignments[i])
+        assert batch.pair_ids == model._evaluation_pair_ids(position)
+
+
+def test_replication_uses_the_observations_each_version_trained_on():
+    config = PAIR_CONFIGS["bt"]
+    db, storage = _run_pair_production(config)
+    data = load_participants(db)
+    seed = experiment_seed(db, storage)
+    assert seed is not None
+    # An outcome the first update learned from, flipped: later versions differ.
+    first = next(j for j, o in enumerate(data.observations) if o.trained_version is not None)
+    record = data.observations[first]
+    data.observations[first] = replace(record, response=1 - record.response)
+    report = replicate(config, data, Schedule.from_db(db, data), seed=seed)
+    assert report.probability_mismatches
+
+
+def test_sharp_null_replay_rejects_keyed_observations():
+    config = PAIR_CONFIGS["bt"]
+    db, _ = _run_pair_production(config)
+    data = load_participants(db)
+    with pytest.raises(ValueError, match="not defined for independently keyed"):
+        replay(config, data, Schedule.from_db(db, data), n_replications=3, seed=123)
+
+
+def test_observation_stream_schedules_come_from_the_database():
+    config = PAIR_CONFIGS["bt"]
+    synthetic = ParticipantData.from_covariates([{}] * 4)
+    with pytest.raises(ValueError, match=r"use Schedule\.from_db"):
+        Schedule.from_updates(config, synthetic)
+    db, storage = _run_pair_production(config)
+    data = load_participants(db)
+    schedule = Schedule.from_db(db, data)
+    data.observations.pop()
+    with pytest.raises(ValueError, match="schedule does not match"):
+        simulate(config, data, schedule, seed=0)
+    data.model_version[0] = None  # not a fallback registration
+    with pytest.raises(ValueError, match="without a known model version"):
+        Schedule.from_db(db, data)

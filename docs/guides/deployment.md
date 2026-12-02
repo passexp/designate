@@ -431,7 +431,7 @@ curl http://localhost:8000/health
 ```
 
 The runner is healthy when the database answers a query and a model version is loaded. Otherwise
-`/health` returns HTTP 503 with the same fields under `detail`, `status` set to `degraded`, and
+`/health` returns HTTP 503 with the same fields under `detail` (and `"code": "service_unavailable"`), `status` set to `degraded`, and
 `database` or `ready` false. A 503 from `/health` means assignment requests will fail, so the
 endpoint can serve directly as a load-balancer or orchestrator readiness probe.
 

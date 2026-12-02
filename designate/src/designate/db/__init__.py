@@ -3,6 +3,7 @@
 from designate.db.base import (
     DatabaseBackend,
     ModelVersion,
+    ObservationWrite,
     Predicate,
     ResponseAlreadyRecordedError,
     VersionKind,
@@ -13,6 +14,7 @@ __all__ = [
     "DatabaseBackend",
     "DoltBackend",
     "ModelVersion",
+    "ObservationWrite",
     "PostgresBackend",
     "Predicate",
     "ResponseAlreadyRecordedError",

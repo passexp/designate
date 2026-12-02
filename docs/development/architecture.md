@@ -34,6 +34,8 @@ graph LR
     D --> E[Model: assign treatment]
     E --> F[(Database: participants)]
     G[Responses] -->|POST /submit-response| F
+    K[Keyed observations] -->|POST /submit-observations| L[(Database: observations)]
+    L --> H
     F --> H[ModelUpdateService]
     H --> I[(Storage: model blob)]
     H --> J[(Database: model_versions)]
@@ -51,7 +53,9 @@ graph LR
 4. **The model assigns** a treatment from the resulting vector, and the
    participant's raw covariates, model input, treatment, assignment
    probabilities and model version are written to the database.
-5. **Responses** are recorded with a server timestamp. Model updates read
+5. **Responses** are recorded with a server timestamp. An observation-stream
+   model instead takes independently keyed observations (one per pair of a
+   batch), stored in their own table. Model updates read
    the stored model inputs and responses, write a new model blob to storage
    and record the version in the database.
 
@@ -72,13 +76,17 @@ stateDiagram-v2
 2. **Assign** — `AssignmentService` loads the latest version and assigns with
    it. The live preprocessor state is restored once from that version and then
    kept in memory.
-3. **Monitor** — `MonitorService` compares response counts with the config's
-   `updates.incremental_every` and `updates.retrain_every`.
+3. **Monitor** — `MonitorService` compares response counts (observation
+   counts, for an observation-stream model) with the config's
+   `updates.incremental_every`, `updates.retrain_every` and
+   `updates.final_update_at`, in the background or, with
+   `updates.mode: response_barrier`, right after each stored response.
 4. **Update** — `ModelUpdateService.incremental_update` folds unused
    responses into the latest model; `ModelUpdateService.train` rebuilds from
    all data. Each writes the blob to storage and then, in one database
    transaction, records the `model_versions` row and stamps
-   `trained_version` on the responses it used for the first time.
+   `trained_version` on the responses (or observations) it used for the
+   first time.
 5. **Refresh** — the runner loads its own new versions immediately and polls
    the database for versions recorded by other processes.
 
@@ -99,6 +107,8 @@ rebuilt; see [Custom Models](custom-models.md#choose-a-base-type).
 | `BWDModel` | `bwd` | `AssignmentTimeModel` + `CovariateModel` | Yes |
 | `TsallisInfModel` | `tsallis_inf` | `IncrementalModel` | No |
 | `LinearThompsonSamplingModel` | `linear_thompson_sampling` | `IncrementalModel` + `CovariateModel` | Yes |
+| `BTSetDisagreementModel` | `bt_set_disagreement` | `ObservationStreamModel` | No |
+| `PairwiseRankThenEvaluateModel` | `pairwise_rank_then_evaluate` | `ObservationStreamModel` | No |
 
 `build_model(config)` is the only path from config to model: it supplies the
 treatment labels, the feature dimension `D` and the seed. Custom models are
@@ -107,8 +117,9 @@ added with `register_model(name, cls)` and selected with `model.type: name`.
 ## Services
 
 - **`AssignmentService`** — owns the preprocessor and the loaded model;
-  validates, transforms, assigns and persists each participant; `predict`
-  computes probabilities without side effects.
+  validates, transforms, assigns and persists each participant; validates
+  and stores responses, keyed observations and client-drawn fallback
+  assignments; `predict` computes probabilities without side effects.
 - **`MonitorService`** — reports whether an incremental update or a full
   rebuild is due.
 - **`ModelUpdateService`** — `ensure_initial_model`, `train`,
