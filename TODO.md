@@ -126,6 +126,15 @@ environment precedence, and check links, anchors, and primary-paper URLs. Add a 
 each algorithm claim to its paper, code path, and conformance test — `TestBWDPaperConformance` and
 `TestTsallisInfPaperConformance` are the model for the rest.
 
+## Use one link style in the example notebooks
+
+`docs/examples/pair-batch-ranking.ipynb` links to other pages with site URLs
+(`../../guides/models/bt-set-disagreement/`), which work in the built site but not on GitHub. The
+other notebooks in `docs/examples/` (e.g. `end-to-end.ipynb`, `experiment-api.ipynb`) use `.md` and
+`.ipynb` paths, which mkdocs-jupyter does not rewrite, so they are dead links in the built site
+(`mkdocs build --strict` does not report them). Pick one style that works in the site, apply it to
+every notebook, and add a check of notebook links to the docs build.
+
 ## Make assignment concurrency finer than one lock
 
 `AssignmentService.assign` (`designate/src/designate/services/assignment.py`) holds one lock
