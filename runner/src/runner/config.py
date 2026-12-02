@@ -47,8 +47,6 @@ class RuntimeConfig:
         plugins: Modules imported before the experiment config is loaded,
             so custom models they register (``register_model``) can be
             named in ``model.type``.
-        cors_allowed_origins: Exact browser origins allowed to call the API;
-            empty disables cross-origin access.
     """
 
     config_path: Path
@@ -59,7 +57,6 @@ class RuntimeConfig:
     max_workers: int = 4
     log_level: str = "INFO"
     plugins: tuple[str, ...] = ()
-    cors_allowed_origins: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if self.max_workers < _MIN_WORKERS:
@@ -104,5 +101,4 @@ class RuntimeConfig:
             plugins=tuple(
                 m.strip() for m in env.get("DESIGNATE_PLUGINS", "").split(",") if m.strip()
             ),
-            cors_allowed_origins=cors_allowed_origins_from_env(env),
         )

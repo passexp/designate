@@ -47,7 +47,7 @@ class PairwiseRankThenEvaluateParams(PairBatchParams):
 
     n_mc: int = Field(default=250, ge=1)
     selection_ridge_lambda: float = Field(default=0.3, gt=0, allow_inf_nan=False)
-    exploration_floor: float = Field(default=0.30, ge=0, allow_inf_nan=False)
+    exploration_floor: float = Field(default=0.30, gt=0, allow_inf_nan=False)
     initial_uniform_tasks: int = Field(default=300, ge=0)
     transition_after_observations: int = Field(default=1425, ge=1)
     ranking_ridge_lambda: float = Field(default=1.0, gt=0, allow_inf_nan=False)

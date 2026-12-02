@@ -309,8 +309,8 @@ loading the config constructs the model once.
 | `bwd` | `delta` (0.05, in (0, 1)), `q` (`null` = uniform; a float in (0, 1) = probability of the second arm, 2 arms only; or a list of one positive weight per arm), `intercept` (true), `phi` (1.0, in [0, 1]), `initial_N` (128, ≥ 1) |
 | `linear_thompson_sampling` | `alpha` (1.0, > 0), `lam` (1.0, > 0), `intercept` (true), `outcome_min` (0.0), `outcome_max` (1.0), `n_mc` (1000, ≥ 1) |
 | `tsallis_inf` | `outcome_mode` (`reward` or `loss`, default `reward`), `outcome_min` (0.0), `outcome_max` (1.0) |
-| `bt_set_disagreement` | `batch_size` (15, ≥ 1, at most the number of pairs), `n_mc` (250, ≥ 1), `ridge_lambda` (0.3, > 0), `exploration_floor` (0.30, ≥ 0), `initial_uniform_tasks` (300, ≥ 0) |
-| `pairwise_rank_then_evaluate` | `batch_size` (15; must be `C(selected_count, 2) + selected_count`), `n_mc` (250), `selection_ridge_lambda` (0.3), `exploration_floor` (0.30), `initial_uniform_tasks` (300), `transition_after_observations` (1425, ≥ 1), `ranking_ridge_lambda` (1.0), `selected_count` (5, ≥ 2), `challenger_count` (5; must equal `selected_count`) |
+| `bt_set_disagreement` | `batch_size` (15, ≥ 1, at most the number of pairs), `n_mc` (250, ≥ 1), `ridge_lambda` (0.3, > 0), `exploration_floor` (0.30, > 0), `initial_uniform_tasks` (300, ≥ 0) |
+| `pairwise_rank_then_evaluate` | `batch_size` (15; must be `C(selected_count, 2) + selected_count`), `n_mc` (250), `selection_ridge_lambda` (0.3), `exploration_floor` (0.30, > 0), `initial_uniform_tasks` (300), `transition_after_observations` (1425, ≥ 1), `ranking_ridge_lambda` (1.0), `selected_count` (5, ≥ 2), `challenger_count` (5; must equal `selected_count`) |
 
 `bwd` and `linear_thompson_sampling` read the covariate vector; the others
 ignore it. `thompson_sampling`, `linear_thompson_sampling` and `tsallis_inf`
