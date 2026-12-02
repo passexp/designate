@@ -299,7 +299,7 @@ def test_uniform_fallback_validation():
 
 
 @pytest.mark.parametrize(
-    "params", [{"batch_size": 7}, {"n_mc": 0}, {"ridge_lambda": 0}, {"exploration_floor": -1}]
+    "params", [{"batch_size": 7}, {"n_mc": 0}, {"ridge_lambda": 0}, {"exploration_floor": 0}]
 )
 def test_invalid_hyperparameters_are_rejected(params):
     with pytest.raises(ValueError):
@@ -416,6 +416,17 @@ def _config(model_type: str = ModelType.BT_SET_DISAGREEMENT, **kwargs: Any) -> E
 def test_config_rejects_a_numeric_outcome_block():
     with pytest.raises(ValueError, match="own response format"):
         _config(outcome=OutcomeConfig(type=OutcomeType.BINARY))
+
+
+def test_config_reserves_the_fallback_marker_key():
+    with pytest.raises(ValueError, match="assignment_method"):
+        _config(covariates={"assignment_method": NumericCovariate()})
+    ExperimentConfig(
+        experiment=ExperimentMetadata(name="other"),
+        covariates={"assignment_method": NumericCovariate()},
+        treatments=DiscreteTreatments(labels=["A", "B"]),
+        model=ModelConfig(type=ModelType.THOMPSON_SAMPLING),
+    )
 
 
 def test_config_validates_the_design_at_load():

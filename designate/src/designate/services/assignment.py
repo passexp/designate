@@ -15,12 +15,12 @@ from designate.db.base import (
     Predicate,
     ResponseAlreadyRecordedError,
 )
-from designate.models.base import AssignmentTimeModel, BaseModel, ObservationStreamModel
-from designate.models.bt_set_disagreement import (
+from designate.models.base import (
+    ASSIGNMENT_METHOD_KEY,
     UNIFORM_FALLBACK,
-    PairBatchModel,
-    decode_batch_assignment,
-    encode_batch_assignment,
+    AssignmentTimeModel,
+    BaseModel,
+    ObservationStreamModel,
 )
 from designate.models.serialization import deserialize_model
 from designate.preprocessing import Preprocessor, features_to_array
@@ -279,12 +279,14 @@ class AssignmentService:
 
         An availability contingency for pair-batch models (see
         :meth:`PairBatchModel.uniform_fallback` for what is accepted).  The
-        row records ``raw_data = {"assignment_method": "browser_uniform_fallback"}``,
-        the uniform pair distribution as ``assignment_probs`` and no model
-        version.  Registering the same batch again is a no-op.  A different
-        existing assignment is replaced only if it was made by the service
-        and has no response or observation yet (its result was lost in
-        transit); otherwise the conflict is raised.
+        row records ``"assignment_method": "browser_uniform_fallback"`` in
+        ``raw_data`` (next to any covariates already stored, which are
+        kept with their ``processed_data``), the uniform distribution as
+        ``assignment_probs`` and no model version.  Registering the same
+        batch again is a no-op.  A different existing assignment is
+        replaced only if it was made by the service and has no response or
+        observation yet (its result was lost in transit); otherwise the
+        conflict is raised.
 
         Raises:
             UnsupportedSubmissionError: If the model takes no fallback now.
@@ -294,36 +296,43 @@ class AssignmentService:
         """
         with self._lock:
             model = self.model
-            if not isinstance(model, PairBatchModel):
+            if type(model).uniform_fallback is BaseModel.uniform_fallback:
                 msg = f"{type(model).__name__} does not accept fallback assignments"
                 raise UnsupportedSubmissionError(msg)
             try:
                 canonical = model.uniform_fallback(treatment)
             except ValueError as exc:
                 raise InvalidFallbackError(str(exc)) from exc
-            existing = self._db.get_participant(participant_id, ["treatment", "raw_data"])
+            existing = self._db.get_participant(
+                participant_id, ["treatment", "raw_data", "processed_data", "response"]
+            )
             if existing is not None and existing["treatment"] is not None:
-                if _canonical_batch(existing["treatment"]) == canonical:
+                if model.canonical_treatment(existing["treatment"]) == canonical:
                     return DiscreteAssignment(existing["treatment"])
                 raw = existing["raw_data"]
                 if (
-                    isinstance(raw, dict) and raw.get("assignment_method") == UNIFORM_FALLBACK
-                ) or self._db.has_observations(participant_id):
+                    (isinstance(raw, dict) and raw.get(ASSIGNMENT_METHOD_KEY) == UNIFORM_FALLBACK)
+                    or existing["response"] is not None
+                    or self._db.has_observations(participant_id)
+                ):
                     msg = f"Participant {participant_id!r} already has another assignment"
                     raise AssignmentConflictError(msg)
             if not model.allows_uniform_fallback:
                 msg = f"{type(model).__name__} does not accept a uniform fallback at this stage"
                 raise UnsupportedSubmissionError(msg)
-            self._db.upsert_participant(
-                participant_id,
-                {
-                    "raw_data": {"assignment_method": UNIFORM_FALLBACK},
-                    "processed_data": {},
-                    "treatment": canonical,
-                    "assignment_probs": model.uniform_probs(),
-                    "model_version": None,
-                },
-            )
+            fields: dict[str, Any] = {
+                "raw_data": {ASSIGNMENT_METHOD_KEY: UNIFORM_FALLBACK},
+                "treatment": canonical,
+                "assignment_probs": model.uniform_probs(),
+                "model_version": None,
+            }
+            # Keep the covariates of a row the service already has: the
+            # preprocessor learned from them.
+            if existing is not None and isinstance(existing["raw_data"], dict):
+                fields["raw_data"] = {**existing["raw_data"], **fields["raw_data"]}
+            if existing is None or existing["processed_data"] is None:
+                fields["processed_data"] = {}
+            self._db.upsert_participant(participant_id, fields)
         logger.warning(
             "Registered a uniform fallback assignment for participant %s", participant_id
         )
@@ -361,11 +370,3 @@ class AssignmentService:
 
 def _canonical(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"))
-
-
-def _canonical_batch(treatment: str) -> str:
-    """A stored batch treatment re-encoded canonically (other treatments unchanged)."""
-    try:
-        return encode_batch_assignment(decode_batch_assignment(treatment))
-    except ValueError:
-        return treatment

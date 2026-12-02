@@ -95,7 +95,7 @@ class AsyncOrchestrator:
             # Catch up on a threshold reached by a response stored just before
             # a restart, before the update it triggered was made.
             async with self._lock:
-                await self._apply_due_update()
+                await self._apply_barrier_update()
         else:
             self._monitor_task = asyncio.create_task(
                 self._monitor_loop(), name="orchestrator-monitor"
@@ -250,10 +250,32 @@ class AsyncOrchestrator:
         version = await self._update_locked(update)
         logger.info("Threshold triggered %s; model is now %s", action.value, version)
 
+    async def _apply_barrier_update(self) -> None:
+        """Make the due update in barrier mode (the caller holds ``self._lock``).
+
+        A failed update is logged, not raised: the submission that reached
+        the threshold is already stored, and the next one retries the update.
+        """
+        try:
+            await self._apply_due_update()
+        except Exception:
+            logger.exception("Response-barrier model update failed")
+
     @property
     def model_version(self) -> str | None:
         """Currently loaded model version."""
         return self._assignment.model_version
+
+    async def _run_outcome(self, fn: Callable[..., Any], *args: Any) -> Any:
+        """Run a blocking submission step off the event loop.
+
+        The orchestrator pool is used only in response-barrier mode, where
+        the step is serialized with updates anyway; otherwise submissions
+        stay out of the pool that assignments and training share.
+        """
+        if self._barrier:
+            return await asyncio.get_running_loop().run_in_executor(self._pool, fn, *args)
+        return await asyncio.to_thread(fn, *args)
 
     async def record_response(self, participant_id: str, response: Any) -> bool:
         """Validate and store a response; ``False`` for a retry of the stored one.
@@ -262,13 +284,12 @@ class AsyncOrchestrator:
         before this returns — also after a retry, which may be recovering
         from an interruption between storing a response and updating.
         """
-        loop = asyncio.get_running_loop()
         async with self._gate():
-            recorded = await loop.run_in_executor(
-                self._pool, self._assignment.record_response, participant_id, response
+            recorded = await self._run_outcome(
+                self._assignment.record_response, participant_id, response
             )
             if self._barrier:
-                await self._apply_due_update()
+                await self._apply_barrier_update()
         return recorded
 
     async def record_observations(
@@ -282,20 +303,18 @@ class AsyncOrchestrator:
         *fallback_treatment* first registers a client-drawn uniform batch
         (:meth:`AssignmentService.register_uniform_fallback`).
         """
-        loop = asyncio.get_running_loop()
         async with self._gate():
             if fallback_treatment is not None:
-                await loop.run_in_executor(
-                    self._pool,
+                await self._run_outcome(
                     self._assignment.register_uniform_fallback,
                     participant_id,
                     fallback_treatment,
                 )
-            result = await loop.run_in_executor(
-                self._pool, self._assignment.record_observations, participant_id, observations
+            result = await self._run_outcome(
+                self._assignment.record_observations, participant_id, observations
             )
             if self._barrier:
-                await self._apply_due_update()
+                await self._apply_barrier_update()
         return result
 
     @property
