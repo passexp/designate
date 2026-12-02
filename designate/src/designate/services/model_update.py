@@ -195,10 +195,6 @@ class ModelUpdateService:
         return self._db.query_participants(fields=_FIELDS, where=where, order_by="created_at")
 
     def _covariates(self, processed: dict[str, float]) -> np.ndarray:
-        # A uniform fallback registration (see AssignmentService) has no
-        # covariates; the pair-batch models that accept one ignore them.
-        if not processed and self._feature_names:
-            return np.full(len(self._feature_names), np.nan)
         return features_to_array(processed, self._feature_names)
 
     def _observation(self, row: dict[str, Any]) -> Observation:

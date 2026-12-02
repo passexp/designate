@@ -309,7 +309,7 @@ def test_uniform_fallback_validation():
 
 
 @pytest.mark.parametrize(
-    "params", [{"batch_size": 7}, {"n_mc": 0}, {"ridge_lambda": 0}, {"exploration_floor": -1}]
+    "params", [{"batch_size": 7}, {"n_mc": 0}, {"ridge_lambda": 0}, {"exploration_floor": 0}]
 )
 def test_invalid_hyperparameters_are_rejected(params):
     with pytest.raises(ValueError):
@@ -428,6 +428,17 @@ def test_config_rejects_a_numeric_outcome_block():
         _config(outcome=OutcomeConfig(type=OutcomeType.BINARY))
 
 
+def test_config_reserves_the_fallback_marker_key():
+    with pytest.raises(ValueError, match="assignment_method"):
+        _config(covariates={"assignment_method": NumericCovariate()})
+    ExperimentConfig(
+        experiment=ExperimentMetadata(name="other"),
+        covariates={"assignment_method": NumericCovariate()},
+        treatments=DiscreteTreatments(labels=["A", "B"]),
+        model=ModelConfig(type=ModelType.THOMPSON_SAMPLING),
+    )
+
+
 def test_config_validates_the_design_at_load():
     with pytest.raises(ValueError, match="batch_size"):
         _config(hyperparameters={"batch_size": 7})
@@ -523,7 +534,7 @@ def test_complete_response_reconciles_observations(db, storage):
     assert {r["observation_id"]: r["response"] for r in rows} == dict(
         zip(pairs, [0, 1, 1], strict=True)
     )
-    assert svc.record_response("p1", [0, 0, 0]) is True  # a final vector may revise
+    assert svc.record_response("p1", [0, 0, 0]) is False  # a revision, not a new response
     assert db.get_participant("p1", ["response"])["response"] == [0, 0, 0]
     assert db.get_version(updater.train()).n_responses == 3
     with pytest.raises(ValueError):

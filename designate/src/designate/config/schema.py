@@ -532,6 +532,26 @@ class ExperimentConfig(BaseModel):
                 "remove the numeric `outcome` block"
             )
             raise ValueError(msg)
+        from designate.models import BaseModel, PairwiseRankThenEvaluateModel
+        from designate.models.base import ASSIGNMENT_METHOD_KEY
+
+        accepts_fallback = type(model).uniform_fallback is not BaseModel.uniform_fallback
+        if accepts_fallback and ASSIGNMENT_METHOD_KEY in self.covariates:
+            msg = (
+                f"model {self.model.type!r} accepts client-drawn fallback assignments, which "
+                f"are marked in raw_data as {ASSIGNMENT_METHOD_KEY!r}; rename that covariate"
+            )
+            raise ValueError(msg)
+
+        if isinstance(model, PairwiseRankThenEvaluateModel):
+            cutoff = model.params.transition_after_observations
+            if self.updates.final_update_at != cutoff:
+                msg = (
+                    f"model {self.model.type!r} requires updates.final_update_at == "
+                    f"transition_after_observations ({cutoff}): a later model version "
+                    "would restart the evaluation schedule"
+                )
+                raise ValueError(msg)
         return self
 
     @property

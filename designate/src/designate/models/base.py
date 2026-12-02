@@ -47,6 +47,12 @@ from .rng import restore_rng_state, serialize_rng_state
 FORMAT_VERSION = 2
 
 
+#: ``raw_data`` marker on participants registered by :meth:`BaseModel.uniform_fallback`.
+UNIFORM_FALLBACK = "browser_uniform_fallback"
+#: ``raw_data`` key holding that marker; reserved (no covariate may use it) for such models.
+ASSIGNMENT_METHOD_KEY = "assignment_method"
+
+
 class ModelParams(_PydanticModel):
     """Base for a model's hyperparameters.  Unknown keys are rejected."""
 
@@ -198,6 +204,35 @@ class BaseModel(ABC):
             msg = f"assignment_index must be non-negative, got {assignment_index}"
             raise ValueError(msg)
         return self.assign_treatment(covariates)
+
+    # ── Client-drawn fallback assignments ────────────────────────────
+
+    @property
+    def allows_uniform_fallback(self) -> bool:
+        """Whether a new :meth:`uniform_fallback` assignment may be registered now."""
+        return False
+
+    def uniform_fallback(self, treatment: str) -> str:
+        """Validate a client-drawn uniform assignment; return its canonical encoding.
+
+        Models that accept one override this, :attr:`allows_uniform_fallback`
+        and, if a treatment has several encodings, :meth:`canonical_treatment`.
+
+        Raises:
+            ValueError: If the model takes no fallback or *treatment* is not a
+                valid uniform draw.
+        """
+        msg = f"{type(self).__name__} does not accept fallback assignments"
+        raise ValueError(msg)
+
+    def uniform_probs(self) -> dict[str, float]:
+        """The uniform distribution over :meth:`assignment_labels` (logged for a fallback)."""
+        labels = self.assignment_labels()
+        return dict.fromkeys(labels, 1 / len(labels))
+
+    def canonical_treatment(self, treatment: str) -> str:
+        """*treatment* in the encoding :meth:`uniform_fallback` returns (for comparison)."""
+        return treatment
 
     def _label_index(self, label: str) -> int:
         """Index of *label* in ``treatment_labels``; raise if unknown."""
