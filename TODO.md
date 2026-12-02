@@ -162,3 +162,10 @@ a short critical section for preprocessor and model state) only if it matters.
 loaded, to absorb assignments made after it; this is O(assigned units) per refresh. Query only
 rows beyond the version's `n_training_samples` (e.g. an `OFFSET`, or an assignment sequence
 number stored on each row) once experiments are large enough for this to show up.
+
+## Open the docs site to search engines when the early status is lifted
+
+The site is deliberately closed to crawlers and search indexes while Designate is in early access.
+To reopen it, delete `docs/robots.txt`, delete the `X-Robots-Tag` rule in `docs/_headers`, and remove
+the `<meta name="robots">` tag from `docs/overrides/main.html`; then confirm the deployed
+`/robots.txt` and response headers no longer block indexing.
