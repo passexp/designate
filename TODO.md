@@ -126,6 +126,19 @@ environment precedence, and check links, anchors, and primary-paper URLs. Add a 
 each algorithm claim to its paper, code path, and conformance test — `TestBWDPaperConformance` and
 `TestTsallisInfPaperConformance` are the model for the rest.
 
+## Make `Experiment` usable with the pair-batch models
+
+`Experiment` (`designate/src/designate/experiment.py`) has no `updates` argument, so
+`pairwise_rank_then_evaluate` fails config validation (`final_update_at` must equal
+`transition_after_observations`), and `train()` is a manual rebuild that applies no thresholds and
+no `final_update_at` freeze (only `MonitorService`, driven by the runner, does). Add `updates=` and
+make submissions run the due update with the same `MonitorService` decision as the runner's
+`response_barrier` mode, first checking whether a `train()` after the freeze is refused anywhere;
+export `BTSetDisagreement` / `PairwiseRankThenEvaluate` aliases; expose
+`register_uniform_fallback`; and decide whether `assign` / `get_treatment` return a typed batch
+instead of a `DiscreteAssignment` with a JSON-string label. Then move
+`docs/examples/pair-batch-ranking.ipynb` off the service layer.
+
 ## Use one link style in the example notebooks
 
 `docs/examples/pair-batch-ranking.ipynb` links to other pages with site URLs
