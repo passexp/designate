@@ -34,6 +34,19 @@ class AssignmentConflictError(ValueError):
     """A fallback assignment conflicts with the participant's existing assignment."""
 
 
+class UnsupportedSubmissionError(ValueError):
+    """The experiment's model does not take this kind of submission.
+
+    A participant-level response for an observation-stream model, keyed
+    observations for any other model, or a fallback assignment for a model
+    (or model stage) that accepts none.
+    """
+
+
+class InvalidFallbackError(ValueError):
+    """A fallback assignment is not a valid uniform draw for the model."""
+
+
 class AssignmentService:
     """Load a model version and assign treatments.
 
@@ -194,35 +207,32 @@ class AssignmentService:
         The response is checked against the loaded model
         (:meth:`BaseModel.validate_response`) and the config's ``outcome``
         block, so a bad value is rejected here instead of breaking a later
-        model update.  Resubmitting the stored response is a no-op.
-
-        For an :class:`ObservationStreamModel` the complete response is
-        expanded into its observations (see :meth:`record_observations`) and
-        may revise them; the participant's ``response`` holds the latest
-        complete payload.
+        model update.  A response is written once: resubmitting the stored
+        one is a no-op and a different one is a conflict.
 
         Returns:
             ``True`` if the response was stored, ``False`` for a retry of
             the stored one.
 
         Raises:
+            UnsupportedSubmissionError: If the model is an
+                :class:`ObservationStreamModel`, whose outcomes go through
+                :meth:`record_observations` only.
             KeyError: If the participant has not been assigned.
             ValueError: If the response is invalid.
             ResponseAlreadyRecordedError: If a different response is already stored.
         """
-        row = self._assigned(participant_id, ["treatment", "response"])
         model = self.model
+        if isinstance(model, ObservationStreamModel):
+            msg = (
+                f"{type(model).__name__} takes independently keyed observations, "
+                "not a participant-level response"
+            )
+            raise UnsupportedSubmissionError(msg)
+        row = self._assigned(participant_id, ["treatment"])
         model.validate_response(row["treatment"], response)
         if self._config.outcome is not None:
             self._config.outcome.validate_response(response)
-        same = row["response"] is not None and _canonical(row["response"]) == _canonical(response)
-        if isinstance(model, ObservationStreamModel):
-            self._db.upsert_observations(
-                participant_id, model.expand_response(row["treatment"], response)
-            )
-            if not same:
-                self._db.replace_response(participant_id, response)
-            return not same
         try:
             self._db.record_response(participant_id, response)
         except ResponseAlreadyRecordedError:
@@ -243,21 +253,21 @@ class AssignmentService:
         the stored one without counting as a new unit.
 
         Raises:
+            UnsupportedSubmissionError: If the model does not take observations.
             KeyError: If the participant has not been assigned.
-            ValueError: If the model does not take observations, an id is
-                repeated or does not belong to the assignment, or a value is
-                invalid.
+            ValueError: If an id is repeated or does not belong to the
+                assignment, or a value is invalid.
         """
+        model = self.model
+        if not isinstance(model, ObservationStreamModel):
+            msg = f"{type(model).__name__} does not accept independent observations"
+            raise UnsupportedSubmissionError(msg)
         if not observations:
             msg = "At least one observation is required"
             raise ValueError(msg)
         ids = [observation_id for observation_id, _ in observations]
         if len(ids) != len(set(ids)):
             msg = "Observation IDs must be unique within a submission"
-            raise ValueError(msg)
-        model = self.model
-        if not isinstance(model, ObservationStreamModel):
-            msg = f"{type(model).__name__} does not accept independent observations"
             raise ValueError(msg)
         treatment = self._assigned(participant_id, ["treatment"])["treatment"]
         for observation_id, response in observations:
@@ -277,7 +287,8 @@ class AssignmentService:
         transit); otherwise the conflict is raised.
 
         Raises:
-            ValueError: If the model takes no fallback now or the batch is invalid.
+            UnsupportedSubmissionError: If the model takes no fallback now.
+            InvalidFallbackError: If the batch is not a valid uniform draw.
             AssignmentConflictError: If the participant already has a
                 different fallback, or outcomes for another assignment.
         """
@@ -285,25 +296,24 @@ class AssignmentService:
             model = self.model
             if not isinstance(model, PairBatchModel):
                 msg = f"{type(model).__name__} does not accept fallback assignments"
-                raise ValueError(msg)
-            canonical = model.uniform_fallback(treatment)
-            existing = self._db.get_participant(
-                participant_id, ["treatment", "raw_data", "response"]
-            )
+                raise UnsupportedSubmissionError(msg)
+            try:
+                canonical = model.uniform_fallback(treatment)
+            except ValueError as exc:
+                raise InvalidFallbackError(str(exc)) from exc
+            existing = self._db.get_participant(participant_id, ["treatment", "raw_data"])
             if existing is not None and existing["treatment"] is not None:
                 if _canonical_batch(existing["treatment"]) == canonical:
                     return DiscreteAssignment(existing["treatment"])
                 raw = existing["raw_data"]
                 if (
-                    (isinstance(raw, dict) and raw.get("assignment_method") == UNIFORM_FALLBACK)
-                    or existing["response"] is not None
-                    or self._db.has_observations(participant_id)
-                ):
+                    isinstance(raw, dict) and raw.get("assignment_method") == UNIFORM_FALLBACK
+                ) or self._db.has_observations(participant_id):
                     msg = f"Participant {participant_id!r} already has another assignment"
                     raise AssignmentConflictError(msg)
             if not model.allows_uniform_fallback:
                 msg = f"{type(model).__name__} does not accept a uniform fallback at this stage"
-                raise ValueError(msg)
+                raise UnsupportedSubmissionError(msg)
             self._db.upsert_participant(
                 participant_id,
                 {

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from itertools import combinations
 from pathlib import Path
 
@@ -58,8 +59,9 @@ def _fallback(pair_ids: tuple[str, ...] = tuple(PAIRS[:3]), nominal: float | Non
     )
 
 
-def _envelope(treatment: str, method: str = UNIFORM_FALLBACK) -> dict[str, str]:
-    return {"method": method, "treatment": treatment}
+def _envelope(treatment: str, method: str = UNIFORM_FALLBACK) -> dict:
+    """The wire form: the batch is a JSON object, not the stored string."""
+    return {"method": method, "treatment": json.loads(treatment)}
 
 
 def _assign(client, pid: str) -> tuple[str, ...]:
@@ -83,7 +85,7 @@ class TestObservations:
         with running_app(tmp_path, _config()) as (self.client, self.orch, self.db, _):
             yield
 
-    def test_progressive_observations_and_complete_response_reconcile(self):
+    def test_progressive_observations_and_revisions(self):
         pairs = _assign(self.client, "p1")
         resp = _observe(self.client, "p1", [(pairs[0], 1), (pairs[1], 0)])
         assert resp.status_code == 200
@@ -95,23 +97,33 @@ class TestObservations:
             "updated": 1,
             "unchanged": 1,
         }
-        body = {"participant_id": "p1", "response": [1, 1, 0]}
-        assert self.client.post("/submit-response", json=body).status_code == 204
-        assert self.client.post("/submit-response", json=body).status_code == 204
+        assert _observe(self.client, "p1", [(pairs[2], 0)]).status_code == 200
         metrics = self.client.get("/metrics").json()
-        assert metrics["observations_total"] == 3
-        assert metrics["responses_total"] == 1
+        assert metrics["observations_total"] == 4  # three created, one revised
+        assert metrics["responses_total"] == 0
         assert self.db.count_observations() == 3
+
+    def test_participant_level_response_is_rejected(self):
+        _assign(self.client, "p1")
+        for pid in ("p1", "ghost"):  # the model decides, whoever the participant is
+            body = {"participant_id": pid, "response": [1, 1, 0]}
+            resp = self.client.post("/submit-response", json=body)
+            assert resp.status_code == 422
+            assert resp.json()["code"] == "unsupported_for_model"
+        assert self.db.get_participant("p1", ["response"]) == {"response": None}
+        assert self.db.count_observations() == 0
 
     def test_observation_errors(self):
         pairs = _assign(self.client, "p1")
         other = next(p for p in PAIRS if p not in pairs)
-        assert _observe(self.client, "p1", [(other, 1)]).status_code == 422
-        assert _observe(self.client, "p1", [(pairs[0], 2)]).status_code == 422
-        assert _observe(self.client, "p1", [(pairs[0], 1), (pairs[0], 0)]).status_code == 422
-        assert _observe(self.client, "ghost", [(pairs[0], 1)]).status_code == 404
-        bad = {"participant_id": "p1", "response": [1, 0]}
-        assert self.client.post("/submit-response", json=bad).status_code == 422
+        for observations in ([(other, 1)], [(pairs[0], 2)], [(pairs[0], 1), (pairs[0], 0)]):
+            resp = _observe(self.client, "p1", observations)
+            assert (resp.status_code, resp.json()["code"]) == (422, "invalid_observation")
+        resp = _observe(self.client, "ghost", [(pairs[0], 1)])
+        assert (resp.status_code, resp.json()["code"]) == (404, "participant_not_assigned")
+        for observations in ([], [("", 1)]):  # rejected by the request schema
+            resp = _observe(self.client, "p1", observations)
+            assert (resp.status_code, resp.json()["code"]) == (422, "invalid_request")
         assert self.db.count_observations() == 0
 
     def test_observation_envelope_registers_a_uniform_fallback(self):
@@ -135,28 +147,37 @@ class TestObservations:
         assert resp.status_code == 200
         other = _fallback((PAIRS[3], PAIRS[1], PAIRS[2]))
         resp = _observe(self.client, "f1", [(PAIRS[3], 0)], fallback_assignment=_envelope(other))
-        assert resp.status_code == 409
-
-    def test_response_envelope_registers_before_validation(self):
-        body = {
-            "participant_id": "f2",
-            "response": [1, 0, 1],
-            "fallback_assignment": _envelope(_fallback()),
-        }
-        assert self.client.post("/submit-response", json=body).status_code == 204
-        assert self.db.count_observations() == 3
+        assert (resp.status_code, resp.json()["code"]) == (409, "fallback_conflict")
 
     @pytest.mark.parametrize(
-        "envelope",
+        ("envelope", "code"),
         [
-            _envelope(_fallback(), method="adaptive"),
-            _envelope(_fallback(nominal=0.2)),
-            _envelope(_fallback((PAIRS[0], PAIRS[1], "pair:1:9"))),
+            # Not a uniform draw for this model.
+            (_envelope(_fallback(nominal=0.2)), "invalid_fallback"),
+            (_envelope(_fallback((PAIRS[0], PAIRS[1], "pair:1:9"))), "invalid_fallback"),
+            # Malformed: rejected by the request schema.
+            (_envelope(_fallback(), method="adaptive"), "invalid_request"),
+            ({"method": UNIFORM_FALLBACK, "treatment": _fallback()}, "invalid_request"),
+            (_envelope(_fallback()) | {"note": "x"}, "invalid_request"),
+            (
+                {
+                    "method": UNIFORM_FALLBACK,
+                    "treatment": json.loads(_fallback()) | {"nominal_probabilities": [0.1]},
+                },
+                "invalid_request",
+            ),
+            (
+                {
+                    "method": UNIFORM_FALLBACK,
+                    "treatment": json.loads(_fallback()) | {"schema": "v0"},
+                },
+                "invalid_request",
+            ),
         ],
     )
-    def test_invalid_envelopes_are_422(self, envelope):
+    def test_invalid_envelopes_are_422(self, envelope, code):
         resp = _observe(self.client, "f3", [(PAIRS[0], 1)], fallback_assignment=envelope)
-        assert resp.status_code == 422
+        assert (resp.status_code, resp.json()["code"]) == (422, code)
         assert self.db.get_participant("f3", ["treatment"]) is None
 
     def test_clean_assignment_can_be_replaced_but_not_after_an_outcome(self):
@@ -176,14 +197,16 @@ class TestObservations:
 def test_ordinary_model_rejects_observations(tmp_path):
     with running_app(tmp_path, make_config()) as (client, *_):
         client.post("/assign", json={"participant_id": "p1", "covariates": {"age": 1}})
-        assert _observe(client, "p1", [("x", 1)]).status_code == 422
+        resp = _observe(client, "p1", [("x", 1)])
+        assert (resp.status_code, resp.json()["code"]) == (422, "unsupported_for_model")
 
 
 def test_assign_reports_the_version_that_made_the_assignment(tmp_path):
     config = _config(updates=UpdatesConfig(incremental_every=3, retrain_every=100))
     with running_app(tmp_path, config) as (client, orch, *_):
         first = client.post("/assign", json={"participant_id": "p1", "covariates": {}}).json()
-        client.post("/submit-response", json={"participant_id": "p1", "response": [1, 1, 1]})
+        pairs = decode_batch_assignment(first["treatment"]).pair_ids
+        assert _observe(client, "p1", [(p, 1) for p in pairs]).status_code == 200
         new = client.post("/train").json()["version"]
         assert new != first["model_version"] and orch.model_version == new
         again = client.post("/assign", json={"participant_id": "p1", "covariates": {}}).json()
@@ -266,7 +289,7 @@ def test_staged_model_switches_to_the_evaluation_schedule(tmp_path):
         _observe(client, "e3", [(p, 0) for p in pairs])
         assert orch.model_version == frozen  # past final_update_at
         resp = _observe(client, "late", [(PAIRS[0], 1)], fallback_assignment=_envelope(_fallback()))
-        assert resp.status_code == 422
+        assert (resp.status_code, resp.json()["code"]) == (422, "unsupported_for_model")
 
 
 def test_cors_origins_ignore_whitespace_and_empty_entries():

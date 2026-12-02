@@ -292,30 +292,6 @@ class DatabaseBackend:
             ).fetchone()
         return int(row[0])
 
-    def replace_response(self, participant_id: str, response: Any) -> None:
-        """Overwrite a participant's response (stamping ``response_time`` only if unset).
-
-        For observation-stream models, whose complete response is a summary
-        of revisable observations.  Ordinary responses use
-        :meth:`record_response`, which never overwrites.
-
-        Raises:
-            KeyError: If the participant does not exist or has no treatment.
-        """
-        if response is None:
-            msg = "response must not be None"
-            raise ValueError(msg)
-        with self._transaction():
-            cur = self._execute(
-                "UPDATE participants SET response = ?, "
-                "response_time = COALESCE(response_time, ?) "
-                "WHERE participant_id = ? AND treatment IS NOT NULL",
-                (json.dumps(response), to_micros(now()), participant_id),
-            )
-            if cur.rowcount != 1:
-                msg = f"Participant {participant_id!r} has not been assigned"
-                raise KeyError(msg)
-
     # ── Observations ─────────────────────────────────────────────────
 
     def upsert_observations(

@@ -61,8 +61,9 @@ Each pair is an independently keyed observation (the model is an `ObservationStr
 outcome is `1` if the first item of the canonical pair (`i` in `pair:i:j`) won and `0` if the second
 did. Outcomes can be submitted as the participant answers, with
 [`POST /submit-observations`](../../reference/rest-api.md#post-submit-observations), so a participant
-who leaves partway still contributes. A complete response is the aligned vector of outcomes, e.g.
-`[1, 0, 1]`, submitted with `POST /submit-response`; it records (or revises) the same observations.
+who leaves partway still contributes. A client that collects the whole batch first sends all its
+pairs in one request to the same endpoint. Keyed observations are the only outcome format:
+`POST /submit-response` answers `422` (`unsupported_for_model`) for this model.
 
 Update thresholds count pair outcomes, not participants. Every update rebuilds the model from the
 latest stored outcomes; a revised outcome replaces the old value and does not count as a new unit.
@@ -75,8 +76,9 @@ assignment distribution before anyone else is assigned (see
 
 A client that cannot reach the service (for example a survey page whose assignment request failed)
 can draw its own batch uniformly without replacement over every pair and send it with its outcomes
-as a `fallback_assignment`. The service accepts it only if the reported probabilities are exactly the
-uniform ones; see [`POST /submit-response`](../../reference/rest-api.md#post-submit-response).
+as a `fallback_assignment` on `POST /submit-observations`. The service accepts it only if the
+reported probabilities are exactly the uniform ones; see
+[Uniform fallback assignments](../../reference/rest-api.md#uniform-fallback-assignments).
 Fallback participants have no model version and record `{"assignment_method":
 "browser_uniform_fallback"}` as their raw data.
 

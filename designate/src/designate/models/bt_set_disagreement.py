@@ -98,33 +98,6 @@ def decode_batch_assignment(value: str) -> BTBatchAssignment:
     return batch
 
 
-def decode_batch_response(value: Any, *, expected_count: int) -> tuple[int, ...]:
-    """Decode an aligned binary winner vector.
-
-    Accepts a list, a JSON string of one, or ``{"responses": [...]}``.  Each
-    entry is relative to the canonical pair order: ``1`` means the first item
-    won and ``0`` that the second did.
-
-    Raises:
-        ValueError: If the vector is malformed or has the wrong length.
-    """
-    if isinstance(value, str):
-        try:
-            value = json.loads(value)
-        except json.JSONDecodeError as exc:
-            msg = "BT batch response must be valid JSON"
-            raise ValueError(msg) from exc
-    if isinstance(value, dict) and set(value) == {"responses"}:
-        value = value["responses"]
-    if not isinstance(value, list):
-        msg = "BT batch response must be a JSON array"
-        raise ValueError(msg)
-    if len(value) != expected_count:
-        msg = f"BT batch response has {len(value)} entries; expected {expected_count}"
-        raise ValueError(msg)
-    return tuple(decode_binary_response(response) for response in value)
-
-
 def decode_binary_response(value: Any) -> int:
     """Decode one pair outcome (``0``/``1``, a boolean, or a JSON string of one)."""
     if isinstance(value, str):
@@ -259,11 +232,6 @@ class PairBatchModel(ObservationStreamModel):
             msg = f"Unknown BT pair IDs: {unknown}"
             raise ValueError(msg)
         return batch
-
-    def expand_response(self, treatment: str, response: Any) -> list[tuple[str, Any]]:
-        batch = self.decode_treatment(treatment)
-        outcomes = decode_batch_response(response, expected_count=len(batch.pair_ids))
-        return list(zip(batch.pair_ids, outcomes, strict=True))
 
     def validate_observation(self, treatment: str, observation_id: str, response: Any) -> None:
         batch = self.decode_treatment(treatment)

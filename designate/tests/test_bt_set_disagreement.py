@@ -33,11 +33,15 @@ from designate.models.bt_set_disagreement import (
     UNIFORM_FALLBACK,
     BTBatchAssignment,
     decode_batch_assignment,
-    decode_batch_response,
     encode_batch_assignment,
     fit_bt_laplace,
 )
-from designate.services.assignment import AssignmentConflictError, AssignmentService
+from designate.services.assignment import (
+    AssignmentConflictError,
+    AssignmentService,
+    InvalidFallbackError,
+    UnsupportedSubmissionError,
+)
 from designate.services.model_update import ModelUpdateService
 from designate.services.monitor import MonitorAction, MonitorService
 from designate.storage.memory import MemoryStorage
@@ -60,9 +64,13 @@ def _batch(pair_ids: tuple[str, ...], p: float = 1 / 6) -> str:
     return encode_batch_assignment(BTBatchAssignment(pair_ids, (p,) * n, (p,) * n))
 
 
-def _complete(label: str, vector: list[int]) -> Observation:
-    """A participant's complete response (a vector, outside the scalar ``Response`` type)."""
-    return Observation(EMPTY, label, vector)  # ty: ignore[invalid-argument-type]
+def _keyed(label: str, vector: list[int]) -> list[Observation]:
+    """One observation per pair of the batch *label*, in display order."""
+    pair_ids = decode_batch_assignment(label).pair_ids
+    return [
+        Observation(EMPTY, label, outcome, observation_id=pair_id)
+        for pair_id, outcome in zip(pair_ids, vector, strict=True)
+    ]
 
 
 def _uniform_fallback(pair_ids: tuple[str, ...], n_pairs: int) -> str:
@@ -83,20 +91,6 @@ def test_codec_round_trip_is_canonical():
     label = encode_batch_assignment(batch)
     assert decode_batch_assignment(label) == batch
     assert encode_batch_assignment(decode_batch_assignment(label)) == label
-
-
-@pytest.mark.parametrize(
-    ("response", "expected"),
-    [([1, 0, True], (1, 0, 1)), ("[0, 1, 1]", (0, 1, 1)), ({"responses": [1, 1, 0]}, (1, 1, 0))],
-)
-def test_response_codec_accepts_binary_vectors(response, expected):
-    assert decode_batch_response(response, expected_count=3) == expected
-
-
-@pytest.mark.parametrize("response", [[1, 0], [1, 0, 2], "nope", 1, [1, 0, None]])
-def test_response_codec_rejects_invalid_vectors(response):
-    with pytest.raises(ValueError):
-        decode_batch_response(response, expected_count=3)
 
 
 @pytest.mark.parametrize(
@@ -175,16 +169,18 @@ def test_assignment_is_keyed_by_participant():
     assert len(labels) > 1
 
 
-def test_complete_response_trains_canonical_pair_wins():
+def test_training_records_canonical_pair_wins():
     model = _bt()
     label = model.assign(EMPTY, key="p1").to_label()
     batch = decode_batch_assignment(label)
-    model.train([_complete(label, [1, 0, 1])])
+    model.train(_keyed(label, [1, 0, 1]))
     for pair_id, outcome in zip(batch.pair_ids, [1, 0, 1], strict=True):
         left, right = model.pairs[model._pair_index[pair_id]]
         winner, loser = (left, right) if outcome == 1 else (right, left)
         assert model.wins[winner, loser] == 1
     assert model.metadata.n_training_samples == 3
+    with pytest.raises(ValueError, match="keyed by observation_id"):
+        model.train([Observation(EMPTY, label, 1)])
 
 
 def test_validation_does_not_mutate():
@@ -193,13 +189,10 @@ def test_validation_does_not_mutate():
     batch = decode_batch_assignment(label)
     other = next(p for p in model.pair_ids if p not in batch.pair_ids)
     before = model.to_dict()
-    model.validate_response(label, [1, 0, 1])
     model.validate_observation(label, batch.pair_ids[0], 1)
     assert model.to_dict() == before
-    with pytest.raises(ValueError, match="expected 3"):
-        model.validate_response(label, [1, 0])
-    with pytest.raises(ValueError, match="0 or 1"):
-        model.validate_response(label, [1, 0, 2])
+    with pytest.raises(ValueError, match="not a participant-level response"):
+        model.validate_response(label, [1, 0, 1])
     with pytest.raises(ValueError, match="not in the assigned batch"):
         model.validate_observation(label, other, 1)
     with pytest.raises(ValueError, match="0 or 1"):
@@ -212,9 +205,6 @@ def test_partial_observations_train_individual_pairs():
     model = _bt()
     label = model.assign(EMPTY, key="p1").to_label()
     batch = decode_batch_assignment(label)
-    assert model.expand_response(label, [1, 0, 1]) == list(
-        zip(batch.pair_ids, [1, 0, 1], strict=True)
-    )
     model.train(
         [
             Observation(EMPTY, label, 1, observation_id=batch.pair_ids[0]),
@@ -235,7 +225,7 @@ def test_initial_tasks_use_uniform_distribution():
 def test_exploration_floor_gives_every_pair_positive_probability():
     model = _bt(6)
     label = model.assign(EMPTY, key="p1").to_label()
-    model.train([_complete(label, [1, 1, 1])])
+    model.train(_keyed(label, [1, 1, 1]))
     probs = model.compute_treatment_probs(EMPTY)
     assert sum(probs.values()) == pytest.approx(1)
     assert min(probs.values()) >= 0.30 / 15 / (1 + 0.30) - 1e-12
@@ -245,7 +235,7 @@ def test_exploration_floor_gives_every_pair_positive_probability():
 def test_distribution_depends_only_on_the_training_data():
     a, b = _bt(6), _bt(6)
     label = a.assign(EMPTY, key="p1").to_label()
-    obs = [_complete(label, [1, 0, 1])]
+    obs = _keyed(label, [1, 0, 1])
     b.assign(EMPTY, key="other")  # assignment does not touch learned state
     a.train(obs)
     b.train(obs)
@@ -288,7 +278,7 @@ def test_set_disagreement_uses_ranks_two_to_eight_variance_fallback():
 def test_serialization_preserves_state_and_assignments():
     model = _bt(6)
     label = model.assign(EMPTY, key="p1").to_label()
-    model.train([_complete(label, [1, 0, 1])])
+    model.train(_keyed(label, [1, 0, 1]))
     restored = deserialize_model(serialize_model(model))
     assert isinstance(restored, BTSetDisagreementModel)
     assert np.array_equal(restored.wins, model.wins)
@@ -384,7 +374,7 @@ def test_selection_stage_before_the_transition():
     assert model.allows_uniform_fallback
     assert model.compute_treatment_probs(EMPTY) == model.selection.compute_treatment_probs(EMPTY)
     label = model.assign(EMPTY, key="a", assignment_index=0).to_label()
-    model.validate_response(label, [1, 1, 0])
+    model.validate_observation(label, decode_batch_assignment(label).pair_ids[0], 1)
 
 
 def test_staged_serialization_preserves_the_schedule():
@@ -513,21 +503,16 @@ def test_observation_requests_are_validated_in_full(db, storage):
     assert db.count_observations() == 0
 
 
-def test_complete_response_reconciles_observations(db, storage):
-    svc, updater, _ = _services(_config(), db, storage)
+def test_participant_level_responses_are_rejected(db, storage):
+    svc, _, _ = _services(_config(), db, storage)
     pairs = _pairs(svc, "p1")
     svc.record_observations("p1", [(pairs[0], 1)])
-    assert svc.record_response("p1", [0, 1, 1]) is True
-    assert svc.record_response("p1", [0, 1, 1]) is False  # retry
-    rows = db.query_observations(["observation_id", "response"])
-    assert {r["observation_id"]: r["response"] for r in rows} == dict(
-        zip(pairs, [0, 1, 1], strict=True)
-    )
-    assert svc.record_response("p1", [0, 0, 0]) is True  # a final vector may revise
-    assert db.get_participant("p1", ["response"])["response"] == [0, 0, 0]
-    assert db.get_version(updater.train()).n_responses == 3
-    with pytest.raises(ValueError):
-        svc.record_response("p1", [1, 1])
+    with pytest.raises(UnsupportedSubmissionError, match="not a participant-level response"):
+        svc.record_response("p1", [0, 1, 1])
+    with pytest.raises(UnsupportedSubmissionError):  # whoever the participant is
+        svc.record_response("ghost", [0, 1, 1])
+    assert db.get_participant("p1", ["response"])["response"] is None
+    assert db.count_observations() == 1
 
 
 def test_ordinary_models_reject_observations(db, storage):
@@ -539,9 +524,9 @@ def test_ordinary_models_reject_observations(db, storage):
     )
     svc, _, _ = _services(config, db, storage)
     svc.assign("p1", {"age": 1})
-    with pytest.raises(ValueError, match="does not accept independent observations"):
+    with pytest.raises(UnsupportedSubmissionError, match="independent observations"):
         svc.record_observations("p1", [("x", 1)])
-    with pytest.raises(ValueError, match="does not accept fallback"):
+    with pytest.raises(UnsupportedSubmissionError, match="does not accept fallback"):
         svc.register_uniform_fallback("p2", _uniform_fallback(("pair:1:2",), 1))
 
 
@@ -579,8 +564,7 @@ def test_schedule_resumes_from_persisted_assignments(db, storage):
     )
     svc, updater, monitor = _services(config, db, storage)
     for i in range(2):
-        _pairs(svc, f"s{i}")
-        svc.record_response(f"s{i}", [1, 1, 1])
+        svc.record_observations(f"s{i}", [(pair, 1) for pair in _pairs(svc, f"s{i}")])
     assert monitor.check_thresholds() == MonitorAction.INCREMENTAL_UPDATE
     version = updater.incremental_update()
     svc.load_model(version)
@@ -595,9 +579,9 @@ def test_schedule_resumes_from_persisted_assignments(db, storage):
     assert first + later == expected
     assert _pairs(restarted, "e0") == first[0]  # an existing assignment is returned as is
 
-    svc.record_response("e0", [1, 0, 1])
+    svc.record_observations("e0", list(zip(first[0], [1, 0, 1], strict=True)))
     assert monitor.check_thresholds() == MonitorAction.NONE  # past final_update_at
-    with pytest.raises(ValueError, match="at this stage"):
+    with pytest.raises(UnsupportedSubmissionError, match="at this stage"):
         restarted.register_uniform_fallback("late", _uniform_fallback(tuple(_PAIRS[:3]), 6))
 
 
@@ -618,6 +602,8 @@ def test_fallback_registration(db, storage):
     other = _uniform_fallback(("pair:2:3", "pair:3:4", "pair:1:3"), 6)
     with pytest.raises(AssignmentConflictError):
         svc.register_uniform_fallback("f1", other)
+    with pytest.raises(InvalidFallbackError, match="nominal probability"):
+        svc.register_uniform_fallback("f2", _batch(("pair:1:2", "pair:3:4", "pair:1:3"), 1 / 5))
     assert updater.train()  # a fallback row trains like any other
 
 
@@ -638,7 +624,7 @@ def test_fallback_with_covariates_trains(db, storage):
     config = _config(covariates={"age": NumericCovariate()})
     svc, updater, _ = _services(config, db, storage)
     svc.register_uniform_fallback("f1", _uniform_fallback(("pair:1:2", "pair:3:4", "pair:1:3"), 6))
-    svc.record_response("f1", [1, 1, 1])
+    svc.record_observations("f1", [("pair:1:2", 1), ("pair:3:4", 1), ("pair:1:3", 1)])
     model = deserialize_model(storage.load_model(updater.train()))
     assert isinstance(model, BTSetDisagreementModel) and model.wins.sum() == 3
 
@@ -653,7 +639,9 @@ def test_experiment_api_takes_observations():
     )
     pairs = decode_batch_assignment(exp.assign("p1", {}).to_label()).pair_ids
     assert exp.submit_observations("p1", {pairs[0]: 1, pairs[1]: 0}).created == 2
-    exp.submit_outcome("p1", [1, 0, 1])
+    with pytest.raises(ValueError, match="not a participant-level response"):
+        exp.submit_outcome("p1", [1, 0, 1])
+    assert exp.submit_observations("p1", {pairs[2]: 1}).created == 1
     exp.train()
     model = exp._assignment_svc.model
     assert isinstance(model, BTSetDisagreementModel) and model.wins.sum() == 3

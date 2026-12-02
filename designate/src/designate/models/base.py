@@ -355,27 +355,18 @@ class ObservationStreamModel(OutcomeModel):
     """An outcome model whose participants contribute independently keyed observations.
 
     The stored treatment defines a set of observation ids (e.g. the tasks in
-    a batch).  Each observation's outcome can be submitted on its own — and
-    revised — as it arrives, so a participant who leaves partway still
-    contributes what they answered.  A complete response is the same
-    outcomes in one payload; :meth:`expand_response` maps it onto the ids.
+    a batch).  Each observation's outcome is submitted under its id — and
+    may be revised — as it arrives, so a participant who leaves partway
+    still contributes what they answered.  Keyed observations are the only
+    outcome representation: these models take no participant-level response
+    (:meth:`validate_response` rejects one).
 
     Observation-stream models are rebuilt from the latest stored observation
     snapshot on every update (they are never folded in incrementally), so a
     revision replaces the value it revises instead of being counted twice.
     :meth:`train` receives one :class:`Observation` per stored observation,
-    with ``observation_id`` set; :meth:`iter_outcomes` also accepts complete
-    responses (``observation_id`` of ``None``), as the library and replay
-    paths supply them.
+    with ``observation_id`` set.
     """
-
-    @abstractmethod
-    def expand_response(self, treatment: str, response: Any) -> list[tuple[str, Any]]:
-        """Split a complete *response* into ``(observation_id, outcome)`` pairs.
-
-        Raises:
-            ValueError: If *response* is not a valid complete response for *treatment*.
-        """
 
     @abstractmethod
     def validate_observation(self, treatment: str, observation_id: str, response: Any) -> None:
@@ -386,18 +377,21 @@ class ObservationStreamModel(OutcomeModel):
         """
 
     def validate_response(self, treatment: str, response: Any) -> None:
-        BaseModel.validate_response(self, treatment, response)
-        self.expand_response(treatment, response)
+        msg = (
+            f"{type(self).__name__} takes independently keyed observations, "
+            "not a participant-level response"
+        )
+        raise ValueError(msg)
 
     def iter_outcomes(self, observations: Sequence[Observation]) -> Iterator[tuple[str, str, Any]]:
         """``(treatment, observation_id, outcome)`` for each observation, in order.
 
-        Complete responses are expanded with :meth:`expand_response`.
+        Raises:
+            ValueError: If an observation has no ``observation_id`` or is invalid.
         """
         for obs in observations:
             if obs.observation_id is None:
-                for observation_id, outcome in self.expand_response(obs.treatment, obs.response):
-                    yield obs.treatment, observation_id, outcome
-            else:
-                self.validate_observation(obs.treatment, obs.observation_id, obs.response)
-                yield obs.treatment, obs.observation_id, obs.response
+                msg = f"{type(self).__name__} requires observations keyed by observation_id"
+                raise ValueError(msg)
+            self.validate_observation(obs.treatment, obs.observation_id, obs.response)
+            yield obs.treatment, obs.observation_id, obs.response
