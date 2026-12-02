@@ -1,0 +1,4 @@
+# Designate is in early access: the documentation site is closed to all
+# crawlers. Remove this file (see TODO.md) when the early status is lifted.
+User-agent: *
+Disallow: /
