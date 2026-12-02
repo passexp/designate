@@ -25,7 +25,8 @@ input → 422, unknown participant → 404, a different second response or confl
 `tests/openapi_contract.json` pins the OpenAPI schema; regenerate it deliberately with
 `UPDATE_OPENAPI_CONTRACT=1 uv run pytest runner/tests/test_contract.py`. With `updates.mode: response_barrier`
 the monitor loop is off; assignments and submissions take the update lock and a
-submission makes the due update before returning.
+submission makes the due update before returning (a failed update is logged and
+retried by the next submission).
 
 ## Key Imports
 

@@ -277,8 +277,9 @@ class AssignmentService:
     def register_uniform_fallback(self, participant_id: str, treatment: str) -> DiscreteAssignment:
         """Register a batch the client drew uniformly because it could not get an assignment.
 
-        An availability contingency for pair-batch models (see
-        :meth:`PairBatchModel.uniform_fallback` for what is accepted).  The
+        An availability contingency for models that override
+        :meth:`BaseModel.uniform_fallback` (the pair-batch models; see
+        :meth:`PairBatchModel.uniform_fallback` for what they accept).  The
         row records ``"assignment_method": "browser_uniform_fallback"`` in
         ``raw_data`` (next to any covariates already stored, which are
         kept with their ``processed_data``), the uniform distribution as

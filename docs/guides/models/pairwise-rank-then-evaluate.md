@@ -43,8 +43,8 @@ updates:
 ```
 
 `challenger_count` must equal `selected_count`, and `batch_size` must equal
-`C(selected_count, 2) + selected_count`. Set `updates.final_update_at` to
-`transition_after_observations`: it makes the update that freezes the ranking happen as soon as the
+`C(selected_count, 2) + selected_count`. `updates.final_update_at` must equal
+`transition_after_observations` (the config is rejected otherwise): it makes the update that freezes the ranking happen as soon as the
 cutoff is reached, even off the regular cadence, and stops later outcomes from replacing the frozen
 version. `response_barrier` makes the switch exact: no participant is assigned by the selection
 model after the cutoff outcome is stored.

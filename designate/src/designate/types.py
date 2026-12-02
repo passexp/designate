@@ -36,7 +36,7 @@ class Observation:
             or ``None`` when it was not recorded.
         observation_id: For an :class:`~designate.models.ObservationStreamModel`,
             which of the participant's independently keyed outcomes *response*
-            is; ``None`` when *response* is the participant's complete response.
+            is; ``None`` for every other model.
     """
 
     covariates: Covariates

@@ -324,11 +324,12 @@ It is accepted only if every pair is known and the reported probabilities are
 exactly uniform: nominal `1 / n_pairs` in every slot and conditional
 `1 / (n_pairs - slot)` in slot `slot = 0, 1, …` (otherwise
 `invalid_fallback`). The participant is stored with no model version,
-`raw_data` `{"assignment_method": "browser_uniform_fallback"}` and the
+`"assignment_method": "browser_uniform_fallback"` in `raw_data` and the
 uniform distribution as `assignment_probs`.
 
 Resending the same batch is a no-op. An assignment made by the service is
-replaced only while it has no observation (its result was lost in transit);
+replaced only while it has no observation (its result was lost in transit),
+and the covariates stored with it are kept;
 otherwise, and for a different fallback batch, the request fails with
 `fallback_conflict`. Models that take no fallback, and
 `pairwise_rank_then_evaluate` after its ranking is frozen, reject it with

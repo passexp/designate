@@ -79,8 +79,8 @@ can draw its own batch uniformly without replacement over every pair and send it
 as a `fallback_assignment` on `POST /submit-observations`. The service accepts it only if the
 reported probabilities are exactly the uniform ones; see
 [Uniform fallback assignments](../../reference/rest-api.md#uniform-fallback-assignments).
-Fallback participants have no model version and record `{"assignment_method":
-"browser_uniform_fallback"}` as their raw data.
+Fallback participants have no model version and are marked with `"assignment_method":
+"browser_uniform_fallback"` in their raw data, so no covariate may be named `assignment_method`.
 
 ## Configuration
 
@@ -89,7 +89,7 @@ Fallback participants have no model version and record `{"assignment_method":
 | `batch_size` | `15` | Distinct pairs per participant (at most the number of pairs) |
 | `n_mc` | `250` | Posterior ranking pairs drawn per update |
 | `ridge_lambda` | `0.3` | Ridge penalty of the Bradley--Terry fit |
-| `exploration_floor` | `0.30` | Floor, as a multiple of the uniform probability |
+| `exploration_floor` | `0.30` | Floor, as a multiple of the uniform probability (must be positive) |
 | `initial_uniform_tasks` | `300` | Pair outcomes collected under uniform assignment |
 
 At least three items are required. The model ignores covariates (`covariates: {}` is allowed) and
