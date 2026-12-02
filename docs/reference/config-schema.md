@@ -323,7 +323,9 @@ the response to be the winning label or `"tie"`. `bt_set_disagreement` and
 participant gets a batch of pairs, and each pair's outcome is an
 independently keyed observation (see
 [BT Set-Disagreement](../guides/models/bt-set-disagreement.md)); they need at
-least three labels and reject an `outcome` block. See
+least three labels, reject an `outcome` block and reserve the covariate name
+`assignment_method`. `pairwise_rank_then_evaluate` also requires
+`updates.final_update_at` to equal its `transition_after_observations`. See
 [Choosing a Model](../guides/models/index.md) for what each model does.
 
 ```yaml
@@ -359,7 +361,9 @@ In `response_barrier` mode there is no background check. The runner stores a
 response or observation batch, checks the thresholds, and makes and loads any
 due update before the request returns, all while holding the lock that
 assignments also take. Once an outcome reaches a threshold, no later
-assignment uses the previous model version. This adds the update's latency to
+assignment uses the previous model version. If the update itself fails, the
+failure is logged, the request still succeeds and the next submission
+retries; assignments in between use the previous version. This adds the update's latency to
 that one request, and the lock is per process, so run a single runner replica
 when exact barriers matter. At startup the runner also makes any update that
 is already due (a response stored just before a restart).

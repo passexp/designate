@@ -82,6 +82,7 @@ graph and the seed from `model.seed`. Do not declare them as `Params` fields.
 | `_update(observation)` | `IncrementalModel` only: fold one observation into the state. `partial_fit` wraps it, rejects `response is None` and increments `metadata.n_training_samples`. |
 | `train(observations)` | `OutcomeModel` only: reset to the prior and learn from the given observations. |
 | `absorb(observations)` | `AssignmentTimeModel` only: advance the state by recorded assignments, in order, as if they had been made live, and add `len(observations)` to `metadata.n_training_samples`. The inherited `replay(observations)` is `_reset()`, fresh metadata, then `absorb`. |
+| `validate_response(treatment, response)` | Raise `ValueError` unless `response` is a valid outcome for `treatment`; called before a response is stored. Default: any non-null value; `OutcomeModel` requires a finite number; `ObservationStreamModel` rejects every response. |
 | `assignment_labels() → list[str]` | Every key `compute_treatment_probs` can return. Default: `treatment_labels`. Override it when assignments are not single arms (Double Thompson Sampling returns every `"A,B"` pair); the replay engine uses it for its probability columns. |
 | `_get_state() → dict` / `_set_state(state)` | Learned state as JSON-compatible data, and its inverse. The defaults store nothing, which is correct only for models whose whole state is rebuilt by `_reset`. |
 
@@ -151,6 +152,24 @@ passes each participant's zero-based position among the participants
 already assigned by the loaded model version, counted from the database, so
 the schedule survives restarts. `pairwise_rank_then_evaluate` uses this for
 its evaluation stage.
+
+### Client-drawn fallback assignments
+
+A model can let a client that could not reach the service draw its own
+treatment uniformly and register it with its first outcomes (the
+`fallback_assignment` of
+[`POST /submit-observations`](../reference/rest-api.md#uniform-fallback-assignments)).
+By default no model accepts one. To accept them, override:
+
+| Member | Contract |
+|--------|----------|
+| `uniform_fallback(treatment) → str` | Raise `ValueError` unless `treatment` is a valid uniform draw; return its canonical encoding, which is stored. |
+| `allows_uniform_fallback` (property) | Whether a new fallback may be registered now (default `False`). |
+| `canonical_treatment(treatment) → str` | A stored treatment in the encoding `uniform_fallback` returns, for comparing a retry with the stored row. Default: unchanged. |
+| `uniform_probs() → dict[str, float]` | The distribution logged as `assignment_probs`. Default: uniform over `assignment_labels()`. |
+
+A config whose model overrides `uniform_fallback` may not have a covariate
+named `assignment_method`: that key marks fallback rows in `raw_data`.
 
 ## Example: Epsilon-Greedy Running Means
 

@@ -59,24 +59,25 @@ These hold in every backend:
 
 ### `participants`
 
-One row per participant, written by `AssignmentService.assign` and updated by
-`record_response`.
+One row per participant, written by `AssignmentService.assign` (or
+`register_uniform_fallback`) and updated by `record_response`.
 
 | Column | SQLite | PostgreSQL / Dolt | Content |
 |--------|--------|-------------------|---------|
 | `participant_id` | `TEXT PRIMARY KEY` | `TEXT PRIMARY KEY` | Participant identifier |
-| `raw_data` | `TEXT` | `TEXT` | Covariates as submitted (JSON) |
+| `raw_data` | `TEXT` | `TEXT` | Covariates as submitted (JSON); a uniform fallback registration adds `"assignment_method": "browser_uniform_fallback"` |
 | `processed_data` | `TEXT` | `TEXT` | Model input as a feature-name → value object (JSON) |
 | `treatment` | `TEXT` | `TEXT` | Assignment label |
 | `assignment_probs` | `TEXT` | `TEXT` | The model's probabilities at assignment, keyed by label (JSON) |
-| `model_version` | `TEXT` | `TEXT` | Version that made the assignment |
-| `response` | `TEXT` | `TEXT` | Response (JSON), `NULL` until recorded |
+| `model_version` | `TEXT` | `TEXT` | Version that made the assignment; `NULL` for a uniform fallback registration |
+| `response` | `TEXT` | `TEXT` | Response (JSON), `NULL` until recorded (always `NULL` for an observation-stream model) |
 | `created_at` | `INTEGER NOT NULL` | `BIGINT NOT NULL` | Insert time, µs |
 | `response_time` | `INTEGER` | `BIGINT` | Time the response was recorded, µs |
 | `trained_version` | `TEXT` | `TEXT` | First version that learned from the response |
 
 Indexes: `idx_participants_created_at` (`created_at`),
-`idx_participants_trained` (`trained_version`).
+`idx_participants_trained` (`trained_version`),
+`idx_participants_model_version` (`model_version`).
 
 ### `observations`
 
@@ -350,9 +351,29 @@ Source files:
 - `assign(participant_id, covariates)` — encodes the covariates (raising
   `ValueError` before taking the lock), then under the lock: returns the
   stored treatment if the participant already has one; otherwise updates the
-  preprocessor, calls `model.assign_treatment`, and upserts `raw_data`,
+  preprocessor, calls `model.assign(features, key=participant_id)` (with
+  `assignment_index=db.count_assigned(version)` for a
+  `uses_assignment_index` model), and upserts `raw_data`,
   `processed_data`, `treatment`, `model_version` and (when the model set
   `last_assignment_probs`) `assignment_probs`.
+- `record_response(participant_id, response)` — validates the response
+  against the model and the config's `outcome` block and stores it once.
+  Returns `False` for a retry of the stored response; raises
+  `ResponseAlreadyRecordedError` for a different one and
+  `UnsupportedSubmissionError` for an `ObservationStreamModel`.
+- `record_observations(participant_id, [(observation_id, response), …])` —
+  for an `ObservationStreamModel` only (`UnsupportedSubmissionError`
+  otherwise): validates every pair against the participant's stored
+  treatment, then calls `upsert_observations`.
+- `register_uniform_fallback(participant_id, treatment)` — stores a batch the
+  client drew itself, if the model overrides `uniform_fallback` and
+  `allows_uniform_fallback` is true (`UnsupportedSubmissionError` otherwise,
+  `InvalidFallbackError` for a batch that is not a uniform draw). The row gets
+  the `assignment_method` marker in `raw_data`, the uniform distribution as
+  `assignment_probs` and no model version. It replaces a service assignment
+  only while that has no response or observation, keeping the stored
+  covariates and `processed_data`; any other existing assignment raises
+  `AssignmentConflictError`.
 - `predict(covariates)` — `compute_treatment_probs` on
   `preprocessor.transform(...)`; no state changes, nothing written.
 - `preprocessor_state()`, `save_preprocessor()`, `model_version`,
@@ -363,8 +384,9 @@ Source files:
 `ModelUpdateService(config, db, storage)` creates versions. Every version is
 committed the same way: the blob is written to storage, then
 `insert_version` records the row and stamps `trained_version` on the
-participants whose responses it used for the first time, in one transaction.
-The row is the commit point.
+participants (for an observation-stream model, the observations) whose
+responses it used for the first time, in one transaction. The row is the
+commit point.
 
 Version strings are `v` + the UTC creation time as `%Y%m%dT%H%M%S%f`
 (`v20260929T120000123456`).
@@ -377,7 +399,9 @@ Version strings are `v` + the UTC creation time as `%Y%m%dT%H%M%S%f`
   every assigned participant; `OutcomeModel.train` receives every responded
   participant (`RuntimeError` if there are none). Rows are ordered by
   `created_at`. Records kind `full`; `n_responses` is the number of responded
-  rows used.
+  rows used. An `ObservationStreamModel` is instead trained on every row of
+  `observations`, in `recorded_at` order, and `n_responses` counts those
+  rows.
 - `incremental_update(preprocessor=None)` — loads the latest version. A
   `StaticModel` keeps it (the current version is returned); a model that is
   not an `IncrementalModel` is rebuilt with `train`. Otherwise every responded
@@ -390,6 +414,9 @@ Errors propagate to the caller; nothing falls back silently.
 Observations are built from stored rows: `covariates` from `processed_data`
 via the current feature names, `treatment`, `response`, and `propensity` =
 `assignment_probs[treatment]` when that is a number in `(0, 1]`, else `None`.
+An observation-stream `Observation` also has its `observation_id` and no
+propensity. An empty `processed_data` (a uniform fallback registration made
+without covariates) gives a vector of NaN.
 
 ### MonitorService
 
@@ -451,7 +478,9 @@ runner package.
 - **Start** — `ensure_initial_model` with the fresh preprocessor's state,
   `load_model()`, then two background tasks.
 - **Thread pool** — assignments, threshold checks, updates and model loads run
-  in a `ThreadPoolExecutor(max_workers)`.
+  in a `ThreadPoolExecutor(max_workers)`. Response and observation
+  submissions run in asyncio's default thread pool instead, except in
+  `response_barrier` mode.
 - **Monitor loop** — every `monitor_poll_interval` seconds, runs
   `check_thresholds` and then `train` or `incremental_update`.
 - **Refresh loop** — every `model_refresh_interval` seconds, reads
@@ -463,8 +492,10 @@ runner package.
   this lock, except in `updates.mode: response_barrier`: there the monitor
   loop is not started, and assignments, response and observation
   submissions all take the lock; a submission checks the thresholds and
-  makes and loads the due update before releasing it. Startup also makes an
-  update that is already due.
+  makes and loads the due update before releasing it. If that update fails,
+  the failure is logged, the submission still succeeds (it is already
+  stored) and the next submission retries. Startup also makes an update that
+  is already due.
 - **Background assignments** — `submit_in_background` keeps one task per
   participant until it finishes; a second submission returns `False`, and
   `submit_and_assign` for a pending participant awaits the same task. Waiters
