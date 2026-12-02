@@ -26,12 +26,10 @@ from pydantic import Field
 
 from designate.types import Covariates, DiscreteAssignment, Observation
 
+from .base import UNIFORM_FALLBACK as UNIFORM_FALLBACK
 from .base import ModelMetadata, ModelParams, ObservationStreamModel
 
 BATCH_SCHEMA = "designate.bt_set_disagreement.batch.v1"
-
-#: ``raw_data`` marker on participants registered by :meth:`PairBatchModel.uniform_fallback`.
-UNIFORM_FALLBACK = "browser_uniform_fallback"
 
 
 @dataclass(frozen=True, slots=True)
@@ -270,9 +268,11 @@ class PairBatchModel(ObservationStreamModel):
                 raise ValueError(msg)
         return encode_batch_assignment(batch)
 
-    def uniform_probs(self) -> dict[str, float]:
-        """The uniform distribution over pairs (logged for a fallback assignment)."""
-        return dict.fromkeys(self.pair_ids, 1 / len(self.pair_ids))
+    def canonical_treatment(self, treatment: str) -> str:
+        try:
+            return encode_batch_assignment(decode_batch_assignment(treatment))
+        except ValueError:
+            return treatment
 
     # ── Helpers ──────────────────────────────────────────────────────
 
@@ -319,7 +319,7 @@ class BTSetDisagreementParams(PairBatchParams):
 
     n_mc: int = Field(default=250, ge=1)
     ridge_lambda: float = Field(default=0.3, gt=0, allow_inf_nan=False)
-    exploration_floor: float = Field(default=0.30, ge=0, allow_inf_nan=False)
+    exploration_floor: float = Field(default=0.30, gt=0, allow_inf_nan=False)
     initial_uniform_tasks: int = Field(default=300, ge=0)
 
 

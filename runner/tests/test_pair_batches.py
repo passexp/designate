@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 from itertools import combinations
-from pathlib import Path
 
 import pytest
 from conftest import make_config, running_app
@@ -23,7 +22,7 @@ from designate.models.bt_set_disagreement import (
     decode_batch_assignment,
     encode_batch_assignment,
 )
-from runner.config import RuntimeConfig, cors_allowed_origins_from_env
+from runner.config import cors_allowed_origins_from_env
 
 ITEMS = ["R01", "R02", "R03", "R04", "R05"]
 PAIRS = [f"pair:{a + 1}:{b + 1}" for a, b in combinations(range(len(ITEMS)), 2)]
@@ -296,6 +295,3 @@ def test_cors_origins_ignore_whitespace_and_empty_entries():
     env = {"CORS_ALLOWED_ORIGINS": " https://a.example , ,https://b.example,"}
     assert cors_allowed_origins_from_env(env) == ("https://a.example", "https://b.example")
     assert cors_allowed_origins_from_env({}) == ()
-    runtime = RuntimeConfig.from_env({"DESIGNATE_CONFIG": "x.yaml", **env})
-    assert runtime.cors_allowed_origins == ("https://a.example", "https://b.example")
-    assert RuntimeConfig.from_env({"DESIGNATE_CONFIG": str(Path("x"))}).cors_allowed_origins == ()

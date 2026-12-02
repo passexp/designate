@@ -47,6 +47,7 @@ _DDL = (
     )""",
     "CREATE INDEX IF NOT EXISTS idx_participants_created_at ON participants(created_at)",
     "CREATE INDEX IF NOT EXISTS idx_participants_trained ON participants(trained_version)",
+    "CREATE INDEX IF NOT EXISTS idx_participants_model_version ON participants(model_version)",
     "CREATE INDEX IF NOT EXISTS idx_model_versions_time ON model_versions(version_time)",
     "CREATE INDEX IF NOT EXISTS idx_observations_recorded_at ON observations(recorded_at)",
     "CREATE INDEX IF NOT EXISTS idx_observations_trained ON observations(trained_version)",
