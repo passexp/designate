@@ -94,3 +94,8 @@ Fallback participants have no model version and are marked with `"assignment_met
 
 At least three items are required. The model ignores covariates (`covariates: {}` is allowed) and
 defines its own response format, so the config must not have an `outcome` block.
+
+## See also
+
+- [Ranking with Paired Comparisons](../../examples/pair-batch-ranking.ipynb) — Example notebook: a
+  simulated study from the first batch to the held-out estimates
