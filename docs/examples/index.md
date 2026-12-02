@@ -23,6 +23,10 @@ here, or download the `.ipynb` from GitHub and run it yourself.
   Thompson Sampling to learn per-arm outcome models.
 - [Adversarial Bandits](tsallis-inf-assignment.ipynb) — For when outcomes may
   drift over time. Uses Tsallis-INF, which makes no stationarity assumptions.
+- [Ranking with Paired Comparisons](pair-batch-ranking.ipynb) — For when
+  participants compare pairs of items and the goal is to find the best few.
+  Uses Pairwise Rank Then Evaluate: an adaptive Bradley–Terry selection stage
+  (BT Set-Disagreement), then a balanced evaluation of the selected items.
 
 ## Advanced
 

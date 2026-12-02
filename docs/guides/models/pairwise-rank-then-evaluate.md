@@ -55,3 +55,8 @@ probability `1`, crossing pairs `1 / selected_count`, and every conditional prob
 given the participant's scheduled slot, so held-out analyses can use the prespecified balanced design
 directly. A [uniform fallback](bt-set-disagreement.md#uniform-fallback) is accepted only during
 selection.
+
+## See also
+
+- [Ranking with Paired Comparisons](../../examples/pair-batch-ranking.ipynb) — Example notebook: both
+  stages on simulated data, with the balanced schedule and an exact replication

@@ -13,6 +13,7 @@ nav:
       - Covariate-Balanced Assignment: examples/bwd-assignment.ipynb
       - Contextual Bandits: examples/linear-ts-assignment.ipynb
       - Adversarial Bandits: examples/tsallis-inf-assignment.ipynb
+      - Ranking with Paired Comparisons: examples/pair-batch-ranking.ipynb
       - Services & Backends: examples/power-user.ipynb
   - Guides:
       - Assignment Models:
