@@ -10,7 +10,7 @@ value sent by the client in that header, or a generated 16-character id.
 | POST | [`/submit-covariates`](#post-submit-covariates) | `202` | Start an assignment in the background |
 | GET | [`/assign-treatment/{participant_id}`](#get-assign-treatmentparticipant_id) | `200` | Wait for a background assignment, then return the treatment |
 | GET | [`/get-treatment/{participant_id}`](#get-get-treatmentparticipant_id) | `200` | Look up a stored treatment |
-| POST | [`/submit-response`](#post-submit-response) | `204` | Record a participant's response |
+| POST | [`/submit-response`](#post-submit-response) | `204` | Record a participant's response, once |
 | POST | [`/submit-observations`](#post-submit-observations) | `200` | Record independently keyed outcomes (observation-stream models) |
 | POST | [`/train`](#post-train) | `200` | Rebuild the model from all data and switch to it |
 | GET | [`/health`](#get-health) | `200` | Readiness check |
@@ -19,19 +19,34 @@ value sent by the client in that header, or a generated 16-character id.
 
 ## Errors
 
-Errors raised by the endpoints have the body `{"detail": "<message>"}`.
-Requests whose body or query does not match the declared schema (a missing
-field, a wrong type, `timeout` out of range) get FastAPI's standard `422`
-body, where `detail` is a list of validation errors.
+Every error the endpoints return has the body
 
-| Status | Meaning |
-|--------|---------|
-| `404` | The participant has no treatment |
-| `408` | A background assignment is still running after `timeout` seconds |
-| `409` | A different response was already recorded for the participant, or a fallback assignment conflicts with the stored one |
-| `422` | Invalid covariates, responses or observations, or a request that does not match the schema |
-| `400` | `POST /train` has nothing to train on |
-| `503` | No model is loaded, or the service is not initialized; `/health` when not ready |
+```json
+{"detail": "Participant 'user-001' already has a response", "code": "response_conflict"}
+```
+
+`code` is stable and is what a client should branch on; `detail` is a message
+for people and may change. Each code has one HTTP status, and each endpoint
+declares the codes it can return in the OpenAPI schema (`/openapi.json`,
+browsable at `/docs`), which is the authoritative contract.
+
+| Code | Status | Meaning |
+|------|--------|---------|
+| `invalid_request` | `422` | The body, path or query does not match the endpoint's schema (a missing field, a wrong type, an unknown field in a `fallback_assignment`, `timeout` out of range). `detail` is FastAPI's list of validation errors |
+| `invalid_covariates` | `422` | A covariate is missing or invalid for the config |
+| `invalid_response` | `422` | A response is `null` or not valid for the model or the config's `outcome` block |
+| `invalid_observation` | `422` | An observation id is repeated or not in the participant's assignment, or an outcome is invalid |
+| `invalid_fallback` | `422` | A fallback assignment is not a valid uniform draw for the model |
+| `unsupported_for_model` | `422` | The experiment's model does not take this kind of submission: a response for an observation-stream model, observations for any other model, or a fallback the model (or its current stage) does not accept |
+| `participant_not_assigned` | `404` | The participant has no treatment |
+| `response_conflict` | `409` | A different response is already recorded for the participant; the first one is kept |
+| `fallback_conflict` | `409` | A fallback assignment conflicts with the participant's stored assignment |
+| `assignment_pending` | `408` | A background assignment is still running after `timeout` seconds |
+| `training_failed` | `400` | `POST /train` has nothing to train on |
+| `service_unavailable` | `503` | No model is loaded, or the service is not initialized; `/health` when not ready |
+
+An unexpected failure (for example a database error) is a `500` without a
+code.
 
 ## The treatment object
 
@@ -179,60 +194,32 @@ own UTC clock; the request cannot set it.
 | Field | Type | Description |
 |-------|------|-------------|
 | `participant_id` | string | A participant that has a treatment |
-| `response` | any JSON value except `null` | The outcome, stored as JSON. Numeric for most models; the winning arm label or `"tie"` for `double_thompson_sampling`; the aligned vector of pair outcomes (e.g. `[1, 0, 1]`) for `bt_set_disagreement` and `pairwise_rank_then_evaluate` |
-| `fallback_assignment` | object, optional | A [uniform fallback](#uniform-fallback-assignments) to register before the response |
+| `response` | any JSON value except `null` | The outcome, stored as JSON. Numeric for most models; the winning arm label or `"tie"` for `double_thompson_sampling` |
 
 **Response:** `204 No Content`.
 
-Resubmitting the stored response is a no-op (`204`, and `response_time` is
-unchanged), so a client can retry safely. For an observation-stream model the
-complete response is split into its observations and stored as with
-[`POST /submit-observations`](#post-submit-observations); a different vector
-revises them and replaces the stored complete response.
+A response is written once. Resubmitting the stored response is a no-op
+(`204`, and `response_time` is unchanged), so a client can retry safely; a
+different one is refused and the first is kept.
 
-| Status | Condition |
-|--------|-----------|
-| `404` | The participant does not exist or has no treatment |
-| `409` | A different response is already recorded for the participant (the first one is kept), or `fallback_assignment` conflicts with the stored assignment |
-| `422` | `response` or `participant_id` is missing; `response` is `null`; or it is not valid for the model (a finite number for outcome models, one of the pair or `"tie"` for `double_thompson_sampling`, a vector of `0`/`1` with one entry per assigned pair for the pair-batch models) or the config's [`outcome`](config-schema.md#outcome) block; or `fallback_assignment` is invalid |
+The observation-stream models (`bt_set_disagreement`,
+`pairwise_rank_then_evaluate`) take no participant-level response: every
+outcome, a full batch included, goes to
+[`POST /submit-observations`](#post-submit-observations), and this endpoint
+answers `422` `unsupported_for_model`.
+
+| Status | Code | Condition |
+|--------|------|-----------|
+| `404` | `participant_not_assigned` | The participant does not exist or has no treatment |
+| `409` | `response_conflict` | A different response is already recorded for the participant |
+| `422` | `invalid_request` | `response` or `participant_id` is missing |
+| `422` | `invalid_response` | `response` is `null`, or not valid for the model (a finite number for outcome models, one of the pair or `"tie"` for `double_thompson_sampling`) or the config's [`outcome`](config-schema.md#outcome) block |
+| `422` | `unsupported_for_model` | The model is an observation-stream model |
 
 Recording a response does not update the model in `polling` mode; see
 [`updates`](config-schema.md#updates) for when updates run. In
 `response_barrier` mode the update that the response makes due is made and
 loaded before the request returns.
-
-### Uniform fallback assignments
-
-A client of a pair-batch model (`bt_set_disagreement`, or
-`pairwise_rank_then_evaluate` during selection) that could not obtain an
-assignment may draw its own batch: `batch_size` distinct pairs, uniformly
-without replacement over all pairs. It sends the batch with the outcomes, on
-`POST /submit-response` or `POST /submit-observations`:
-
-```json
-{
-  "participant_id": "user-002",
-  "response": [1, 0, 1],
-  "fallback_assignment": {
-    "method": "browser_uniform_fallback",
-    "treatment": "{\"conditional_probabilities\":[0.0667,0.0714,0.0769],\"nominal_probabilities\":[0.0667,0.0667,0.0667],\"pair_ids\":[\"pair:1:2\",\"pair:3:5\",\"pair:2:6\"],\"schema\":\"designate.bt_set_disagreement.batch.v1\"}"
-  }
-}
-```
-
-The server registers the batch before it validates the outcomes against it.
-It is accepted only if every pair is known and the reported probabilities are
-exactly uniform: nominal `1 / n_pairs` in every slot and conditional
-`1 / (n_pairs - slot)` in slot `slot = 0, 1, …`. The participant is stored
-with no model version, `raw_data` `{"assignment_method":
-"browser_uniform_fallback"}` and the uniform distribution as
-`assignment_probs`.
-
-Resending the same batch is a no-op. An assignment made by the service is
-replaced only while it has no response or observation (its result was lost in
-transit); otherwise, and for a different fallback batch, the request fails
-with `409`. Models that take no fallback, and `pairwise_rank_then_evaluate`
-after its ranking is frozen, reject it with `422`.
 
 ---
 
@@ -280,11 +267,72 @@ again.
 }
 ```
 
-| Status | Condition |
-|--------|-----------|
-| `404` | The participant does not exist or has no treatment |
-| `409` | `fallback_assignment` conflicts with the stored assignment |
-| `422` | The model does not take observations; an id is repeated or not in the assignment; an outcome is invalid; or `fallback_assignment` is invalid |
+| Status | Code | Condition |
+|--------|------|-----------|
+| `404` | `participant_not_assigned` | The participant does not exist or has no treatment |
+| `409` | `fallback_conflict` | `fallback_assignment` conflicts with the stored assignment |
+| `422` | `invalid_request` | A field is missing, `observations` is empty, or `fallback_assignment` is malformed |
+| `422` | `invalid_observation` | An id is repeated or not in the assignment, or an outcome is invalid |
+| `422` | `invalid_fallback` | `fallback_assignment` is not a valid uniform draw |
+| `422` | `unsupported_for_model` | The model does not take observations, or does not accept a fallback (now) |
+
+In `response_barrier` mode the update that the observations make due is made
+and loaded before the request returns (see [`updates`](config-schema.md#updates)).
+
+### Uniform fallback assignments
+
+A client of a pair-batch model (`bt_set_disagreement`, or
+`pairwise_rank_then_evaluate` during selection) that could not obtain an
+assignment may draw its own batch: `batch_size` distinct pairs, uniformly
+without replacement over all pairs. It sends the batch with the outcomes:
+
+```json
+{
+  "participant_id": "user-002",
+  "observations": [
+    {"observation_id": "pair:1:2", "response": 1},
+    {"observation_id": "pair:3:5", "response": 0}
+  ],
+  "fallback_assignment": {
+    "method": "browser_uniform_fallback",
+    "treatment": {
+      "schema": "designate.bt_set_disagreement.batch.v1",
+      "pair_ids": ["pair:1:2", "pair:3:5", "pair:2:6"],
+      "nominal_probabilities": [0.0667, 0.0667, 0.0667],
+      "conditional_probabilities": [0.0667, 0.0714, 0.0769]
+    }
+  }
+}
+```
+
+(The probabilities are rounded here; send them at full precision.)
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `method` | `"browser_uniform_fallback"` | The only fallback method |
+| `treatment.schema` | `"designate.bt_set_disagreement.batch.v1"` | The batch format |
+| `treatment.pair_ids` | list of strings, at least one | The pairs, in display order |
+| `treatment.nominal_probabilities` | list of numbers | Aligned with `pair_ids` |
+| `treatment.conditional_probabilities` | list of numbers | Aligned with `pair_ids` |
+
+`treatment` is the same object that `/assign` returns JSON-encoded in its
+`treatment` string. Unknown fields, a different `schema` and vectors that are
+not aligned are `invalid_request`.
+
+The server registers the batch before it validates the outcomes against it.
+It is accepted only if every pair is known and the reported probabilities are
+exactly uniform: nominal `1 / n_pairs` in every slot and conditional
+`1 / (n_pairs - slot)` in slot `slot = 0, 1, …` (otherwise
+`invalid_fallback`). The participant is stored with no model version,
+`raw_data` `{"assignment_method": "browser_uniform_fallback"}` and the
+uniform distribution as `assignment_probs`.
+
+Resending the same batch is a no-op. An assignment made by the service is
+replaced only while it has no observation (its result was lost in transit);
+otherwise, and for a different fallback batch, the request fails with
+`fallback_conflict`. Models that take no fallback, and
+`pairwise_rank_then_evaluate` after its ranking is frozen, reject it with
+`unsupported_for_model`.
 
 ---
 
@@ -341,7 +389,8 @@ Otherwise the status is `503 Service Unavailable` and the same object, with
 
 ```json
 {
-  "detail": {"status": "degraded", "model_version": null, "database": true, "ready": false}
+  "detail": {"status": "degraded", "model_version": null, "database": true, "ready": false},
+  "code": "service_unavailable"
 }
 ```
 

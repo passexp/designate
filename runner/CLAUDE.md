@@ -14,12 +14,16 @@ the preprocessor state.
 
 Endpoints: `POST /assign`, `POST /submit-covariates` (202),
 `GET /assign-treatment/{id}`, `GET /get-treatment/{id}`,
-`POST /submit-response` (204; server stamps `response_time`; identical retries are
-no-ops), `POST /submit-observations` (observation-stream models), `POST /train`,
-`GET /health` (503 unless the DB answers and a model is loaded), `GET /schema`,
-`GET /metrics`. Invalid covariates → 422, unknown participant → 404, a different
-second response or conflicting `fallback_assignment` → 409, no model → 503,
-background assignment still running → 408. With `updates.mode: response_barrier`
+`POST /submit-response` (204; write-once; server stamps `response_time`; identical
+retries are no-ops; 422 for observation-stream models), `POST /submit-observations`
+(observation-stream models only; keyed upsert; optional typed `fallback_assignment`),
+`POST /train`, `GET /health` (503 unless the DB answers and a model is loaded),
+`GET /schema`, `GET /metrics`. Every error is `{"detail", "code"}` with a stable
+`ErrorCode` (`runner/errors.py`; one status per code, declared per route). Invalid
+input → 422, unknown participant → 404, a different second response or conflicting
+`fallback_assignment` → 409, no model → 503, background assignment still running → 408.
+`tests/openapi_contract.json` pins the OpenAPI schema; regenerate it deliberately with
+`UPDATE_OPENAPI_CONTRACT=1 uv run pytest runner/tests/test_contract.py`. With `updates.mode: response_barrier`
 the monitor loop is off; assignments and submissions take the update lock and a
 submission makes the due update before returning.
 
@@ -36,6 +40,7 @@ from runner.middleware import RequestLoggingMiddleware  # X-Request-ID + request
 ## Key Paths
 
 - `src/runner/main.py` — app, lifespan, request/response schemas, endpoints
+- `src/runner/errors.py` — `ErrorCode`, `ErrorResponse`, `ApiError`, `error_responses`
 - `src/runner/config.py` — `RuntimeConfig`
 - `src/runner/orchestration.py` — `AsyncOrchestrator` (thread pool, `asyncio.Lock` around updates, background assignments)
 - `src/runner/metrics.py` — `Metrics`

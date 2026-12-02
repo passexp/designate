@@ -82,8 +82,8 @@ Indexes: `idx_participants_created_at` (`created_at`),
 
 Independently keyed outcomes of an `ObservationStreamModel` (for the
 pair-batch models, one row per answered pair), written by
-`AssignmentService.record_observations` and by `record_response` for those
-models.
+`AssignmentService.record_observations`. These models have no
+participant-level response: `participants.response` stays `NULL`.
 
 | Column | SQLite | PostgreSQL / Dolt | Content |
 |--------|--------|-------------------|---------|
@@ -120,7 +120,6 @@ Index: `idx_model_versions_time` (`version_time`). Rows are read back as
 | `query_participants(fields, where=(), order_by=None)` | Rows matching every `Predicate`, decoded; `order_by` adds `participant_id` as a tie-breaker |
 | `count_participants(where=())` | Row count matching every `Predicate` |
 | `record_response(pid, response)` | Sets `response` and `response_time = now()` only if the participant has a treatment and no response; returns the time. `KeyError` if absent or unassigned, `ResponseAlreadyRecordedError` if a response exists, `ValueError` for `None` |
-| `replace_response(pid, response)` | Overwrites `response` (setting `response_time` only if unset) for an assigned participant; used for observation-stream models, whose complete response may be revised. `KeyError` if absent or unassigned |
 | `count_assigned(version)` | Participants with a treatment whose `model_version` is `version` (the schedule position for `uses_assignment_index` models) |
 | `upsert_observations(pid, [(observation_id, response), …])` | In one transaction: inserts new keys stamped `recorded_at = now()`, leaves identical values alone and replaces changed ones (keeping `recorded_at` and `trained_version`); returns `ObservationWrite(created, updated, unchanged)` |
 | `query_observations(fields, untrained=False)` | Observations joined to their participant (`fields` may include `processed_data`, `treatment`, `assignment_probs`), ordered by `recorded_at`, `participant_id`, `observation_id` |

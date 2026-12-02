@@ -234,7 +234,8 @@ class Experiment:
         Raises:
             KeyError: If the participant has not been assigned.
             ValueError: If the outcome is invalid for the model or the
-                ``outcome`` config.
+                ``outcome`` config, or the model is an observation-stream
+                model (use :meth:`submit_observations`).
             ResponseAlreadyRecordedError: If a different outcome was already recorded.
         """
         self._assignment_svc.record_response(participant_id, outcome)

@@ -255,26 +255,15 @@ class AsyncOrchestrator:
         """Currently loaded model version."""
         return self._assignment.model_version
 
-    async def record_response(
-        self, participant_id: str, response: Any, fallback_treatment: str | None = None
-    ) -> bool:
+    async def record_response(self, participant_id: str, response: Any) -> bool:
         """Validate and store a response; ``False`` for a retry of the stored one.
 
-        *fallback_treatment* first registers a client-drawn uniform batch
-        (:meth:`AssignmentService.register_uniform_fallback`).  In
-        response-barrier mode the due update, if any, is made and loaded
+        In response-barrier mode the due update, if any, is made and loaded
         before this returns — also after a retry, which may be recovering
         from an interruption between storing a response and updating.
         """
         loop = asyncio.get_running_loop()
         async with self._gate():
-            if fallback_treatment is not None:
-                await loop.run_in_executor(
-                    self._pool,
-                    self._assignment.register_uniform_fallback,
-                    participant_id,
-                    fallback_treatment,
-                )
             recorded = await loop.run_in_executor(
                 self._pool, self._assignment.record_response, participant_id, response
             )
@@ -288,7 +277,11 @@ class AsyncOrchestrator:
         observations: list[tuple[str, Any]],
         fallback_treatment: str | None = None,
     ) -> ObservationWrite:
-        """Validate and store independently keyed observations (see :meth:`record_response`)."""
+        """Validate and store independently keyed observations (see :meth:`record_response`).
+
+        *fallback_treatment* first registers a client-drawn uniform batch
+        (:meth:`AssignmentService.register_uniform_fallback`).
+        """
         loop = asyncio.get_running_loop()
         async with self._gate():
             if fallback_treatment is not None:

@@ -11,9 +11,9 @@ Granular tasks for this project. Schema:
 
 ## Replay observation-stream models from their stored observations
 
-`analysis/src/analysis/replay.py` rebuilds versions from participants' complete responses, so for
-`bt_set_disagreement` and `pairwise_rank_then_evaluate` it ignores outcomes submitted one at a time
-through `POST /submit-observations` (the `observations` table) and their `recorded_at` order. Load
+`analysis/src/analysis/replay.py` rebuilds versions from `participants.response`, which
+`bt_set_disagreement` and `pairwise_rank_then_evaluate` never set: their outcomes exist only in the
+`observations` table (`POST /submit-observations`), so replay cannot rebuild these models at all. Load
 the observations (`DatabaseBackend.query_observations`) into `ParticipantData` and rebuild
 `ObservationStreamModel` versions from them, as `ModelUpdateService._train_observations` does.
 Replay must also pass the per-version assignment index to `uses_assignment_index` models

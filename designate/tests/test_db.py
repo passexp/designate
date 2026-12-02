@@ -340,16 +340,6 @@ def test_version_stamps_untrained_observations_once(db):
     assert db.count_observations(untrained=True) == 0
 
 
-def test_replace_response_overwrites_and_keeps_the_first_time(db):
-    _assign(db, "p1")
-    t = db.record_response("p1", [1, 0])
-    db.replace_response("p1", [0, 0])
-    row = db.get_participant("p1", ["response", "response_time"])
-    assert row == {"response": [0, 0], "response_time": t}
-    with pytest.raises(KeyError):
-        db.replace_response("ghost", [1])
-
-
 def test_count_assigned_by_version(db):
     db.upsert_participant("a", {"treatment": "A", "model_version": "v1"})
     db.upsert_participant("b", {"treatment": "B", "model_version": "v1"})
