@@ -8,7 +8,7 @@ sorted by assignment time.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field, fields
 from datetime import datetime
 from typing import Any
 
@@ -24,6 +24,26 @@ from designate.storage.filesystem import FilesystemStorage
 logger = logging.getLogger(__name__)
 
 
+@dataclass(frozen=True)
+class ObservationRecord:
+    """One independently keyed outcome of an observation-stream model.
+
+    Attributes:
+        participant_id: The participant the outcome belongs to.
+        observation_id: Its key within the participant's treatment (for the
+            pair-batch models, the pair id).
+        response: The latest stored value.
+        recorded_at: When the key was first stored (a revision keeps it).
+        trained_version: The first model version that learned from it.
+    """
+
+    participant_id: str
+    observation_id: str
+    response: Any
+    recorded_at: datetime | None
+    trained_version: str | None
+
+
 @dataclass
 class ParticipantData:
     """Structured participant data from a designate experiment.
@@ -36,6 +56,10 @@ class ParticipantData:
 
     Additional database columns can be included via the ``extra`` dict when
     loading with ``load_participants(db, extra_columns=[...])``.
+
+    For an observation-stream model (``bt_set_disagreement``,
+    ``pairwise_rank_then_evaluate``) the outcomes are in ``observations``,
+    in the order they were first recorded, and ``responses`` is all ``None``.
     """
 
     participant_id: list[str]
@@ -50,6 +74,8 @@ class ParticipantData:
     trained_version: list[str | None]
     extra: dict[str, list[Any]]
     """Additional columns keyed by column name.  Empty by default."""
+    observations: list[ObservationRecord] = field(default_factory=list)
+    """Independently keyed outcomes, in first-recorded order.  Empty for most models."""
 
     def __len__(self) -> int:
         return len(self.covariates)
@@ -74,11 +100,26 @@ class ParticipantData:
             df[col] = values
         return df
 
+    def observations_to_dataframe(self) -> pd.DataFrame:
+        """The observations as a DataFrame, one row per ``(participant_id, observation_id)``."""
+        columns = [f.name for f in fields(ObservationRecord)]
+        return pd.DataFrame(
+            [[getattr(o, c) for c in columns] for o in self.observations], columns=columns
+        )
+
     @classmethod
     def from_rows(
-        cls, rows: list[dict[str, Any]], extra_columns: list[str] | None = None
+        cls,
+        rows: list[dict[str, Any]],
+        extra_columns: list[str] | None = None,
+        observations: list[dict[str, Any]] | None = None,
     ) -> ParticipantData:
-        """Build from database rows containing :data:`BASE_COLUMNS` (plus *extra_columns*)."""
+        """Build from database rows containing :data:`BASE_COLUMNS` (plus *extra_columns*).
+
+        *observations* are rows of :data:`OBSERVATION_COLUMNS`; those of
+        participants not in *rows* are dropped.
+        """
+        known = {r["participant_id"] for r in rows}
         return cls(
             participant_id=[r["participant_id"] for r in rows],
             covariates=[r["raw_data"] for r in rows],
@@ -91,6 +132,11 @@ class ParticipantData:
             model_version=[r.get("model_version") for r in rows],
             trained_version=[r.get("trained_version") for r in rows],
             extra={col: [r[col] for r in rows] for col in extra_columns or []},
+            observations=[
+                ObservationRecord(**{c: o[c] for c in OBSERVATION_COLUMNS})
+                for o in observations or []
+                if o["participant_id"] in known
+            ],
         )
 
     @classmethod
@@ -153,12 +199,23 @@ BASE_COLUMNS = [
     "trained_version",
 ]
 
+OBSERVATION_COLUMNS = [
+    "participant_id",
+    "observation_id",
+    "response",
+    "recorded_at",
+    "trained_version",
+]
+
 
 def load_participants(
     db: DatabaseBackend,
     extra_columns: list[str] | None = None,
 ) -> ParticipantData:
     """Load the assigned participants from the experiment database, in assignment order.
+
+    The independently keyed outcomes of an observation-stream model are
+    loaded with them (``ParticipantData.observations``).
 
     Args:
         db: Connected database backend.
@@ -167,7 +224,9 @@ def load_participants(
     """
     columns = BASE_COLUMNS + list(extra_columns or [])
     rows = db.query_participants(fields=columns, where=[Predicate.ASSIGNED], order_by="created_at")
-    return ParticipantData.from_rows(rows, extra_columns)
+    return ParticipantData.from_rows(
+        rows, extra_columns, db.query_observations(OBSERVATION_COLUMNS)
+    )
 
 
 def _version(db: DatabaseBackend, version: str | None) -> ModelVersion:
