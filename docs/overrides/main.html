@@ -1,6 +1,8 @@
 {% extends "base.html" %}
 
 {% block extrahead %}
+  {# Early access: keep the site out of search indexes. Remove when the early status is lifted (see TODO.md). #}
+  <meta name="robots" content="noindex, nofollow">
   <link rel="preload" href="{{ 'assets/fonts/Domitian-Roman.woff2' | url }}" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="{{ 'assets/fonts/URWClassico-Reg.woff2' | url }}" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="{{ 'assets/fonts/MonaspaceArgonVarVF[wght,wdth,slnt].woff2' | url }}" as="font" type="font/woff2" crossorigin>
