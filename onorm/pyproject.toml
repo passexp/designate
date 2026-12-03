@@ -8,6 +8,9 @@ readme = "README.md"
 requires-python = ">=3.12"
 classifiers = [
     "Development Status :: 4 - Beta",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Intended Audience :: Science/Research",
     "Intended Audience :: Developers",
     "Topic :: Scientific/Engineering",
@@ -25,7 +28,9 @@ dependencies = [
 
 [project.urls]
 Homepage = "https://design-ate.dev/reference/onorm-api/"
+Documentation = "https://design-ate.dev/"
 Repository = "https://github.com/passexp/designate"
+Issues = "https://github.com/passexp/designate/issues"
 
 [dependency-groups]
 dev = [
