@@ -96,14 +96,14 @@
   --md-footer-bg-color--dark:        #0e141b;
 }
 
-/* === Heading typography — URW Classico (Optima-based) === */
+/* === Heading typography — MgOpen Cosmetica (Optima-based) === */
 .md-typeset h1,
 .md-typeset h2,
 .md-typeset h3,
 .md-typeset h4,
 .md-typeset h5,
 .md-typeset h6 {
-  font-family: "URW Classico", Optima, "Segoe UI", sans-serif;
+  font-family: "MgOpen Cosmetica", Optima, "Segoe UI", sans-serif;
   font-weight: 700;
   letter-spacing: -0.01em;
   /* mkdocs-material renders h1/h5/h6 in a muted grey by default */
@@ -128,7 +128,7 @@
 .md-header__topic,
 .md-tabs__link,
 .md-nav__link {
-  font-family: "URW Classico", Optima, "Segoe UI", sans-serif;
+  font-family: "MgOpen Cosmetica", Optima, "Segoe UI", sans-serif;
 }
 
 /* === Body typography === */
@@ -163,13 +163,13 @@
 /* === Admonition titles use heading font === */
 .md-typeset .admonition-title,
 .md-typeset details summary {
-  font-family: "URW Classico", Optima, "Segoe UI", sans-serif;
+  font-family: "MgOpen Cosmetica", Optima, "Segoe UI", sans-serif;
   font-weight: 700;
 }
 
 /* === Table headers use heading font === */
 .md-typeset table:not([class]) th {
-  font-family: "URW Classico", Optima, "Segoe UI", sans-serif;
+  font-family: "MgOpen Cosmetica", Optima, "Segoe UI", sans-serif;
   font-weight: 700;
   letter-spacing: 0.01em;
 }

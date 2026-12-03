@@ -169,11 +169,3 @@ The site is deliberately closed to crawlers and search indexes while Designate i
 To reopen it, delete `docs/robots.txt`, delete the `X-Robots-Tag` rule in `docs/_headers`, and remove
 the `<meta name="robots">` tag from `docs/overrides/main.html`; then confirm the deployed
 `/robots.txt` and response headers no longer block indexing.
-
-## Replace URW Classico
-
-`docs/assets/fonts/URWClassico-*.{ttf,woff2}` are under the Aladdin Free Public License
-(non-commercial distribution only), which is incompatible with an Apache-2.0 repository. Replace
-them in `docs/stylesheets/fonts.css`, `docs/stylesheets/custom.css`, `docs/overrides/main.html` and
-the example notebooks' font registration with a freely licensed Optima-style sans, and add its
-license text next to the others in `docs/assets/fonts/`.
