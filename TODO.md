@@ -169,10 +169,3 @@ The site is deliberately closed to crawlers and search indexes while Designate i
 To reopen it, delete `docs/robots.txt`, delete the `X-Robots-Tag` rule in `docs/_headers`, and remove
 the `<meta name="robots">` tag from `docs/overrides/main.html`; then confirm the deployed
 `/robots.txt` and response headers no longer block indexing.
-
-## Pin and track the container images
-
-`runner/docker-compose.yml` and `deployment_tests/docker-compose.test.yml` use
-`dolthub/doltgresql:latest`, and both Dockerfiles build with `ghcr.io/astral-sh/uv:0.10-*`. Pin
-DoltgreSQL to a version tag, bump the uv image, and add `docker` and `docker-compose` entries to
-`.github/dependabot.yml` so both stay current.

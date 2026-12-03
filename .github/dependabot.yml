@@ -29,3 +29,20 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+
+  # Base images for the runner and analysis Dockerfiles.
+  - package-ecosystem: "docker"
+    directories: ["/runner", "/analysis"]
+    schedule:
+      interval: "weekly"
+    # The Python version is chosen deliberately (see .python-version and the
+    # CI test matrix), so don't let Dependabot move python:3.12-* to 3.13+.
+    ignore:
+      - dependency-name: "python"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+
+  # DoltgreSQL in the dev stack and the deployment test stack.
+  - package-ecosystem: "docker-compose"
+    directories: ["/runner", "/deployment_tests"]
+    schedule:
+      interval: "weekly"
