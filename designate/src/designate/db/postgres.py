@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from typing import Any
 
@@ -75,6 +75,6 @@ class PostgresBackend(DatabaseBackend):
         return psycopg.connect(self._conninfo, autocommit=True)
 
     @contextmanager
-    def _transaction(self) -> Iterator[None]:
+    def _transaction(self) -> Generator[None]:
         with self._lock, self._conn.transaction():
             yield

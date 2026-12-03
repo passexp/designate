@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import math
 from abc import ABC, abstractmethod
-from collections.abc import Iterator, Sequence
+from collections.abc import Generator, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -106,7 +106,6 @@ class BaseModel(ABC):
     """``True`` if assignments follow a prespecified schedule: the service then
     passes each participant's position within the model version to
     :meth:`assign_treatment_at`."""
-    params: ModelParams
 
     def __init__(
         self, treatment_labels: Sequence[str], *, seed: int | None = None, **params: Any
@@ -120,11 +119,20 @@ class BaseModel(ABC):
             raise ValueError(msg)
         self.treatment_labels = labels
         self.seed = int(np.random.default_rng().integers(2**63)) if seed is None else int(seed)
-        self.params = self.Params.model_validate(params)
+        self._params = self.Params.model_validate(params)
         self._rng = np.random.default_rng(self.seed % 2**64)
         self.metadata = ModelMetadata()
         self.last_assignment_probs: dict[str, float] | None = None
         self._reset()
+
+    @property
+    def params(self) -> ModelParams:
+        """Validated hyperparameters: an instance of ``Params`` (read-only).
+
+        Subclasses narrow the type by overriding this property; the property
+        is read-only so the narrowed override is sound.
+        """
+        return self._params
 
     # ── Subclass contract ────────────────────────────────────────────
 
@@ -175,7 +183,7 @@ class BaseModel(ABC):
             return self.assign_treatment_at(covariates, assignment_index)
 
     @contextmanager
-    def _keyed_rng(self, key: str) -> Iterator[None]:
+    def _keyed_rng(self, key: str) -> Generator[None]:
         saved = self._rng
         self._rng = np.random.default_rng([self.seed % 2**64, stable_id(key)])
         try:

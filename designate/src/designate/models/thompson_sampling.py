@@ -6,7 +6,7 @@ outcomes are rescaled to ``[0, 1]`` and used as fractional successes.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 
@@ -35,7 +35,10 @@ class ThompsonSamplingModel(IncrementalModel):
     """
 
     Params = ThompsonSamplingParams
-    params: ThompsonSamplingParams
+
+    @property
+    def params(self) -> ThompsonSamplingParams:
+        return cast(ThompsonSamplingParams, self._params)
 
     def _reset(self) -> None:
         self.alphas = {t: self.params.prior_alpha for t in self.treatment_labels}

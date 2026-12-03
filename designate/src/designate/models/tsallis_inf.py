@@ -13,7 +13,7 @@ assumes a fixed *K*.
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 
@@ -48,7 +48,10 @@ class TsallisInfModel(IncrementalModel):
     """
 
     Params = TsallisInfParams
-    params: TsallisInfParams
+
+    @property
+    def params(self) -> TsallisInfParams:
+        return cast(TsallisInfParams, self._params)
 
     def _reset(self) -> None:
         self.cumulative_losses = {t: 0.0 for t in self.treatment_labels}

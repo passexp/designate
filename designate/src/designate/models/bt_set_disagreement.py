@@ -19,7 +19,7 @@ import math
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from itertools import combinations
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 from pydantic import Field
@@ -194,7 +194,9 @@ class PairBatchModel(ObservationStreamModel):
     pair ids, which key ``compute_treatment_probs`` and the observations.
     """
 
-    params: PairBatchParams
+    @property
+    def params(self) -> PairBatchParams:
+        return cast(PairBatchParams, self._params)
 
     def _reset(self) -> None:
         if len(self.treatment_labels) < 3:
@@ -340,7 +342,10 @@ class BTSetDisagreementModel(PairBatchModel):
     """
 
     Params = BTSetDisagreementParams
-    params: BTSetDisagreementParams
+
+    @property
+    def params(self) -> BTSetDisagreementParams:
+        return cast(BTSetDisagreementParams, self._params)
 
     def _reset(self) -> None:
         super()._reset()

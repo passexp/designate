@@ -232,7 +232,7 @@ class TestBaseContract:
                 return {}
 
         with pytest.raises(TypeError, match="abstract"):
-            Incomplete(["A", "B"])  # ty: ignore[call-non-callable]  (the point of the test)
+            Incomplete(["A", "B"])  # ty: ignore[abstract-class-instantiation]  (the point of the test)
 
     def test_partial_fit_requires_response(self):
         with pytest.raises(ValueError, match="requires a response"):

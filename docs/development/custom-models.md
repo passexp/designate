@@ -68,6 +68,17 @@ Hyperparameters are a nested pydantic class named `Params` that subclasses
 and `self.params` holds the validated instance. Fields must be
 JSON-serializable, because `to_dict` stores `params.model_dump(mode="json")`.
 
+`self.params` is a read-only property typed as `ModelParams`. To give type
+checkers the narrower type, override the property and cast the stored
+instance (an annotation such as `params: Params` narrows a writable attribute,
+which type checkers reject):
+
+```python
+@property
+def params(self) -> Params:
+    return cast("MyModel.Params", self._params)
+```
+
 The names `treatment_labels`, `treatments`, `D` and `seed` are rejected in
 `model.hyperparameters`: labels come from `treatments`, `D` from the feature
 graph and the seed from `model.seed`. Do not declare them as `Params` fields.
@@ -178,7 +189,7 @@ the best one with probability `1 - epsilon`. `EpsGreedyMixin` supplies
 `compute_treatment_probs`; the model supplies `score_treatments`.
 
 ```python
-from typing import Any
+from typing import Any, cast
 
 from designate.models import EpsGreedyMixin, EpsGreedyParams, IncrementalModel
 from designate.types import Covariates, Observation
@@ -190,7 +201,9 @@ class RunningMeans(EpsGreedyMixin, IncrementalModel):
     class Params(EpsGreedyParams):  # inherits epsilon (default 0.1)
         prior_mean: float = 0.0
 
-    params: Params
+    @property
+    def params(self) -> Params:
+        return cast("RunningMeans.Params", self._params)
 
     def _reset(self) -> None:
         self.n = {t: 0 for t in self.treatment_labels}
@@ -355,7 +368,9 @@ class BootstrapBeta(BootstrapTSMixin):
         prior_alpha: float = 1.0
         prior_beta: float = 1.0
 
-    params: Params
+    @property
+    def params(self) -> Params:
+        return cast("BootstrapBeta.Params", self._params)
 
     def init_replicas(self) -> None:
         shape = (self.n_replicas, len(self.treatment_labels))
@@ -412,7 +427,10 @@ class ForestEpsGreedy(JoblibMixin, EpsGreedyMixin, CovariateModel, OutcomeModel)
     class Params(EpsGreedyParams):
         n_estimators: int = 100
 
-    params: Params
+    @property
+    def params(self) -> Params:
+        return cast("ForestEpsGreedy.Params", self._params)
+
     _joblib_state_attributes: ClassVar[tuple[str, ...]] = ("forest",)
 
     def _reset(self) -> None:
@@ -497,7 +515,9 @@ class PermutedBlocks(AssignmentTimeModel):
     class Params(ModelParams):
         block_size: int = Field(default=1, ge=1)
 
-    params: Params
+    @property
+    def params(self) -> Params:
+        return cast("PermutedBlocks.Params", self._params)
 
     def _reset(self) -> None:
         self.remaining = {t: self.params.block_size for t in self.treatment_labels}

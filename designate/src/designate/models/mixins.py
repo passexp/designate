@@ -26,7 +26,7 @@ import base64
 import io
 import warnings
 from abc import abstractmethod
-from typing import Any, ClassVar
+from typing import Any, ClassVar, cast
 
 import numpy as np
 from pydantic import Field
@@ -55,8 +55,11 @@ class EpsGreedyMixin(BaseModel):
     :meth:`score_treatments` (higher is better).
     """
 
-    Params: ClassVar[type[EpsGreedyParams]] = EpsGreedyParams
-    params: EpsGreedyParams
+    Params = EpsGreedyParams
+
+    @property
+    def params(self) -> EpsGreedyParams:
+        return cast(EpsGreedyParams, self._params)
 
     @abstractmethod
     def score_treatments(self, processed_covariates: Covariates) -> dict[str, float]:
@@ -97,8 +100,11 @@ class BootstrapTSMixin(IncrementalModel):
     :meth:`score_replica`, :meth:`update_replica` and :meth:`init_replicas`.
     """
 
-    Params: ClassVar[type[BootstrapTSParams]] = BootstrapTSParams
-    params: BootstrapTSParams
+    Params = BootstrapTSParams
+
+    @property
+    def params(self) -> BootstrapTSParams:
+        return cast(BootstrapTSParams, self._params)
 
     @property
     def n_replicas(self) -> int:
