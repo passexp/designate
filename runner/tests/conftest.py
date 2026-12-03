@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 
@@ -36,7 +36,7 @@ def make_config(
 @contextmanager
 def running_app(
     tmp_path: Path, config: ExperimentConfig | None = None, storage: MemoryStorage | None = None
-) -> Iterator[tuple[TestClient, AsyncOrchestrator, SQLiteBackend, MemoryStorage]]:
+) -> Generator[tuple[TestClient, AsyncOrchestrator, SQLiteBackend, MemoryStorage]]:
     """Run the real app with a test orchestrator (file-backed SQLite, in-memory storage).
 
     The app's lifespan is swapped for one that starts and stops this

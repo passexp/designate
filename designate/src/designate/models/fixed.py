@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import cast
+
 from designate.types import Covariates
 
 from .base import ModelParams, StaticModel, validate_probabilities
@@ -22,7 +24,10 @@ class FixedProbabilityModel(StaticModel):
     """Assign treatments with fixed probabilities (A/B tests, infrastructure checks)."""
 
     Params = FixedProbabilityParams
-    params: FixedProbabilityParams
+
+    @property
+    def params(self) -> FixedProbabilityParams:
+        return cast(FixedProbabilityParams, self._params)
 
     def _reset(self) -> None:
         probs = self.params.treatment_probs

@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 from pydantic import Field
@@ -165,7 +165,10 @@ class BWDModel(CovariateModel, AssignmentTimeModel):
     """
 
     Params = BWDParams
-    params: BWDParams
+
+    @property
+    def params(self) -> BWDParams:
+        return cast(BWDParams, self._params)
 
     def _target_probs(self) -> list[float]:
         """Per-treatment target probabilities from ``q``."""

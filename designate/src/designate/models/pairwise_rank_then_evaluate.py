@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from itertools import combinations
-from typing import Any, Self
+from typing import Any, Self, cast
 
 import numpy as np
 from pydantic import Field, model_validator
@@ -85,7 +85,11 @@ class PairwiseRankThenEvaluateModel(PairBatchModel):
     """
 
     Params = PairwiseRankThenEvaluateParams
-    params: PairwiseRankThenEvaluateParams
+
+    @property
+    def params(self) -> PairwiseRankThenEvaluateParams:
+        return cast(PairwiseRankThenEvaluateParams, self._params)
+
     uses_assignment_index = True
 
     def _reset(self) -> None:

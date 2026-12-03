@@ -12,7 +12,7 @@ Reference:
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 from pydantic import Field
@@ -52,7 +52,10 @@ class LinearThompsonSamplingModel(CovariateModel, IncrementalModel):
     """
 
     Params = LinearThompsonSamplingParams
-    params: LinearThompsonSamplingParams
+
+    @property
+    def params(self) -> LinearThompsonSamplingParams:
+        return cast(LinearThompsonSamplingParams, self._params)
 
     @property
     def _dim(self) -> int:

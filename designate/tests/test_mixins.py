@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, ClassVar
+from typing import Any, ClassVar, cast
 
 import numpy as np
 import pytest
@@ -87,7 +87,10 @@ class _BootstrapBeta(BootstrapTSMixin):
     """Beta-Bernoulli posteriors per replica, updated with bootstrap weights."""
 
     Params = _BetaParams
-    params: _BetaParams
+
+    @property
+    def params(self) -> _BetaParams:
+        return cast(_BetaParams, self._params)
 
     def init_replicas(self) -> None:
         shape = (self.n_replicas, len(self.treatment_labels))

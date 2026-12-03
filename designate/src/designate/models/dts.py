@@ -7,7 +7,7 @@ counts ``wins[i, j]`` (``i`` beat ``j``) carry Beta(1, 1) priors.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 from pydantic import Field
@@ -40,7 +40,11 @@ class DoubleThompsonSamplingModel(IncrementalModel):
     """
 
     Params = DoubleThompsonSamplingParams
-    params: DoubleThompsonSamplingParams
+
+    @property
+    def params(self) -> DoubleThompsonSamplingParams:
+        return cast(DoubleThompsonSamplingParams, self._params)
+
     result_type = PairAssignment
 
     def _reset(self) -> None:
