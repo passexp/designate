@@ -15,7 +15,7 @@ classifiers = [
 ]
 dependencies = [
     "onorm>=0.4",
-    "numpy>=1.26",
+    "numpy>=2.5.5",
     "pydantic>=2.5",
 ]
 

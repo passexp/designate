@@ -13,11 +13,11 @@ dev = [
 ]
 docs = [
     "mkdocs>=1.6.0",
-    "mkdocs-jupyter>=0.25.1",
-    "mkdocs-material>=9.5.31",
+    "mkdocs-jupyter>=0.27.0",
+    "mkdocs-material>=9.8.2",
     "mkdocs-redirects>=1.2",
     "mkdocstrings[python]>=0.26",
-    "ipykernel>=6.29",
+    "ipykernel>=7.4.0",
     "matplotlib>=3.9",
 ]
 

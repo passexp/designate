@@ -21,7 +21,7 @@ classifiers = [
 ]
 keywords = ["normalization", "standardization", "online-learning", "streaming-data", "data-preprocessing"]
 dependencies = [
-    "numpy>=1.26",
+    "numpy>=2.5.5",
     "fastdigest>=0.8",
     "scipy>=1.16.2",
 ]
