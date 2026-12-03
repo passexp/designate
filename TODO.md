@@ -169,3 +169,18 @@ The site is deliberately closed to crawlers and search indexes while Designate i
 To reopen it, delete `docs/robots.txt`, delete the `X-Robots-Tag` rule in `docs/_headers`, and remove
 the `<meta name="robots">` tag from `docs/overrides/main.html`; then confirm the deployed
 `/robots.txt` and response headers no longer block indexing.
+
+## Test dependency lower bounds weekly
+
+CI only tests the newest locked versions, so lower bounds like `numpy>=1.26` (onorm, designate-core,
+designate-analysis), `fastapi>=0.117` and `uvicorn[standard]>=0.24` (runner) are never re-verified.
+Add a weekly scheduled workflow (`on: schedule` plus `workflow_dispatch`, not on PRs) in
+`.github/workflows/` that runs `uv sync --all-packages --all-extras --resolution lowest-direct` and the
+full pytest suite on Python 3.12; when it fails, raise the offending bound deliberately.
+
+## Stop Dependabot raising lower bounds in published packages
+
+The uv entry in `.github/dependabot.yml` uses the default versioning strategy, which raised floors to
+the newly locked versions in #115 and #116 (reverted by hand). Confirm Dependabot supports
+`versioning-strategy: lockfile-only` for the uv ecosystem and set it, so PRs only bump `uv.lock`. Do
+this together with the weekly lowest-direct test above, so the bounds stay verified.
