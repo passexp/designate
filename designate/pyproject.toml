@@ -10,7 +10,7 @@ classifiers = [
     "Development Status :: 4 - Beta",
 ]
 dependencies = [
-    "onorm>=0.3",
+    "onorm>=0.4",
     "numpy>=1.22",
     "pydantic>=2.5",
 ]

@@ -1,6 +1,6 @@
 [project]
 name = "onorm"
-version = "0.3.0"
+version = "0.4.0"
 description = "A library for normalizing streams of incoming data, particularly focused on improving sequential experimentation."
 authors = [{ name = "Drew Dimmery", email = "pypi@ddimmery.com" }]
 license = "Apache-2.0"
