@@ -25,6 +25,7 @@ services:
       MONITOR_POLL_INTERVAL: "3600"  # Effectively disables monitor polling during integration tests
       MODEL_REFRESH_INTERVAL: "2"
       LOG_LEVEL: DEBUG
+      RUNNER_API_KEYS: test-runner-api-key-0123456789
     volumes:
       - ./config:/app/config:ro
       - model_storage:/data/model_storage

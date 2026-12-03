@@ -28,11 +28,12 @@ GitHub security advisory, crediting the reporter unless they prefer otherwise.
 
 ## Known limitations
 
-`designate-runner` currently has no built-in authentication, authorization, or
+`designate-runner` has optional API-key authentication (`RUNNER_API_KEYS`),
+off by default, and no authorization (every key unlocks every endpoint) or
 rate limiting. It must be deployed behind a gateway or on a private network
-that provides these; see the
+that provides TLS, rate limiting and any authorization you need; see the
 [deployment guide](https://design-ate.dev/guides/deployment/). Reports that the
-runner is reachable without credentials when exposed directly are expected
-behavior, not vulnerabilities — but issues that bypass a correctly configured
-gateway, or that let a participant affect another participant's assignment or
-data, are in scope.
+runner is reachable without credentials when `RUNNER_API_KEYS` is unset are
+expected behavior, not vulnerabilities — but issues that bypass the API-key
+check when it is set, bypass a correctly configured gateway, or let a
+participant affect another participant's assignment or data, are in scope.

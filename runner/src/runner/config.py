@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 _MIN_WORKERS = 4
+_MIN_API_KEY_LENGTH = 16
 
 
 def cors_allowed_origins_from_env(env: Mapping[str, str] | None = None) -> tuple[str, ...]:
@@ -23,6 +24,27 @@ def cors_allowed_origins_from_env(env: Mapping[str, str] | None = None) -> tuple
         for origin in source.get("CORS_ALLOWED_ORIGINS", "").split(",")
         if origin.strip()
     )
+
+
+def api_keys_from_env(env: Mapping[str, str] | None = None) -> frozenset[str]:
+    """API keys accepted in the ``X-API-Key`` header, from ``RUNNER_API_KEYS``.
+
+    A comma-separated list; empty entries and surrounding whitespace are
+    ignored.  Several keys may be valid at once so a key can be rotated
+    without downtime.  An empty set means authentication is off.  Read when
+    the app is created, like ``CORS_ALLOWED_ORIGINS``.
+
+    Raises:
+        ValueError: If a key is shorter than 16 characters.
+    """
+    source = os.environ if env is None else env
+    keys = frozenset(
+        key.strip() for key in source.get("RUNNER_API_KEYS", "").split(",") if key.strip()
+    )
+    if any(len(key) < _MIN_API_KEY_LENGTH for key in keys):
+        msg = f"Every RUNNER_API_KEYS entry must be at least {_MIN_API_KEY_LENGTH} characters"
+        raise ValueError(msg)
+    return keys
 
 
 @dataclass(frozen=True)

@@ -6,7 +6,8 @@ loop.  Assignment and training run in the orchestrator's pool.
 
 Every error is ``{"detail": ..., "code": ...}`` with a stable
 :class:`runner.errors.ErrorCode`; each route declares the codes it returns,
-so the OpenAPI schema (``/openapi.json``) is the contract.  Invalid input →
+so the OpenAPI schema (``/openapi.json``) is the contract.  Missing or
+invalid API key (only when ``RUNNER_API_KEYS`` is set) → 401, invalid input →
 422, unknown participant → 404, a different second response or a conflicting
 fallback assignment → 409, no model loaded → 503, assignment still running
 → 408.
@@ -29,12 +30,13 @@ from designate.services.assignment import (
     UnsupportedSubmissionError,
 )
 from designate.storage import FilesystemStorage
-from fastapi import FastAPI, Query, Request
+from fastapi import FastAPI, Query, Request, Security
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from runner.config import RuntimeConfig, cors_allowed_origins_from_env
+from runner.auth import API_KEY_HEADER, require_api_key
+from runner.config import RuntimeConfig, api_keys_from_env, cors_allowed_origins_from_env
 from runner.errors import ApiError, ErrorCode, error_responses, install_error_handlers
 from runner.middleware import RequestLoggingMiddleware
 from runner.orchestration import AsyncOrchestrator
@@ -152,6 +154,14 @@ async def lifespan(app: FastAPI):
             "DoltgreSQL connection has no password. "
             "Set DOLT_PASSWORD in .env for production deployments."
         )
+    keys = getattr(app.state, "api_keys", frozenset())
+    if keys:
+        logger.info("API-key authentication enabled (%d key(s))", len(keys))
+    else:
+        logger.warning(
+            "API-key authentication is off: every endpoint is open to anyone who can "
+            "reach the runner. Set RUNNER_API_KEYS to require an X-API-Key header."
+        )
     db = connect_db(url)
     orch = AsyncOrchestrator(runtime, experiment, db, FilesystemStorage(runtime.storage_path))
     await orch.start()
@@ -169,6 +179,7 @@ app = FastAPI(
     description="Adaptive experimental design API",
     lifespan=lifespan,
 )
+app.state.api_keys = api_keys_from_env()
 install_error_handlers(app)
 app.add_middleware(RequestLoggingMiddleware)  # type: ignore[arg-type]  # BaseHTTPMiddleware subclass
 _cors_origins = cors_allowed_origins_from_env()
@@ -177,9 +188,13 @@ if _cors_origins:
         CORSMiddleware,  # type: ignore[arg-type]
         allow_origins=list(_cors_origins),
         allow_methods=["GET", "POST"],
-        allow_headers=["Content-Type"],
+        allow_headers=["Content-Type", API_KEY_HEADER],
         expose_headers=["X-Request-ID"],
     )
+
+
+#: Added to every route except ``/health``; a no-op unless RUNNER_API_KEYS is set.
+_AUTH = [Security(require_api_key)]
 
 
 def _orchestrator(request: Request) -> AsyncOrchestrator:
@@ -238,8 +253,12 @@ def _submission_error(exc: Exception, invalid: ErrorCode) -> ApiError:
     "/assign",
     response_model=TreatmentResponse,
     responses=error_responses(
-        ErrorCode.INVALID_REQUEST, ErrorCode.INVALID_COVARIATES, ErrorCode.SERVICE_UNAVAILABLE
+        ErrorCode.UNAUTHORIZED,
+        ErrorCode.INVALID_REQUEST,
+        ErrorCode.INVALID_COVARIATES,
+        ErrorCode.SERVICE_UNAVAILABLE,
     ),
+    dependencies=_AUTH,
 )
 async def assign(request: SubmitCovariatesRequest, raw: Request) -> TreatmentResponse:
     """Submit covariates and return the treatment assignment synchronously."""
@@ -263,8 +282,12 @@ async def assign(request: SubmitCovariatesRequest, raw: Request) -> TreatmentRes
     response_model=AcceptedResponse,
     status_code=202,
     responses=error_responses(
-        ErrorCode.INVALID_REQUEST, ErrorCode.INVALID_COVARIATES, ErrorCode.SERVICE_UNAVAILABLE
+        ErrorCode.UNAUTHORIZED,
+        ErrorCode.INVALID_REQUEST,
+        ErrorCode.INVALID_COVARIATES,
+        ErrorCode.SERVICE_UNAVAILABLE,
     ),
+    dependencies=_AUTH,
 )
 async def submit_covariates(request: SubmitCovariatesRequest, raw: Request) -> AcceptedResponse:
     """Start assigning a participant in the background; fetch it with ``/assign-treatment``.
@@ -285,12 +308,14 @@ async def submit_covariates(request: SubmitCovariatesRequest, raw: Request) -> A
     "/assign-treatment/{participant_id}",
     response_model=TreatmentResponse,
     responses=error_responses(
+        ErrorCode.UNAUTHORIZED,
         ErrorCode.INVALID_REQUEST,
         ErrorCode.INVALID_COVARIATES,
         ErrorCode.PARTICIPANT_NOT_ASSIGNED,
         ErrorCode.ASSIGNMENT_PENDING,
         ErrorCode.SERVICE_UNAVAILABLE,
     ),
+    dependencies=_AUTH,
 )
 async def assign_treatment(
     participant_id: str,
@@ -312,10 +337,12 @@ async def assign_treatment(
     "/get-treatment/{participant_id}",
     response_model=TreatmentResponse,
     responses=error_responses(
+        ErrorCode.UNAUTHORIZED,
         ErrorCode.INVALID_REQUEST,
         ErrorCode.PARTICIPANT_NOT_ASSIGNED,
         ErrorCode.SERVICE_UNAVAILABLE,
     ),
+    dependencies=_AUTH,
 )
 def get_treatment(participant_id: str, request: Request) -> TreatmentResponse:
     """Look up the assigned treatment for a participant."""
@@ -326,6 +353,7 @@ def get_treatment(participant_id: str, request: Request) -> TreatmentResponse:
     "/submit-response",
     status_code=204,
     responses=error_responses(
+        ErrorCode.UNAUTHORIZED,
         ErrorCode.INVALID_REQUEST,
         ErrorCode.INVALID_RESPONSE,
         ErrorCode.UNSUPPORTED_FOR_MODEL,
@@ -333,6 +361,7 @@ def get_treatment(participant_id: str, request: Request) -> TreatmentResponse:
         ErrorCode.RESPONSE_CONFLICT,
         ErrorCode.SERVICE_UNAVAILABLE,
     ),
+    dependencies=_AUTH,
 )
 async def submit_response(request: SubmitResponseRequest, raw: Request) -> None:
     """Record a participant's response, once; the server stamps ``response_time``.
@@ -358,6 +387,7 @@ async def submit_response(request: SubmitResponseRequest, raw: Request) -> None:
     "/submit-observations",
     response_model=ObservationReceipt,
     responses=error_responses(
+        ErrorCode.UNAUTHORIZED,
         ErrorCode.INVALID_REQUEST,
         ErrorCode.INVALID_OBSERVATION,
         ErrorCode.INVALID_FALLBACK,
@@ -366,6 +396,7 @@ async def submit_response(request: SubmitResponseRequest, raw: Request) -> None:
         ErrorCode.FALLBACK_CONFLICT,
         ErrorCode.SERVICE_UNAVAILABLE,
     ),
+    dependencies=_AUTH,
 )
 async def submit_observations(
     request: SubmitObservationsRequest, raw: Request
@@ -404,7 +435,10 @@ async def submit_observations(
 @app.post(
     "/train",
     response_model=TrainResponse,
-    responses=error_responses(ErrorCode.TRAINING_FAILED, ErrorCode.SERVICE_UNAVAILABLE),
+    responses=error_responses(
+        ErrorCode.UNAUTHORIZED, ErrorCode.TRAINING_FAILED, ErrorCode.SERVICE_UNAVAILABLE
+    ),
+    dependencies=_AUTH,
 )
 async def train(request: Request) -> TrainResponse:
     """Rebuild the model from all data and switch to it."""
@@ -436,13 +470,21 @@ def health(request: Request) -> HealthResponse:
     return body
 
 
-@app.get("/schema", responses=error_responses(ErrorCode.SERVICE_UNAVAILABLE))
+@app.get(
+    "/schema",
+    responses=error_responses(ErrorCode.UNAUTHORIZED, ErrorCode.SERVICE_UNAVAILABLE),
+    dependencies=_AUTH,
+)
 def schema(request: Request) -> dict[str, Any]:
     """Return the experiment configuration."""
     return _orchestrator(request).experiment_config.model_dump(mode="json")
 
 
-@app.get("/metrics", responses=error_responses(ErrorCode.SERVICE_UNAVAILABLE))
+@app.get(
+    "/metrics",
+    responses=error_responses(ErrorCode.UNAUTHORIZED, ErrorCode.SERVICE_UNAVAILABLE),
+    dependencies=_AUTH,
+)
 def metrics(request: Request) -> dict[str, Any]:
     """Return runner metrics."""
     return _orchestrator(request).metrics.snapshot()

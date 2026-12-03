@@ -17,6 +17,22 @@ value sent by the client in that header, or a generated 16-character id.
 | GET | [`/schema`](#get-schema) | `200` | The experiment config |
 | GET | [`/metrics`](#get-metrics) | `200` | In-process counters and timings |
 
+## Authentication
+
+Authentication is off unless the runner is started with
+[`RUNNER_API_KEYS`](environment-variables.md#runner_api_keys). With it set,
+every endpoint except `GET /health` requires an `X-API-Key` header equal to
+one of the configured keys:
+
+```bash
+curl -H "X-API-Key: $RUNNER_API_KEY" http://localhost:8000/schema
+```
+
+A missing or wrong key returns `401` with code `unauthorized` and a
+`WWW-Authenticate: ApiKey` header, before the request body is validated.
+`/docs`, `/redoc` and `/openapi.json` never need a key. See
+[API keys](../guides/deployment.md#api-keys).
+
 ## Errors
 
 Every error the endpoints return has the body
@@ -32,6 +48,7 @@ browsable at `/docs`), which is the authoritative contract.
 
 | Code | Status | Meaning |
 |------|--------|---------|
+| `unauthorized` | `401` | API keys are configured and the request has no valid `X-API-Key` header (every endpoint except `/health`) |
 | `invalid_request` | `422` | The body, path or query does not match the endpoint's schema (a missing field, a wrong type, an unknown field in a `fallback_assignment`, `timeout` out of range). `detail` is FastAPI's list of validation errors |
 | `invalid_covariates` | `422` | A covariate is missing or invalid for the config |
 | `invalid_response` | `422` | A response is `null` or not valid for the model or the config's `outcome` block |

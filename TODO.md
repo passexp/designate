@@ -43,12 +43,6 @@ on the model page.
 loaded (`config/schema.py`, `ExperimentConfig._check`), and the `balancer` and `outcome` blocks are
 validated and never read by any service. Both are currently marked reserved in `docs/reference/config-schema.md`.
 
-## Add a security boundary to the runner
-
-`runner/src/runner/main.py` adds only `RequestLoggingMiddleware` — no authentication, authorization,
-or rate limiting on any endpoint, including `POST /train` and `GET /schema`.
-`docs/guides/deployment.md` warns about this; the runner should offer at least optional API-key auth.
-
 ## Restructure the docs site around the experiment lifecycle
 
 Replace the current `nav` in `mkdocs.yml` (Get Started / Examples / Guides / Reference / Development)

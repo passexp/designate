@@ -16,9 +16,11 @@ experiment is, and when the model updates, is in the
 | `LOG_LEVEL` | string | `INFO` | Python logging level name (`DEBUG`, `INFO`, `WARNING`, `ERROR`) |
 | `DESIGNATE_PLUGINS` | comma-separated module names | empty | Modules imported before the config is loaded, to register custom models |
 | `CORS_ALLOWED_ORIGINS` | comma-separated origins | empty | Browser origins allowed to call the API cross-origin |
+| `RUNNER_API_KEYS` | comma-separated keys (each ≥ 16 characters) | empty (auth off) | API keys accepted in the `X-API-Key` header |
 
 Startup fails with `ValueError` if `DESIGNATE_CONFIG` is unset or empty, if a
-numeric variable does not parse, or if `MAX_WORKERS` is below 4. No other variables are read by the
+numeric variable does not parse, if `MAX_WORKERS` is below 4, or if a
+`RUNNER_API_KEYS` entry is shorter than 16 characters. No other variables are read by the
 runner. The listen address and port are arguments to `uvicorn`; the image's
 command is `uvicorn runner.main:app --host 0.0.0.0 --port 8000`.
 
@@ -108,10 +110,27 @@ CORS_ALLOWED_ORIGINS=https://survey.example.org,https://preview.example.org
 
 Give exact origins: scheme and host (and port), no path. Empty entries and
 surrounding whitespace are ignored. Unset, cross-origin requests are not
-allowed. `GET` and `POST` with a `Content-Type` header are permitted and
-`X-Request-ID` is exposed. Do not use `*` for a public deployment; the runner
-has no authentication (see the [deployment guide](../guides/deployment.md)).
+allowed. `GET` and `POST` with `Content-Type` and `X-API-Key` headers are
+permitted and `X-Request-ID` is exposed. Do not use `*` for a public deployment
+(see the [deployment guide](../guides/deployment.md)).
 The variable is read when the application module is imported.
+
+### `RUNNER_API_KEYS`
+
+Comma-separated API keys. When set, every endpoint except `GET /health` needs
+an `X-API-Key` header equal to one of the keys, and returns `401` with code
+`unauthorized` otherwise:
+
+```bash
+RUNNER_API_KEYS=3f9c...e1,8a02...7d
+```
+
+Empty entries and surrounding whitespace are ignored; each key must be at
+least 16 characters. Several keys may be listed so one can be rotated without
+downtime, and every key grants access to every endpoint. Unset or empty,
+authentication is off and the runner logs a warning at startup. The variable
+is read when the application module is imported. See
+[API keys](../guides/deployment.md#api-keys).
 
 ### `LOG_LEVEL`
 
@@ -152,4 +171,7 @@ MAX_WORKERS=4
 
 LOG_LEVEL=INFO
 # CORS_ALLOWED_ORIGINS=https://survey.example.org
+
+# Authentication (generate keys with `openssl rand -hex 32`)
+# RUNNER_API_KEYS=<key>,<next-key>
 ```
