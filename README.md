@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
+    <img src="docs/assets/banner-light.svg" alt="Scattered points converging and condensing into the Designate wordmark" width="100%">
+  </picture>
+</p>
+
 # Designate
 
 [![Status: Beta](https://img.shields.io/badge/status-beta-orange)](https://design-ate.dev/)
