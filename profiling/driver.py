@@ -4,18 +4,18 @@ Three modes, selectable on the CLI, each driving the public Experiment /
 analysis surface at scales chosen so tachyon (`python -m profiling.sampling`)
 collects statistically meaningful samples on the per-participant hotpath.
 
-Run via the sibling Makefile:
+Each mode returns its timings in seconds, keyed by phase; `bench.py` runs the
+same modes to compare two revisions. Run via the sibling Makefile:
 
-    make -C profiling setup
-    make -C profiling assign-loop
-    make -C profiling assign-train
-    make -C profiling replay
+    make -C profiling assign-loop   # or assign-train, replay, all
+    make -C profiling bench
 """
 
 from __future__ import annotations
 
 import argparse
 import time
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
@@ -84,7 +84,7 @@ def _gen_outcome(rng: np.random.Generator, treatment: str) -> float:
 # ── Mode 1: assign loop ──────────────────────────────────────────────────────
 
 
-def assign_loop(n: int = 10_000, seed: int = 0) -> None:
+def assign_loop(n: int = 10_000, seed: int = 0) -> dict[str, float]:
     rng = np.random.default_rng(seed)
     exp = _make_experiment(seed=seed)
     covs = _gen_covariates(rng, n)
@@ -94,12 +94,13 @@ def assign_loop(n: int = 10_000, seed: int = 0) -> None:
         exp.assign(f"p{i}", c)
     elapsed = time.perf_counter() - t0
     print(f"assign-loop n={n} elapsed={elapsed:.3f}s rate={n / elapsed:.0f}/s")
+    return {f"{n:,} assigns": elapsed}
 
 
 # ── Mode 2: assign → outcomes → train → assign → train ──────────────────────
 
 
-def assign_train_cycle(n_per_phase: int = 3_000, seed: int = 0) -> None:
+def assign_train_cycle(n_per_phase: int = 3_000, seed: int = 0) -> dict[str, float]:
     rng = np.random.default_rng(seed)
     exp = _make_experiment(seed=seed)
 
@@ -129,12 +130,16 @@ def assign_train_cycle(n_per_phase: int = 3_000, seed: int = 0) -> None:
         f"assign2={t_assign2 - t_train1:.3f}s train2={t_end - t_assign2:.3f}s "
         f"total={t_end - t0:.3f}s"
     )
+    return {
+        f"{2 * n_per_phase:,} assigns + outcomes": (t_assign1 - t0) + (t_assign2 - t_train1),
+        "2 trains": (t_train1 - t_assign1) + (t_end - t_assign2),
+    }
 
 
 # ── Mode 3: replay ──────────────────────────────────────────────────────────
 
 
-def replay_mode(n: int = 1_000, n_replications: int = 50, seed: int = 0) -> None:
+def replay_mode(n: int = 1_000, n_replications: int = 50, seed: int = 0) -> dict[str, float]:
     rng = np.random.default_rng(seed)
     exp = _make_experiment(seed=seed)
 
@@ -152,12 +157,13 @@ def replay_mode(n: int = 1_000, n_replications: int = 50, seed: int = 0) -> None
         f"rate={n_replications / elapsed:.1f} reps/s "
         f"marginal_probs_shape={result.marginal_probs.shape}"
     )
+    return {f"{n_replications} replications of {n:,}": elapsed}
 
 
 # ── CLI ──────────────────────────────────────────────────────────────────────
 
 
-_MODES = {
+MODES: dict[str, Callable[..., dict[str, float]]] = {
     "assign-loop": assign_loop,
     "assign-train-cycle": assign_train_cycle,
     "replay": replay_mode,
@@ -166,10 +172,10 @@ _MODES = {
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=sorted(_MODES))
+    parser.add_argument("mode", choices=sorted(MODES))
     parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args()
-    _MODES[args.mode](seed=args.seed)
+    MODES[args.mode](seed=args.seed)
 
 
 if __name__ == "__main__":
