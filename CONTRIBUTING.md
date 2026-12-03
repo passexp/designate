@@ -72,7 +72,7 @@ API, or how the packages fit together:
   so a pull request will not catch a regression there unless you run them
   yourself.
 
-If a change touches a hot path, also [profile it](#performance).
+If a change touches a hot path, also [benchmark it](#performance).
 
 ### Unit Tests
 
@@ -125,28 +125,52 @@ implications should be profiled rather than reasoned about. That covers the
 per-participant path (preprocessing and normalization in `onorm`, assignment
 models, persistence), training and model updates, and replay in `analysis`.
 
-The profiling harness lives in `profiling/`. `profiling/driver.py` defines
-three synthetic workloads, and `profiling/Makefile` runs each under
+The harness lives in `profiling/`. `profiling/driver.py` defines three synthetic
+workloads: the per-participant assign hot path (`assign-loop`), assign →
+submit_outcome → train cycles (`assign-train-cycle`), and
+`analysis.replay.replay()` (`replay`). It keeps its own Python 3.15 environment
+in `profiling/.venv`, synced from the workspace lockfile on first use, so
+nothing below disturbs your development environment.
+
+### Benchmarks
+
+`make bench` times every workload on your working tree and on a base revision,
+and prints a Markdown table of the difference:
+
+```bash
+make -C profiling bench                  # Against the merge-base with main
+make -C profiling bench BASE=<ref> ROUNDS=9
+```
+
+**Paste the table into the pull request description.** It takes a few minutes;
+close other work while it runs. A change marked `~` is within run-to-run noise.
+Both revisions run the same driver with the same installed dependencies, so the
+table isolates the effect of your source changes; see the docstring of
+`profiling/bench.py` for the details. If your change is not exercised by an
+existing workload, add a mode to `profiling/driver.py`.
+
+### Profiling
+
+To see where the time goes, run a workload under
 [tachyon](https://docs.python.org/3.15/library/profiling.sampling.html), the
 sampling profiler in Python 3.15's standard library:
 
 ```bash
-make -C profiling setup         # One-time: Python 3.15 environment, separate from the workspace
-make -C profiling assign-loop   # Per-participant assign hot path
-make -C profiling assign-train  # assign → submit_outcome → train cycles
-make -C profiling replay        # analysis.replay.replay()
-make -C profiling all           # All three
+make -C profiling assign-loop   # Or: assign-train, replay, all
 ```
 
-Binary profiles and flamegraphs land in `profiling/artifacts/`. Run the relevant
-workload on `main` and on your branch, and include the before/after throughput
-in the pull request description. If your change is not exercised by an existing
-workload, add a mode to `profiling/driver.py`.
+Binary profiles and flamegraphs land in `profiling/artifacts/`. On macOS the
+profiler must run as root to sample a process, so add `SUDO=sudo`.
 
-`make setup` currently builds the compiled dependencies from source, which
-needs `gfortran` and `libopenblas-dev`; see the header of `profiling/Makefile`.
 [`PERFORMANCE.md`](https://github.com/passexp/designate/blob/main/PERFORMANCE.md)
-records an earlier baseline and the hot spots found then.
+is the checked-in baseline: the timings and hottest functions of each workload
+at a recent commit. Compare your profile against it to see what moved. It is
+generated, so do not edit it; when a change moves the numbers materially,
+regenerate it and commit the result:
+
+```bash
+make -C profiling report        # Profiles and times every workload
+```
 
 ## Workspace Structure
 
@@ -188,6 +212,6 @@ When opening an issue, include:
    ```
 4. For a substantively important change, also run the
    [integration and deployment tests](#testing); for one with performance
-   implications, [profile it](#performance) and report the numbers.
+   implications, [benchmark it](#performance) and report the table.
 5. Open a pull request against `main` with a clear description of what changed
    and why.
