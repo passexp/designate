@@ -170,10 +170,10 @@ To reopen it, delete `docs/robots.txt`, delete the `X-Robots-Tag` rule in `docs/
 the `<meta name="robots">` tag from `docs/overrides/main.html`; then confirm the deployed
 `/robots.txt` and response headers no longer block indexing.
 
-## Replace URW Classico and ship the font licenses
+## Replace URW Classico
 
 `docs/assets/fonts/URWClassico-*.{ttf,woff2}` are under the Aladdin Free Public License
 (non-commercial distribution only), which is incompatible with an Apache-2.0 repository. Replace
-them in `docs/stylesheets/fonts.css` and the example notebooks' font registration with an
-OFL-licensed humanist sans, and add the license texts for Domitian (OFL 1.1 / LPPL 1.3c) and
-Monaspace (OFL 1.1) next to the fonts in `docs/assets/fonts/`.
+them in `docs/stylesheets/fonts.css`, `docs/stylesheets/custom.css`, `docs/overrides/main.html` and
+the example notebooks' font registration with a freely licensed Optima-style sans, and add its
+license text next to the others in `docs/assets/fonts/`.
