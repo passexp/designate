@@ -2,7 +2,7 @@ name: designate-docker-test
 
 services:
   doltgresql:
-    image: dolthub/doltgresql:latest
+    image: dolthub/doltgresql:1.5.3
     environment:
       DOLTGRES_DB: designate_test
     healthcheck:
