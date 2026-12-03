@@ -6,6 +6,7 @@ on:
     paths:
       - "docs/**"
       - "mkdocs.yml"
+      - "CONTRIBUTING.md"
       - "onorm/src/**"
       - "pyproject.toml"
   workflow_dispatch:
