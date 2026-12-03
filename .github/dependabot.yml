@@ -1,0 +1,31 @@
+version: 2
+updates:
+  - package-ecosystem: "uv"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    # Workspace members are published on PyPI under the same names. Dependabot
+    # otherwise tries to "update" them from the registry
+    # (dependabot/dependabot-core#14004).
+    ignore:
+      - dependency-name: "onorm"
+      - dependency-name: "designate-core"
+      - dependency-name: "designate-runner"
+      - dependency-name: "designate-analysis"
+    groups:
+      minor-and-patch:
+        update-types: ["minor", "patch"]
+        # A ruff or ty bump can change lint, format, or type-check results, so
+        # each gets its own PR instead of blocking the rest of the group.
+        exclude-patterns: ["ruff", "ty"]
+
+  # Bumps the ruff-pre-commit rev, which should track the ruff version in uv.lock.
+  - package-ecosystem: "pre-commit"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"

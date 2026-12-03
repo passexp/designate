@@ -14,16 +14,16 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "designate-core[postgres,yaml]",
+    "designate-core[postgres,yaml]>=0.1",
     "onorm>=0.4",
-    "pandas>=2.0",
-    "numpy>=1.22",
+    "pandas>=2.1.1",
+    "numpy>=1.26",
     "jupyterlab>=4.0",
     "cloudpickle>=3.0",
 ]
 
 [project.optional-dependencies]
-plotting = ["matplotlib>=3.7"]
+plotting = ["matplotlib>=3.7.3"]
 
 [project.urls]
 Homepage = "https://design-ate.dev/"
