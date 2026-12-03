@@ -28,31 +28,31 @@
   font-display: swap;
 }
 
-/* URW Classico — headings (Optima-based humanist sans) */
+/* MgOpen Cosmetica — headings (Optima-based humanist sans) */
 @font-face {
-  font-family: "URW Classico";
-  src: url("../assets/fonts/URWClassico-Reg.woff2") format("woff2");
+  font-family: "MgOpen Cosmetica";
+  src: url("../assets/fonts/MgOpenCosmeticaRegular.woff2") format("woff2");
   font-weight: 400;
   font-style: normal;
   font-display: swap;
 }
 @font-face {
-  font-family: "URW Classico";
-  src: url("../assets/fonts/URWClassico-Ita.woff2") format("woff2");
+  font-family: "MgOpen Cosmetica";
+  src: url("../assets/fonts/MgOpenCosmeticaOblique.woff2") format("woff2");
   font-weight: 400;
   font-style: italic;
   font-display: swap;
 }
 @font-face {
-  font-family: "URW Classico";
-  src: url("../assets/fonts/URWClassico-Bol.woff2") format("woff2");
+  font-family: "MgOpen Cosmetica";
+  src: url("../assets/fonts/MgOpenCosmeticaBold.woff2") format("woff2");
   font-weight: 700;
   font-style: normal;
   font-display: swap;
 }
 @font-face {
-  font-family: "URW Classico";
-  src: url("../assets/fonts/URWClassico-BolIta.woff2") format("woff2");
+  font-family: "MgOpen Cosmetica";
+  src: url("../assets/fonts/MgOpenCosmeticaBoldOblique.woff2") format("woff2");
   font-weight: 700;
   font-style: italic;
   font-display: swap;
