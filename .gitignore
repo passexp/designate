@@ -42,3 +42,7 @@ balancer-package/
 # Profiling
 profiling/.venv/
 profiling/artifacts/
+
+# Claude Code: agent worktrees and personal settings (shared .claude/ files may be committed)
+.claude/worktrees/
+.claude/settings.local.json

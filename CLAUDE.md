@@ -43,12 +43,14 @@ uv run pytest onorm/tests/  # Run package-specific tests
 - A response belongs to the first model version that trained on it (`participants.trained_version`); incremental updates consume exactly the untrained responses
 - Models, normalizers, and balancers must be restorable from serialized state
 - Never store raw historical data in normalizers or balancers — constant memory only
+- Record user-facing changes under `## [Unreleased]` in each affected package's `CHANGELOG.md` (`designate/`, `onorm/`, `runner/`, `analysis/`); internal refactors, tests, CI, and docs-only changes need no entry
+- PR descriptions follow `.github/pull_request_template.md`: leave the human **Summary** for the author to write, and put any AI-generated summary inside the collapsed `<details>` section
 
 ## CI/CD
 
 - **Per-package CI:** Triggers on changes to each package directory (ruff check, format, ty, pytest)
 - **Workspace CI:** Runs on all PRs (full lint, format, type check, all tests)
-- **PyPI publishing:** Tag-triggered (`onorm-v*`, `designate-core-v*`, `designate-runner-v*`, `designate-analysis-v*`) via trusted publishers
+- **PyPI publishing:** Tag-triggered (`onorm-v*`, `designate-core-v*`, `designate-runner-v*`, `designate-analysis-v*`) via trusted publishers; the same workflow creates a GitHub release from the package's changelog section for that version (see "Releasing" in `CONTRIBUTING.md`)
 - **Pre-commit:** ruff (check + format) and ty hooks configured in `.pre-commit-config.yaml`
 
 ## TODO list
