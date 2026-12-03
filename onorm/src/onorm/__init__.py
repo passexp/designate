@@ -1,4 +1,4 @@
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 from .graph import Graph as Graph
 from .graph import Node as Node

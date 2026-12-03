@@ -10,7 +10,7 @@ classifiers = [
 ]
 dependencies = [
     "designate-core[postgres,yaml]",
-    "onorm>=0.3",
+    "onorm>=0.4",
     "pandas>=2.0",
     "numpy>=1.22",
     "jupyterlab>=4.0",
