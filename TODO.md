@@ -184,3 +184,21 @@ The uv entry in `.github/dependabot.yml` uses the default versioning strategy, w
 the newly locked versions in #115 and #116 (reverted by hand). Confirm Dependabot supports
 `versioning-strategy: lockfile-only` for the uv ecosystem and set it, so PRs only bump `uv.lock`. Do
 this together with the weekly lowest-direct test above, so the bounds stay verified.
+
+## Decide and document where users go for support
+
+There is no support channel: GitHub Discussions is disabled and the repo has no `SUPPORT.md`, so
+questions land in issues or nowhere. Choose a channel (enable Discussions with Q&A and Ideas
+categories, or name another venue), add a root `SUPPORT.md` that routes questions to it, bugs and
+feature requests to the issue forms, and vulnerabilities to `SECURITY.md`, and add the channel as a
+`contact_links` entry in `.github/ISSUE_TEMPLATE/config.yml` and to the docs site's development section.
+
+## Mint a Zenodo DOI for every release and make the project citable
+
+Enable the Zenodo GitHub integration for `passexp/designate` so each GitHub release created by
+`.github/workflows/publish.yml` is archived with a version DOI under one concept DOI; add a
+`.zenodo.json` (title, creators with ORCIDs, license, keywords) so per-package releases are
+described consistently. Add a root `CITATION.cff` (authors, concept DOI, preferred citation) so
+GitHub shows "Cite this repository", put the DOI badge and a "Citing Designate" section in
+`README.md` and the docs, and add the `CITATION.cff` version and date bump to the Releasing steps
+in `CONTRIBUTING.md`.

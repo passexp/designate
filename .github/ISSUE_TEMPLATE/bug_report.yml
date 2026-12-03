@@ -1,0 +1,51 @@
+name: Bug report
+description: Something in designate behaves incorrectly.
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: package
+    attributes:
+      label: Package
+      multiple: true
+      options:
+        - designate-core
+        - designate-runner
+        - designate-analysis
+        - onorm
+        - Documentation
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Minimal reproducible example
+      description: |
+        The smallest code, experiment config, or sequence of API calls that shows
+        the problem. Remove anything that identifies real participants.
+      render: python
+    validations:
+      required: true
+  - type: textarea
+    id: traceback
+    attributes:
+      label: Traceback or logs
+      render: text
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Package versions (`uv pip list | grep -E "designate|onorm"`), Python version, OS, and database backend (SQLite, PostgreSQL, DoltgreSQL) if relevant.
+      placeholder: |
+        designate-core 0.1.0, onorm 0.4.0
+        Python 3.12.8, macOS 15
+        PostgreSQL 16
+    validations:
+      required: true

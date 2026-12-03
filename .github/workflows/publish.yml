@@ -9,6 +9,9 @@ on:
       - "designate-runner-v*"
       - "designate-analysis-v*"
 
+permissions:
+  contents: read
+
 jobs:
   publish:
     runs-on: ubuntu-latest
@@ -35,9 +38,55 @@ jobs:
           esac
           echo "dir=$dir" >> "$GITHUB_OUTPUT"
 
+      # Fail before publishing if the package's CHANGELOG.md has no section for
+      # this version; that section becomes the GitHub release notes.
+      - name: Extract release notes from CHANGELOG.md
+        run: |
+          version="${GITHUB_REF_NAME##*-v}"
+          awk -v v="$version" '
+            /^## \[/ { if (found) exit; if (index($0, "## [" v "]") == 1) { found = 1; next } }
+            found && !/^\[[^]]+\]: /
+          ' "${{ steps.pkg.outputs.dir }}/CHANGELOG.md" > release-notes.md
+          if ! grep -q '[^[:space:]]' release-notes.md; then
+            echo "No '## [$version]' section in ${{ steps.pkg.outputs.dir }}/CHANGELOG.md" >&2
+            exit 1
+          fi
+
       - run: uv build
         working-directory: ${{ steps.pkg.outputs.dir }}
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: |
+            dist/
+            release-notes.md
 
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
           packages-dir: dist/
+
+  github-release:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME##*-v}"
+          package="${GITHUB_REF_NAME%-v*}"
+          prerelease=()
+          case "$version" in *a*|*b*|*rc*|*dev*) prerelease=(--prerelease) ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "$package $version" \
+            --notes-file release-notes.md \
+            "${prerelease[@]}"

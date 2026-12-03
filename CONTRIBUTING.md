@@ -192,12 +192,12 @@ package responsibilities.
 
 ## Issues
 
-When opening an issue, include:
+Open issues with the bug report or feature request form; they ask for the
+affected package, a minimal reproducible example, and your environment.
 
-- A clear description of the problem or feature request
-- Steps to reproduce (for bugs)
-- A minimal reproducible example where possible
-- Python version and OS
+**Do not report security vulnerabilities in a public issue.** Follow the
+[security policy](https://github.com/passexp/designate/blob/main/SECURITY.md)
+instead.
 
 ## Pull Requests
 
@@ -213,5 +213,44 @@ When opening an issue, include:
 4. For a substantively important change, also run the
    [integration and deployment tests](#testing); for one with performance
    implications, [benchmark it](#performance) and report the table.
-5. Open a pull request against `main` with a clear description of what changed
-   and why.
+5. Record user-facing changes in the [changelog](#changelogs) of each package
+   you touched.
+6. Open a pull request against `main` and fill in the template.
+
+### Pull request descriptions
+
+The **Summary** at the top of the template is a few sentences, written by a
+human in their own words, saying what the change does and why. It is required
+for external contributors. If an AI tool helped, put any summary or explanation
+it generated inside the collapsed **AI-generated details** section below it,
+not in the Summary. Reviewers read your summary first and expand the details
+only when they need them.
+
+Every pull request needs approval from a maintainer listed in
+[`.github/CODEOWNERS`](https://github.com/passexp/designate/blob/main/.github/CODEOWNERS).
+
+## Changelogs
+
+Each package keeps its own `CHANGELOG.md` (`designate/`, `onorm/`, `runner/`,
+`analysis/`) in [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
+format. When a pull request changes something a user of a package can notice
+(new features, changed or removed behavior, bug fixes, security fixes, or a
+change to supported Python or dependency versions), add a line to the
+`## [Unreleased]` section of that package's changelog, under `Added`,
+`Changed`, `Deprecated`, `Removed`, `Fixed`, or `Security`. Internal
+refactors, tests, CI, and docs-only changes do not need an entry.
+
+## Releasing
+
+Each package is versioned and released on its own. To release one:
+
+1. Bump `version` in the package's `pyproject.toml`.
+2. In its `CHANGELOG.md`, rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD`,
+   add a new empty `## [Unreleased]` above it, and update the link references
+   at the bottom.
+3. Merge that change, then tag the merge commit `<pypi-name>-vX.Y.Z` (e.g.
+   `onorm-v0.5.0`, `designate-core-v0.2.0`) and push the tag.
+
+The `Publish` workflow builds the package, publishes it to PyPI, and creates a
+GitHub release whose notes are that version's changelog section. It fails
+before publishing if the changelog has no section for the tagged version.
