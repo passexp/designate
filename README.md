@@ -57,6 +57,8 @@ uv run ruff format .            # Format
 uv run ty check                 # Type check
 ```
 
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the full setup, testing and pull request workflow.
+
 ## Documentation
 
 Full documentation lives at **[design-ate.dev](https://design-ate.dev)**:
