@@ -15,17 +15,17 @@ classifiers = [
 ]
 dependencies = [
     "onorm>=0.4",
-    "numpy>=1.22",
+    "numpy>=1.26",
     "pydantic>=2.5",
 ]
 
 [project.optional-dependencies]
-postgres = ["psycopg[binary]>=3.1"]
+postgres = ["psycopg[binary]>=3.1.12"]
 # Intentionally identical to `postgres` — DoltgreSQL uses the same psycopg
 # driver.  Kept as a separate extra for semantic clarity so that downstream
 # code can declare `designate-core[dolt]` without implying vanilla Postgres.
-dolt = ["psycopg[binary]>=3.1"]
-yaml = ["pyyaml>=6.0"]
+dolt = ["psycopg[binary]>=3.1.12"]
+yaml = ["pyyaml>=6.0.1"]
 joblib = ["joblib>=1.3"]
 
 [project.urls]

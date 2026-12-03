@@ -14,8 +14,11 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "designate-core[postgres,yaml]",
-    "fastapi>=0.104",
+    "designate-core[postgres,yaml]>=0.1",
+    "fastapi>=0.117",
+    # Older pydantic generates a different OpenAPI schema than the pinned
+    # contract in tests/openapi_contract.json.
+    "pydantic>=2.11",
     "uvicorn[standard]>=0.24",
 ]
 

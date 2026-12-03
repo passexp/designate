@@ -8,6 +8,12 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Every version the packages' classifiers claim. Lint, type check, and
+        # the docs build run once, on the version in `.python-version`.
+        python-version: ["3.12", "3.13"]
     services:
       postgres:
         image: postgres:16
@@ -26,14 +32,18 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
+          python-version: ${{ matrix.python-version }}
 
       - run: uv sync --all-packages --all-extras --group docs
 
-      - run: uv run ruff check .
+      - if: matrix.python-version == '3.12'
+        run: uv run ruff check .
 
-      - run: uv run ruff format --check .
+      - if: matrix.python-version == '3.12'
+        run: uv run ruff format --check .
 
-      - run: uv run ty check
+      - if: matrix.python-version == '3.12'
+        run: uv run ty check
 
       - name: Test onorm
         run: uv run pytest onorm/tests
@@ -51,4 +61,5 @@ jobs:
         run: uv run pytest integration_tests/
 
       - name: Build docs (executes notebooks)
+        if: matrix.python-version == '3.12'
         run: uv run mkdocs build --strict
