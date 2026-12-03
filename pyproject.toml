@@ -16,7 +16,7 @@ docs = [
     "mkdocs-jupyter>=0.25.1",
     "mkdocs-material>=9.5.31",
     "mkdocs-redirects>=1.2",
-    "mkdocstrings[python]>=0.26",
+    "mkdocstrings[python]>=1.0.8",
     "ipykernel>=6.29",
     "matplotlib>=3.9",
 ]
