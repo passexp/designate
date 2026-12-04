@@ -64,9 +64,10 @@ $2 \times 10^{-15}$ relative and the median computation took 15 ms (99th percent
 consequences:
 
 - Logged propensities are the exact assignment probabilities under the version's posteriors, not
-  estimates. They are not quantized, and an arm is never logged at exactly zero unless its
-  probability is below the smallest positive double (about $10^{-308}$). Such an arm cannot be
-  drawn, so the logged propensity of the treatment actually assigned is always positive.
+  estimates, and are not quantized. An arm is logged at exactly zero only when its probability is
+  negligible: in the sweep above every such arm's true probability was below $10^{-106}$, and
+  values down to $10^{-120}$ are reproduced to full relative accuracy in tests. An arm at zero
+  cannot be drawn, so the logged propensity of the treatment actually assigned is always positive.
 - Propensities are **positive but can be extremely small**: an arm that has clearly lost can log
   $10^{-20}$ or less. Such a unit is rarely assigned, but if it is, its inverse weight is
   enormous. Positivity is a property of the design, not of the logging, so still check the
