@@ -5,8 +5,6 @@
   </picture>
 </p>
 
-# Designate
-
 [![Status: Beta](https://img.shields.io/badge/status-beta-orange)](https://design-ate.dev/)
 [![CI](https://github.com/passexp/designate/actions/workflows/workspace.yml/badge.svg)](https://github.com/passexp/designate/actions/workflows/workspace.yml)
 [![PyPI - designate-core](https://img.shields.io/pypi/v/designate-core?label=designate-core)](https://pypi.org/project/designate-core/)
