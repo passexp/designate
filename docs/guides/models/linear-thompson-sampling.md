@@ -159,7 +159,7 @@ Linear Thompson Sampling is the right choice when you believe the optimal treatm
 - **Set `outcome_min` / `outcome_max` correctly.** Outcomes are rescaled to [0, 1] internally. Incorrect bounds distort the reward signal and can cause the model to over- or under-explore.
 - **`alpha` controls exploration.** Higher values of `alpha` widen the posterior, encouraging more exploration. If the model is exploiting too aggressively early on, increase `alpha`. If it's still exploring after many observations, decrease it.
 - **Inference requires weighting.** As an outcome-adaptive model, naive estimates are biased. Weight
-  by the **logged** `assignment_probs` recorded at assignment time, not by replay output. Like
-  Thompson Sampling, these probabilities come from `n_mc` Monte Carlo draws, so they are quantized to
-  multiples of `1/n_mc` and can reach zero — check positivity before inverting. See
+  by the **logged** `assignment_probs` recorded at assignment time, not by replay output. Unlike
+  Thompson Sampling's, these probabilities come from `n_mc` Monte Carlo draws, so they are quantized
+  to multiples of `1/n_mc` and can reach zero — check positivity before inverting. See
   [Logged assignments and factual propensities](../analysis/data-and-replay.md#logged-assignments-and-factual-propensities).

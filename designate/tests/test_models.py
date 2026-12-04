@@ -31,6 +31,7 @@ from designate.models import (
     validate_probabilities,
 )
 from designate.models.bwd_model import _Walker
+from designate.models.thompson_sampling import beta_argmax_probs
 from designate.types import AssignmentResult, DiscreteAssignment, Observation, PairAssignment
 
 X0 = np.array([])
@@ -321,6 +322,111 @@ class TestThompsonSamplingModel:
         before = m._get_state()
         m.compute_treatment_probs(X0)
         assert m._get_state() == before
+
+    def test_probs_are_deterministic_and_use_no_randomness(self):
+        a = ThompsonSamplingModel(["A", "B", "C"], seed=0)
+        b = ThompsonSamplingModel(["A", "B", "C"], seed=1)
+        obs = [_obs("A", 1), _obs("B", 0), _obs("C", 0.3)]
+        a.train(obs)
+        b.train(obs)
+        rng_before = a.to_dict()["rng_state"]
+        assert a.compute_treatment_probs(X0) == b.compute_treatment_probs(X0)
+        assert a.compute_treatment_probs(X0) == a.compute_treatment_probs(X0)
+        assert a.to_dict()["rng_state"] == rng_before
+
+    def test_probs_follow_state_changes(self):
+        m = ThompsonSamplingModel(["A", "B"])
+        assert m.compute_treatment_probs(X0)["A"] == pytest.approx(0.5, abs=1e-12)
+        m.partial_fit(_obs("A", 1))
+        after_update = m.compute_treatment_probs(X0)["A"]
+        assert after_update == pytest.approx(2 / 3, abs=1e-12)  # Beta(2,1) vs Beta(1,1)
+        restored = ThompsonSamplingModel.from_dict(m.to_dict())
+        assert restored.compute_treatment_probs(X0)["A"] == after_update
+        m.train([])
+        assert m.compute_treatment_probs(X0)["A"] == pytest.approx(0.5, abs=1e-12)
+
+    def test_dominated_arm_keeps_positive_propensity(self):
+        # A Monte Carlo estimate would log exactly 0 here.
+        m = ThompsonSamplingModel(["A", "B"])
+        m.train([_obs("A", 1)] * 199 + [_obs("B", 0)] * 199)
+        p = m.compute_treatment_probs(X0)["B"]
+        # B ~ Beta(1, 200) beats A ~ Beta(200, 1) with probability 200·B(200, 201).
+        assert p > 0
+        assert p == pytest.approx(200 * math.exp(_betaln(200, 201)), rel=1e-8)
+
+
+def _betaln(a: float, b: float) -> float:
+    return math.lgamma(a) + math.lgamma(b) - math.lgamma(a + b)
+
+
+def _miller(a_a: int, b_a: int, a_b: int, b_b: int) -> float:
+    """Exact ``P(θ_B > θ_A)`` for ``θ_A ~ Beta(a_a, b_a)``, ``θ_B ~ Beta(a_b, b_b)``.
+
+    Requires integer ``a_b`` (Evan Miller's formula).
+    """
+    return sum(
+        math.exp(_betaln(a_a + i, b_a + b_b) - _betaln(1 + i, b_b) - _betaln(a_a, b_a)) / (b_b + i)
+        for i in range(a_b)
+    )
+
+
+class TestBetaArgmaxProbs:
+    """Accuracy of the quadrature against closed forms."""
+
+    @pytest.mark.parametrize(
+        "shapes",
+        [[0.3, 2.5], [1.7, 0.05, 4.0, 12.25], [1.0, 1.0, 1.0], [250.5, 300.0, 7.0]],
+    )
+    def test_beta_a_1_is_proportional_to_a(self, shapes):
+        # With F_k(x) = x^{a_k}, P(argmax = k) = a_k / Σ_j a_j, for any real shapes.
+        probs = beta_argmax_probs(shapes, [1.0] * len(shapes))
+        expected = [s / sum(shapes) for s in shapes]
+        assert probs == pytest.approx(expected, rel=1e-10, abs=1e-14)
+
+    @pytest.mark.parametrize(
+        ("a_a", "b_a", "a_b", "b_b"),
+        [(1, 1, 1, 1), (3, 7, 5, 2), (31, 1, 1, 31), (120, 80, 110, 95), (1000, 1000, 1030, 990)],
+    )
+    def test_integer_two_arm_closed_form(self, a_a, b_a, a_b, b_b):
+        p_a, p_b = beta_argmax_probs([a_a, a_b], [b_a, b_b])
+        expected = _miller(a_a, b_a, a_b, b_b)
+        assert p_b == pytest.approx(expected, rel=1e-9, abs=1e-15)
+        assert p_a == pytest.approx(1 - expected, rel=1e-9, abs=1e-15)
+
+    @pytest.mark.parametrize("k", [2, 3, 7])
+    @pytest.mark.parametrize("shape", [(0.5, 0.5), (1.0, 1.0), (40.0, 3.0), (1e6, 1e6)])
+    def test_identical_arms_are_uniform(self, k, shape):
+        probs = beta_argmax_probs([shape[0]] * k, [shape[1]] * k)
+        assert probs == pytest.approx([1 / k] * k, abs=1e-10)
+
+    @pytest.mark.parametrize(
+        ("alphas", "betas"),
+        [
+            ([0.01, 2.0], [3.0, 0.02]),
+            ([1e7, 1e7], [1e7, 1.0001e7]),
+            ([2.0, 3.0, 4.0, 5.0, 6.0], [6.0, 5.0, 4.0, 3.0, 2.0]),
+            ([1.75, 2.3], [1.25, 4.1]),
+        ],
+    )
+    def test_matches_monte_carlo(self, alphas, betas):
+        probs = np.array(beta_argmax_probs(alphas, betas))
+        assert probs.sum() == pytest.approx(1.0, abs=1e-12)
+        assert np.all(probs > 0)
+        n = 400_000
+        draws = np.random.default_rng(0).beta(alphas, betas, size=(n, len(alphas)))
+        freq = np.bincount(draws.argmax(axis=1), minlength=len(alphas)) / n
+        se = np.sqrt(probs * (1 - probs) / n)
+        assert np.all(np.abs(freq - probs) <= 5 * se + 1e-6)
+
+    def test_single_arm(self):
+        assert beta_argmax_probs([3.0], [4.0]) == [1.0]
+
+    @pytest.mark.parametrize(
+        ("alphas", "betas"), [([1.0, 0.0], [1.0, 1.0]), ([1.0, np.inf], [1.0, 1.0]), ([1.0], [])]
+    )
+    def test_rejects_invalid_parameters(self, alphas, betas):
+        with pytest.raises(ValueError, match="alphas|Beta parameters"):
+            beta_argmax_probs(alphas, betas)
 
 
 # ── LinearThompsonSamplingModel ──

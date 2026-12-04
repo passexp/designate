@@ -25,23 +25,49 @@ Thompson Sampling maintains a Beta posterior distribution for each treatment arm
 
 With uniform priors ($\alpha = \beta = 1$), assignment starts at roughly 50/50. As the model observes that one arm has better outcomes, it shifts probability toward that arm.
 
-### Probabilities are a Monte Carlo approximation
+### Probabilities are computed exactly
 
 Textbook Thompson Sampling draws one $\theta_k$ per arm per assignment and takes the argmax, which
 implements probability matching exactly: arm $k$ is played with probability
-$\Pr(k = \arg\max_j \theta_j)$. Designate instead needs an explicit probability *vector* to log as
-the propensity, and that quantity has no closed form over Beta posteriors.
+$\Pr(k = \arg\max_j \theta_j)$. Designate needs that probability *vector* to log as the propensity,
+so it computes it and then samples the arm from it. The two procedures assign with the same
+probabilities.
 
-`compute_treatment_probs` therefore estimates it by simulation: it draws 1000 samples per arm and
-returns the fraction of draws in which each arm was the maximum. The consequences:
+There is no closed form for $\Pr(k = \arg\max_j \theta_j)$ over Beta posteriors, but it is the
+one-dimensional integral
 
-- Logged propensities are quantized to multiples of $1/1000$.
-- An arm whose true probability is below roughly $10^{-3}$ can log a propensity of exactly zero,
-  which is a positivity violation for any weighted estimator.
-- The draw count is fixed at 1000 regardless of how often the model is retrained.
+$$\Pr(k = \arg\max_j \theta_j) = \int f_k(y) \prod_{j \ne k} F_j(y)\, dy,$$
 
-Check the minimum logged propensity before inverting weights — see
-[Logged assignments and factual propensities](../analysis/data-and-replay.md#logged-assignments-and-factual-propensities).
+where $f_k$ is the density of $\operatorname{logit}(\theta_k)$ and $F_j$ the CDF of
+$\operatorname{logit}(\theta_j)$. `compute_treatment_probs` evaluates it by deterministic
+quadrature:
+
+- On the logit scale every Beta density is smooth and log-concave with exponentially decaying tails,
+  so the trapezoid rule converges geometrically. Each arm is integrated over the interval where its
+  density is within $e^{-60}$ of its peak. The step is halved until two successive halvings each
+  change the result by at most $10^{-15}$ absolute or $10^{-12}$ relative.
+- CDFs are evaluated with scipy's regularized incomplete beta function. $\theta$ and $1 - \theta$
+  are both computed from the logit directly, so tails near 0 and 1 keep full precision.
+- The probabilities must sum to 1 within $10^{-9}$ before they are normalized, or the computation
+  raises instead of logging a wrong propensity.
+
+The test suite checks the result against closed forms (integer two-arm posteriors and
+$\operatorname{Beta}(a_k, 1)$ arms with non-integer $a_k$) to a relative error of $10^{-9}$, and
+against Monte Carlo for posteriors with up to $10^7$ pseudo-counts per arm. The consequences:
+
+- Logged propensities are the exact assignment probabilities under the version's posteriors, not
+  estimates. They are not quantized, and an arm is never logged at exactly zero unless its
+  probability is below the smallest positive double (about $10^{-308}$).
+- Propensities are **positive but can be extremely small**: an arm that has clearly lost can log
+  $10^{-20}$ or less. Such a unit is rarely assigned, but if it is, its inverse weight is
+  enormous. Positivity is a property of the design, not of the logging, so still check the
+  minimum logged propensity before weighting — see
+  [Logged assignments and factual propensities](../analysis/data-and-replay.md#logged-assignments-and-factual-propensities).
+- The probabilities depend only on the posteriors, so they are computed once per model version
+  (a few milliseconds) and reused for every assignment it makes. Computing them uses no
+  randomness: the participant's keyed generator is used only to draw the arm.
+- [`replicate`](../analysis/data-and-replay.md) rebuilds each version and recomputes the same
+  deterministic function, so it reproduces logged propensities, not just the treatments.
 
 ### Continuous outcomes use a pseudo-likelihood
 

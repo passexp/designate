@@ -17,6 +17,7 @@ dependencies = [
     "onorm>=0.4",
     "numpy>=1.26",
     "pydantic>=2.5",
+    "scipy>=1.16.2",
 ]
 
 [project.optional-dependencies]
