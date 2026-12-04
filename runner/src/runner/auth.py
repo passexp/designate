@@ -6,7 +6,7 @@ in that file; otherwise it returns 401 with code ``unauthorized``.  Any valid
 key unlocks every endpoint: there are no roles.  Without the file,
 authentication is off.
 
-The file is re-read in the background every ``SETTINGS_RELOAD_INTERVAL``
+The file is re-read in the background every ``SECRETS_RELOAD_INTERVAL``
 seconds, so keys can be added and removed (rotated) without a restart.
 Requests only compare against the keys held in memory; they never read the
 file.

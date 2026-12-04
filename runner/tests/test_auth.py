@@ -81,21 +81,21 @@ def test_runtime_config_reads_key_file_and_reload_interval():
         {
             "DESIGNATE_CONFIG": "exp.yaml",
             "RUNNER_API_KEYS_FILE": "/run/secrets/designate/api_keys",
-            "SETTINGS_RELOAD_INTERVAL": "2.5",
+            "SECRETS_RELOAD_INTERVAL": "2.5",
         }
     )
     assert str(config.api_keys_file) == "/run/secrets/designate/api_keys"
-    assert config.settings_reload_interval == 2.5
+    assert config.secrets_reload_interval == 2.5
     defaults = RuntimeConfig.from_env({"DESIGNATE_CONFIG": "exp.yaml"})
     assert defaults.api_keys_file is None
-    assert defaults.settings_reload_interval == 5.0
+    assert defaults.secrets_reload_interval == 900.0
 
 
 @pytest.mark.parametrize("interval", ["0", "-1"])
 def test_reload_interval_must_be_positive(interval):
-    with pytest.raises(ValueError, match="SETTINGS_RELOAD_INTERVAL must be positive"):
+    with pytest.raises(ValueError, match="SECRETS_RELOAD_INTERVAL must be positive"):
         RuntimeConfig.from_env(
-            {"DESIGNATE_CONFIG": "exp.yaml", "SETTINGS_RELOAD_INTERVAL": interval}
+            {"DESIGNATE_CONFIG": "exp.yaml", "SECRETS_RELOAD_INTERVAL": interval}
         )
 
 
@@ -161,7 +161,7 @@ def test_real_lifespan_loads_and_reloads_the_key_file(tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'designate.db'}")
     monkeypatch.setenv("STORAGE_PATH", str(tmp_path / "models"))
     monkeypatch.setenv("RUNNER_API_KEYS_FILE", str(keys))
-    monkeypatch.setenv("SETTINGS_RELOAD_INTERVAL", "0.05")
+    monkeypatch.setenv("SECRETS_RELOAD_INTERVAL", "0.05")
 
     try:
         with TestClient(app) as client:

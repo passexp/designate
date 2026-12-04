@@ -50,8 +50,8 @@ class RuntimeConfig:
         api_keys_file: File of API keys, one per line.  When set, every
             endpoint except ``GET /health`` needs one of them in the
             ``X-API-Key`` header; unset, authentication is off.
-        settings_reload_interval: Seconds between background re-reads of
-            reloadable settings files (``api_keys_file``).
+        secrets_reload_interval: Seconds between background re-reads of
+            secret files (``api_keys_file``).  Defaults to 15 minutes.
     """
 
     config_path: Path
@@ -63,14 +63,14 @@ class RuntimeConfig:
     log_level: str = "INFO"
     plugins: tuple[str, ...] = ()
     api_keys_file: Path | None = None
-    settings_reload_interval: float = 5.0
+    secrets_reload_interval: float = 900.0
 
     def __post_init__(self) -> None:
         if self.max_workers < _MIN_WORKERS:
             msg = f"MAX_WORKERS must be at least {_MIN_WORKERS}, got {self.max_workers}"
             raise ValueError(msg)
-        if self.settings_reload_interval <= 0:
-            msg = f"SETTINGS_RELOAD_INTERVAL must be positive, got {self.settings_reload_interval}"
+        if self.secrets_reload_interval <= 0:
+            msg = f"SECRETS_RELOAD_INTERVAL must be positive, got {self.secrets_reload_interval}"
             raise ValueError(msg)
 
     @classmethod
@@ -86,7 +86,7 @@ class RuntimeConfig:
 
         Raises:
             ValueError: If ``DESIGNATE_CONFIG`` is not set, ``MAX_WORKERS``
-                is below 4 or ``SETTINGS_RELOAD_INTERVAL`` is not positive.
+                is below 4 or ``SECRETS_RELOAD_INTERVAL`` is not positive.
         """
         if env is None:
             env = dict(os.environ)
@@ -114,7 +114,7 @@ class RuntimeConfig:
             api_keys_file=Path(keys_file)
             if (keys_file := env.get("RUNNER_API_KEYS_FILE"))
             else None,
-            settings_reload_interval=float(
-                env.get("SETTINGS_RELOAD_INTERVAL", cls.settings_reload_interval)
+            secrets_reload_interval=float(
+                env.get("SECRETS_RELOAD_INTERVAL", cls.secrets_reload_interval)
             ),
         )

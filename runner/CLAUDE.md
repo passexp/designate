@@ -4,7 +4,7 @@ FastAPI app that serves one experiment. At startup it reads its environment
 (`RuntimeConfig.from_env`: `DESIGNATE_CONFIG` required; `DATABASE_URL`,
 `STORAGE_PATH`, `MONITOR_POLL_INTERVAL`, `MODEL_REFRESH_INTERVAL`,
 `MAX_WORKERS` (≥ 4), `LOG_LEVEL`, `DESIGNATE_PLUGINS`, `RUNNER_API_KEYS_FILE`,
-`SETTINGS_RELOAD_INTERVAL`; `CORS_ALLOWED_ORIGINS` is read at import), imports the plugin modules, loads and validates the experiment config, connects
+`SECRETS_RELOAD_INTERVAL`; `CORS_ALLOWED_ORIGINS` is read at import), imports the plugin modules, loads and validates the experiment config, connects
 the database (`designate.db.connect_db`) and `FilesystemStorage`, and starts an
 `AsyncOrchestrator`. The orchestrator records the initial model if none exists,
 loads the latest version, runs assignments and model updates in a thread pool,
@@ -24,7 +24,7 @@ retries are no-ops; 422 for observation-stream models), `POST /submit-observatio
 `RUNNER_API_KEYS_FILE` set, every route but `/health` depends on `runner.auth.require_api_key`
 (`X-API-Key` header; missing or wrong → 401 `unauthorized`), which compares against
 `app.state.api_keys` in memory; a lifespan task re-reads the file every
-`SETTINGS_RELOAD_INTERVAL` seconds (an invalid file keeps the current keys). Invalid
+`SECRETS_RELOAD_INTERVAL` seconds (an invalid file keeps the current keys). Invalid
 input → 422, unknown participant → 404, a different second response or conflicting
 `fallback_assignment` → 409, no model → 503, background assignment still running → 408.
 `tests/openapi_contract.json` pins the OpenAPI schema; regenerate it deliberately with
@@ -60,8 +60,8 @@ from runner.middleware import RequestLoggingMiddleware  # X-Request-ID + request
 - Custom models are registered (`designate.models.register_model`) by modules
   listed in `DESIGNATE_PLUGINS`, which the lifespan imports before loading the
   experiment config.
-- Requests never read settings files. Settings that change at runtime (only the API
+- Requests never read secret files. Secrets that change at runtime (only the API
   key file so far) are re-read by a background task every
-  `SETTINGS_RELOAD_INTERVAL` seconds.
+  `SECRETS_RELOAD_INTERVAL` seconds (default 900).
 - The image runs `uvicorn runner.main:app --host 0.0.0.0 --port 8000`; host and
   port are not environment settings.

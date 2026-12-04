@@ -17,11 +17,11 @@ experiment is, and when the model updates, is in the
 | `DESIGNATE_PLUGINS` | comma-separated module names | empty | Modules imported before the config is loaded, to register custom models |
 | `CORS_ALLOWED_ORIGINS` | comma-separated origins | empty | Browser origins allowed to call the API cross-origin |
 | `RUNNER_API_KEYS_FILE` | path | unset (auth off) | File of API keys accepted in the `X-API-Key` header, one per line |
-| `SETTINGS_RELOAD_INTERVAL` | float (seconds) > 0 | `5.0` | Interval between background re-reads of `RUNNER_API_KEYS_FILE` |
+| `SECRETS_RELOAD_INTERVAL` | float (seconds) > 0 | `900.0` | Interval between background re-reads of `RUNNER_API_KEYS_FILE` |
 
 Startup fails with `ValueError` if `DESIGNATE_CONFIG` is unset or empty, if a
 numeric variable does not parse, if `MAX_WORKERS` is below 4, if
-`SETTINGS_RELOAD_INTERVAL` is not positive, or if `RUNNER_API_KEYS_FILE` is set
+`SECRETS_RELOAD_INTERVAL` is not positive, or if `RUNNER_API_KEYS_FILE` is set
 and the file is missing, holds no keys, or holds a key shorter than 16
 characters. No other variables are read by the
 runner. The listen address and port are arguments to `uvicorn`; the image's
@@ -131,16 +131,17 @@ RUNNER_API_KEYS_FILE=/run/secrets/designate/api_keys
 ```
 
 The file is read at startup and then re-read every
-`SETTINGS_RELOAD_INTERVAL` seconds in the background, so keys can be added
+`SECRETS_RELOAD_INTERVAL` seconds in the background, so keys can be added
 and removed without a restart. A reload that finds the file unreadable or
 invalid keeps the current keys and logs an error. See
 [API keys](../guides/deployment.md#api-keys).
 
-### `SETTINGS_RELOAD_INTERVAL`
+### `SECRETS_RELOAD_INTERVAL`
 
-Seconds between background re-reads of the settings files the runner reloads
-while running; currently only `RUNNER_API_KEYS_FILE`. A change takes effect
-at most this long after the file is written. Requests never read these files.
+Seconds between background re-reads of the secret files the runner reloads
+while running; currently only `RUNNER_API_KEYS_FILE`. A change to the file
+takes effect at most this long after it is written; a restart applies it at
+once. Requests never read these files.
 
 ### `LOG_LEVEL`
 
@@ -184,5 +185,5 @@ LOG_LEVEL=INFO
 
 # Authentication: one key per line (generate with `openssl rand -hex 32`)
 # RUNNER_API_KEYS_FILE=/run/secrets/designate/api_keys
-# SETTINGS_RELOAD_INTERVAL=5
+# SECRETS_RELOAD_INTERVAL=900
 ```

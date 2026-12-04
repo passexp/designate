@@ -395,17 +395,20 @@ is missing, holds no keys, or holds a key shorter than 16 characters.
 
 #### Rotating a key
 
-The runner re-reads the file in the background every `SETTINGS_RELOAD_INTERVAL` seconds (default
-5) and logs `API keys reloaded` with the fingerprints of the keys added and removed. Requests never
+The runner re-reads the file in the background every `SECRETS_RELOAD_INTERVAL` seconds (default
+900, i.e. 15 minutes) and logs `API keys reloaded` with the fingerprints of the keys added and removed. Requests never
 read the file. Rotation needs no restart:
 
 1. Append the new key as a second line: `openssl rand -hex 32 >> runner/secrets/api_keys`.
-2. Wait for the `API keys reloaded` log line (at most one interval; on every replica, if several
-   share the file).
+2. Wait for the `API keys reloaded` log line (at most one interval, 15 minutes by default; on
+   every replica, if several share the file).
 3. Move every client to the new key. Each request's log line names the key it used by fingerprint
    (`api_key=1a2b3c4d`, the first 8 hex digits of the key's SHA-256), so you can see when nothing
    uses the old key any more.
 4. Delete the old key's line and wait for the reload again.
+
+To revoke a leaked key immediately rather than at the next reload, delete its line and restart
+the runner (`docker compose restart runner`), which reads the file at startup.
 
 If the file becomes unreadable or invalid (empty, a short key, or briefly missing while an editor
 saves it), the runner keeps the keys it has and logs an error: a bad edit neither turns

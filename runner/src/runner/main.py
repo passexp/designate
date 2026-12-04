@@ -154,11 +154,11 @@ async def lifespan(app: FastAPI):
             "API-key authentication enabled: %d key(s) from %s, re-read every %ss",
             len(app.state.api_keys),
             runtime.api_keys_file,
-            runtime.settings_reload_interval,
+            runtime.secrets_reload_interval,
         )
         reload_task = asyncio.create_task(
-            reload_api_keys(app.state, runtime.api_keys_file, runtime.settings_reload_interval),
-            name="settings-reload",
+            reload_api_keys(app.state, runtime.api_keys_file, runtime.secrets_reload_interval),
+            name="secrets-reload",
         )
     else:
         app.state.api_keys = frozenset()
