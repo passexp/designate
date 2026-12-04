@@ -3,22 +3,27 @@
 This guide covers the full process of deploying the designate runner — from
 provisioning infrastructure through to a running production service.
 
-!!! danger "The runner has no security boundary of its own — you must supply one"
+!!! danger "The runner's own security boundary is minimal — supply the rest"
 
-    Designate's runner is an **unauthenticated internal service**. Before exposing it to anything, be
-    explicit about what it does not do:
+    By default the runner is an **unauthenticated internal service**. Before exposing it to anything,
+    be explicit about what it does and does not do:
 
-    - **No authentication.** There is no API key, token, session, or credential check on any
-      endpoint. Every route is open to anyone who can reach the port.
-    - **No authorization.** There are no roles or scopes. Any caller who can assign a treatment can
-      also read participant data, trigger a retrain via `POST /train`, and read the full experiment
-      config from `GET /schema`.
+    - **Authentication is optional and off by default.** Unless `RUNNER_API_KEYS_FILE` is set, there
+      is no credential check on any endpoint, and every route is open to anyone who can reach the port.
+      With it set, every endpoint except `GET /health` needs a valid `X-API-Key` header (see
+      [API keys](#api-keys)).
+    - **No authorization.** There are no roles or scopes. Any caller with a valid key (or any caller
+      at all, with auth off) who can assign a treatment can also read participant data, trigger a
+      retrain via `POST /train`, and read the full experiment config from `GET /schema`.
     - **No rate limiting.** Nothing bounds request volume from a single client. `POST /train` is
       expensive and can be called in a loop.
+    - **No TLS.** An API key travels in a request header, so terminate TLS in front of the runner
+      (see [Reverse Proxy and TLS](#reverse-proxy-and-tls)).
 
-    Treat reaching the runner's port as equivalent to full control of the experiment. Deploy it on a
-    private network and put authentication, authorization, and rate limiting in a reverse proxy or
-    gateway in front of it. Do not bind it to a public interface.
+    Without API keys, treat reaching the runner's port as equivalent to full control of the
+    experiment. Either way, deploy it on a private network or behind a reverse proxy or gateway that
+    adds TLS, rate limiting and any authorization you need. Do not bind it to a public interface
+    without API keys and TLS.
 
     Provide the same protection for the database port: DoltgreSQL in the shipped Compose file has no
     password set.
@@ -356,6 +361,76 @@ To use an external PostgreSQL instance without Dolt versioning (e.g., AWS RDS, C
    ```
 This uses `PostgresBackend` without Dolt versioning. The runner creates its tables on first start;
 you lose audit trails and time-travel queries.
+
+### API keys
+
+The runner reads API keys from a file, one key per line, named by `RUNNER_API_KEYS_FILE`. With it
+set, every endpoint except `GET /health` (which load balancers and the Compose healthcheck call
+without credentials) requires an `X-API-Key` header equal to one of the keys. `/docs`, `/redoc` and
+`/openapi.json` stay open; they describe the API but hold no experiment data.
+
+1. Generate a key of at least 16 characters and write it to `runner/secrets/api_keys`. Everything
+   in `runner/secrets/` except its `.gitignore` is ignored by git.
+
+   ```bash
+   openssl rand -hex 32 > runner/secrets/api_keys
+   ```
+
+2. Point the runner at it in `runner/.env`. The shipped Compose file mounts `runner/secrets/`
+   read-only at `/run/secrets/designate`:
+
+   ```bash
+   RUNNER_API_KEYS_FILE=/run/secrets/designate/api_keys
+   ```
+
+3. Recreate the runner (`docker compose up -d runner`) and send the key on every request:
+
+   ```bash
+   curl -H "X-API-Key: $(cat runner/secrets/api_keys)" https://experiment.example.com/schema
+   ```
+
+A missing or wrong key returns `401` with code `unauthorized` and a `WWW-Authenticate: ApiKey`
+header. Every key unlocks every endpoint; the keys are interchangeable. Startup fails if the file
+is missing, holds no keys, or holds a key shorter than 16 characters.
+
+#### Rotating a key
+
+The runner re-reads the file in the background every `SECRETS_RELOAD_INTERVAL` seconds (default
+900, i.e. 15 minutes) and logs `API keys reloaded` with the fingerprints of the keys added and removed. Requests never
+read the file. Rotation needs no restart:
+
+1. Add the new key as a second line. Write the new file next to the old one and move it into
+   place, so a reload never reads a half-written key:
+
+   ```bash
+   cd runner/secrets
+   { cat api_keys; openssl rand -hex 32; } > api_keys.new && mv api_keys.new api_keys
+   ```
+
+2. Wait for the `API keys reloaded` log line (at most one interval, 15 minutes by default; on
+   every replica, if several share the file).
+3. Move every client to the new key. Each request's log line names the key it used by fingerprint
+   (`api_key=1a2b3c4d`, the first 8 hex digits of the key's SHA-256), so you can see when nothing
+   uses the old key any more.
+4. Remove the old key the same way (for example
+   `grep -vx '<old key>' api_keys > api_keys.new && mv api_keys.new api_keys`) and wait for the
+   reload again.
+
+To revoke a leaked key immediately rather than at the next reload, delete its line and restart
+the runner (`docker compose restart runner`), which reads the file at startup.
+
+If the file becomes unreadable or invalid (empty, a short key, or briefly missing while an editor
+saves it), the runner keeps the keys it has and logs an error: a bad edit neither turns
+authentication off nor locks clients out.
+
+Mount the directory that holds the file, not the file itself. A single-file bind mount keeps
+showing the old file after it is replaced (by `mv`, or by an editor's save), so the runner would
+never see the change.
+Kubernetes secret volumes and directory mounts update in place.
+
+Browser clients calling the runner cross-origin (`CORS_ALLOWED_ORIGINS`) may send `X-API-Key`, but a
+key shipped to a browser is visible to every participant; prefer calling the runner from your
+own backend.
 
 ### Reverse Proxy and TLS
 

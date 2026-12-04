@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Optional API-key authentication. Set `RUNNER_API_KEYS_FILE` to a file of
+  keys, one per line (each at least 16 characters), and every endpoint except
+  `GET /health` requires a matching `X-API-Key` header; a missing or wrong key
+  returns `401` with error code `unauthorized`. The file is re-read in the
+  background every `SECRETS_RELOAD_INTERVAL` seconds (default 900), so keys
+  rotate without a restart. Unset, the API stays unauthenticated and the
+  runner logs a warning at startup.
+- Request log lines name the API key used by fingerprint (`api_key=…`, a
+  SHA-256 prefix, never the key).
+- `docker-compose.yml` mounts `runner/secrets/` read-only at
+  `/run/secrets/designate`.
+
 ## [0.1.0] - 2026-12-03
 
 First release on PyPI.

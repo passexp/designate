@@ -22,6 +22,7 @@
       "ErrorCode": {
         "description": "Machine-readable reason for an error response.",
         "enum": [
+          "unauthorized",
           "invalid_request",
           "invalid_covariates",
           "invalid_response",
@@ -308,6 +309,14 @@
         "title": "TreatmentResponse",
         "type": "object"
       }
+    },
+    "securitySchemes": {
+      "APIKeyHeader": {
+        "description": "Required when the runner is started with RUNNER_API_KEYS_FILE.",
+        "in": "header",
+        "name": "X-API-Key",
+        "type": "apiKey"
+      }
     }
   },
   "paths": {
@@ -336,6 +345,16 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error code: `unauthorized`"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -357,6 +376,11 @@
             "description": "Error code: `service_unavailable`"
           }
         },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ],
         "summary": "Assign"
       }
     },
@@ -397,6 +421,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error code: `unauthorized`"
           },
           "404": {
             "content": {
@@ -439,6 +473,11 @@
             "description": "Error code: `service_unavailable`"
           }
         },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ],
         "summary": "Assign Treatment"
       }
     },
@@ -467,6 +506,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error code: `unauthorized`"
           },
           "404": {
             "content": {
@@ -499,6 +548,11 @@
             "description": "Error code: `service_unavailable`"
           }
         },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ],
         "summary": "Get Treatment"
       }
     },
@@ -548,6 +602,16 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error code: `unauthorized`"
+          },
           "503": {
             "content": {
               "application/json": {
@@ -559,6 +623,11 @@
             "description": "Error code: `service_unavailable`"
           }
         },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ],
         "summary": "Metrics"
       }
     },
@@ -579,6 +648,16 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error code: `unauthorized`"
+          },
           "503": {
             "content": {
               "application/json": {
@@ -590,6 +669,11 @@
             "description": "Error code: `service_unavailable`"
           }
         },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ],
         "summary": "Schema"
       }
     },
@@ -618,6 +702,16 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error code: `unauthorized`"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -639,6 +733,11 @@
             "description": "Error code: `service_unavailable`"
           }
         },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ],
         "summary": "Submit Covariates"
       }
     },
@@ -666,6 +765,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error code: `unauthorized`"
           },
           "404": {
             "content": {
@@ -708,6 +817,11 @@
             "description": "Error code: `service_unavailable`"
           }
         },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ],
         "summary": "Submit Observations"
       }
     },
@@ -728,6 +842,16 @@
         "responses": {
           "204": {
             "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error code: `unauthorized`"
           },
           "404": {
             "content": {
@@ -770,6 +894,11 @@
             "description": "Error code: `service_unavailable`"
           }
         },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ],
         "summary": "Submit Response"
       }
     },
@@ -798,6 +927,16 @@
             },
             "description": "Error code: `training_failed`"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error code: `unauthorized`"
+          },
           "503": {
             "content": {
               "application/json": {
@@ -809,6 +948,11 @@
             "description": "Error code: `service_unavailable`"
           }
         },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ],
         "summary": "Train"
       }
     }

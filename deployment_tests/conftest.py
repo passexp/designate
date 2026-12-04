@@ -20,6 +20,7 @@ COMPOSE_FILE = Path(__file__).parent / "docker-compose.test.yml"
 BASE_URL = "http://localhost:18000"
 JUPYTER_BASE_URL = "http://localhost:18888"
 JUPYTER_TOKEN = "test-token"
+RUNNER_API_KEY = (Path(__file__).parent / "secrets" / "api_keys").read_text().strip()
 
 
 def _docker_env() -> dict[str, str]:
@@ -137,8 +138,9 @@ def docker_services():
 
 @pytest.fixture()
 def client(docker_services: str) -> Generator[httpx.Client]:
-    """Return an httpx client pointed at the running service."""
-    with httpx.Client(base_url=docker_services, timeout=35) as c:
+    """Return an httpx client pointed at the running service, sending its API key."""
+    headers = {"X-API-Key": RUNNER_API_KEY}
+    with httpx.Client(base_url=docker_services, timeout=35, headers=headers) as c:
         yield c
 
 

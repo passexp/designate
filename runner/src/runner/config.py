@@ -25,6 +25,17 @@ def cors_allowed_origins_from_env(env: Mapping[str, str] | None = None) -> tuple
     )
 
 
+def _api_keys_file(env: Mapping[str, str]) -> Path | None:
+    """``RUNNER_API_KEYS_FILE``; set but blank is an error, not "auth off"."""
+    if "RUNNER_API_KEYS_FILE" not in env:
+        return None
+    value = env["RUNNER_API_KEYS_FILE"].strip()
+    if not value:
+        msg = "RUNNER_API_KEYS_FILE is set but empty; unset it to turn authentication off"
+        raise ValueError(msg)
+    return Path(value)
+
+
 @dataclass(frozen=True)
 class RuntimeConfig:
     """Runtime configuration for the designate runner.
@@ -47,6 +58,11 @@ class RuntimeConfig:
         plugins: Modules imported before the experiment config is loaded,
             so custom models they register (``register_model``) can be
             named in ``model.type``.
+        api_keys_file: File of API keys, one per line.  When set, every
+            endpoint except ``GET /health`` needs one of them in the
+            ``X-API-Key`` header; unset, authentication is off.
+        secrets_reload_interval: Seconds between background re-reads of
+            secret files (``api_keys_file``).  Defaults to 15 minutes.
     """
 
     config_path: Path
@@ -57,10 +73,15 @@ class RuntimeConfig:
     max_workers: int = 4
     log_level: str = "INFO"
     plugins: tuple[str, ...] = ()
+    api_keys_file: Path | None = None
+    secrets_reload_interval: float = 900.0
 
     def __post_init__(self) -> None:
         if self.max_workers < _MIN_WORKERS:
             msg = f"MAX_WORKERS must be at least {_MIN_WORKERS}, got {self.max_workers}"
+            raise ValueError(msg)
+        if self.secrets_reload_interval <= 0:
+            msg = f"SECRETS_RELOAD_INTERVAL must be positive, got {self.secrets_reload_interval}"
             raise ValueError(msg)
 
     @classmethod
@@ -75,8 +96,9 @@ class RuntimeConfig:
             A populated ``RuntimeConfig``.
 
         Raises:
-            ValueError: If ``DESIGNATE_CONFIG`` is not set or ``MAX_WORKERS``
-                is below 4.
+            ValueError: If ``DESIGNATE_CONFIG`` is not set, ``MAX_WORKERS``
+                is below 4, ``SECRETS_RELOAD_INTERVAL`` is not positive or
+                ``RUNNER_API_KEYS_FILE`` is set but empty.
         """
         if env is None:
             env = dict(os.environ)
@@ -100,5 +122,9 @@ class RuntimeConfig:
             log_level=env.get("LOG_LEVEL", cls.log_level),
             plugins=tuple(
                 m.strip() for m in env.get("DESIGNATE_PLUGINS", "").split(",") if m.strip()
+            ),
+            api_keys_file=_api_keys_file(env),
+            secrets_reload_interval=float(
+                env.get("SECRETS_RELOAD_INTERVAL", cls.secrets_reload_interval)
             ),
         )

@@ -22,6 +22,8 @@ from pydantic import BaseModel
 class ErrorCode(StrEnum):
     """Machine-readable reason for an error response."""
 
+    UNAUTHORIZED = "unauthorized"
+    """API keys are configured and the request has no valid ``X-API-Key`` header."""
     INVALID_REQUEST = "invalid_request"
     """The request does not match the endpoint's schema (``detail`` lists the fields)."""
     INVALID_COVARIATES = "invalid_covariates"
@@ -43,6 +45,7 @@ class ErrorCode(StrEnum):
 
 #: The one HTTP status of each code.
 STATUS: dict[ErrorCode, int] = {
+    ErrorCode.UNAUTHORIZED: 401,
     ErrorCode.INVALID_REQUEST: 422,
     ErrorCode.INVALID_COVARIATES: 422,
     ErrorCode.INVALID_RESPONSE: 422,
@@ -68,8 +71,8 @@ class ErrorResponse(BaseModel):
 class ApiError(HTTPException):
     """An error with a stable :class:`ErrorCode`; the status follows from the code."""
 
-    def __init__(self, code: ErrorCode, detail: Any) -> None:
-        super().__init__(status_code=STATUS[code], detail=detail)
+    def __init__(self, code: ErrorCode, detail: Any, headers: dict[str, str] | None = None) -> None:
+        super().__init__(status_code=STATUS[code], detail=detail, headers=headers)
         self.code = code
 
 
@@ -92,6 +95,7 @@ def install_error_handlers(app: FastAPI) -> None:
         return JSONResponse(
             status_code=exc.status_code,
             content={"detail": jsonable_encoder(exc.detail), "code": exc.code.value},
+            headers=exc.headers,
         )
 
     @app.exception_handler(RequestValidationError)
