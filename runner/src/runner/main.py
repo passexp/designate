@@ -167,29 +167,31 @@ async def lifespan(app: FastAPI):
             "reach the runner. Set RUNNER_API_KEYS_FILE to require an X-API-Key header."
         )
 
-    for module in runtime.plugins:  # custom models register themselves on import
-        importlib.import_module(module)
-    experiment = load_config(runtime.config_path)
-    url = runtime.database_url
-    if url.startswith("dolt://") and not urlparse(url).password:
-        logger.warning(
-            "DoltgreSQL connection has no password. "
-            "Set DOLT_PASSWORD in .env for production deployments."
-        )
-    db = connect_db(url)
-    orch = AsyncOrchestrator(runtime, experiment, db, FilesystemStorage(runtime.storage_path))
-    await orch.start()
-    app.state.orchestrator = orch
+    try:
+        for module in runtime.plugins:  # custom models register themselves on import
+            importlib.import_module(module)
+        experiment = load_config(runtime.config_path)
+        url = runtime.database_url
+        if url.startswith("dolt://") and not urlparse(url).password:
+            logger.warning(
+                "DoltgreSQL connection has no password. "
+                "Set DOLT_PASSWORD in .env for production deployments."
+            )
+        db = connect_db(url)
+        orch = AsyncOrchestrator(runtime, experiment, db, FilesystemStorage(runtime.storage_path))
+        await orch.start()
+        app.state.orchestrator = orch
 
-    yield
+        yield
 
-    await orch.stop()
-    db.close()
-    app.state.orchestrator = None
-    if reload_task is not None:
-        reload_task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await reload_task
+        await orch.stop()
+        db.close()
+        app.state.orchestrator = None
+    finally:  # also when startup or shutdown fails
+        if reload_task is not None:
+            reload_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await reload_task
 
 
 app = FastAPI(

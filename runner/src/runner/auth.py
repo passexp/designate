@@ -84,14 +84,26 @@ async def refresh_api_keys(state: State, path: Path) -> None:
 
 
 async def reload_api_keys(state: State, path: Path, interval: float) -> None:
-    """Refresh ``state.api_keys`` from *path* every *interval* seconds, until cancelled."""
+    """Refresh ``state.api_keys`` from *path* every *interval* seconds, until cancelled.
+
+    An unexpected error is logged and the loop carries on, so revocations
+    keep applying.
+    """
     while True:
         await asyncio.sleep(interval)
-        await refresh_api_keys(state, path)
+        try:
+            await refresh_api_keys(state, path)
+        except Exception:
+            logger.exception("Keeping the current API keys; reloading them failed")
 
 
-def require_api_key(request: Request, api_key: str | None = Security(_api_key_header)) -> None:
+async def require_api_key(
+    request: Request, api_key: str | None = Security(_api_key_header)
+) -> None:
     """Reject the request unless auth is off or *api_key* is a configured key.
+
+    ``async`` because it does no I/O: a plain ``def`` dependency would make
+    every request wait for a thread in the pool the blocking endpoints share.
 
     On success the key's fingerprint is put on ``request.state.api_key_id``
     for the request log.

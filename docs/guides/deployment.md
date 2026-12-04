@@ -399,13 +399,22 @@ The runner re-reads the file in the background every `SECRETS_RELOAD_INTERVAL` s
 900, i.e. 15 minutes) and logs `API keys reloaded` with the fingerprints of the keys added and removed. Requests never
 read the file. Rotation needs no restart:
 
-1. Append the new key as a second line: `openssl rand -hex 32 >> runner/secrets/api_keys`.
+1. Add the new key as a second line. Write the new file next to the old one and move it into
+   place, so a reload never reads a half-written key:
+
+   ```bash
+   cd runner/secrets
+   { cat api_keys; openssl rand -hex 32; } > api_keys.new && mv api_keys.new api_keys
+   ```
+
 2. Wait for the `API keys reloaded` log line (at most one interval, 15 minutes by default; on
    every replica, if several share the file).
 3. Move every client to the new key. Each request's log line names the key it used by fingerprint
    (`api_key=1a2b3c4d`, the first 8 hex digits of the key's SHA-256), so you can see when nothing
    uses the old key any more.
-4. Delete the old key's line and wait for the reload again.
+4. Remove the old key the same way (for example
+   `grep -vx '<old key>' api_keys > api_keys.new && mv api_keys.new api_keys`) and wait for the
+   reload again.
 
 To revoke a leaked key immediately rather than at the next reload, delete its line and restart
 the runner (`docker compose restart runner`), which reads the file at startup.
@@ -415,7 +424,8 @@ saves it), the runner keeps the keys it has and logs an error: a bad edit neithe
 authentication off nor locks clients out.
 
 Mount the directory that holds the file, not the file itself. A single-file bind mount keeps
-showing the old file after an editor replaces it, so the runner would never see the change.
+showing the old file after it is replaced (by `mv`, or by an editor's save), so the runner would
+never see the change.
 Kubernetes secret volumes and directory mounts update in place.
 
 Browser clients calling the runner cross-origin (`CORS_ALLOWED_ORIGINS`) may send `X-API-Key`, but a

@@ -29,7 +29,10 @@ curl -H "X-API-Key: $RUNNER_API_KEY" http://localhost:8000/schema
 ```
 
 A missing or wrong key returns `401` with code `unauthorized` and a
-`WWW-Authenticate: ApiKey` header, before the request body is validated.
+`WWW-Authenticate: ApiKey` header. The key is checked before the request's
+fields are validated, so an unauthenticated request with an invalid body gets
+`401`, not `422`; a body that is not JSON at all is rejected with `422`
+`invalid_request` first.
 `/docs`, `/redoc` and `/openapi.json` never need a key. See
 [API keys](../guides/deployment.md#api-keys).
 

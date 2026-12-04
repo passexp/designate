@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import textwrap
 import time
@@ -99,6 +100,13 @@ def test_reload_interval_must_be_positive(interval):
         )
 
 
+@pytest.mark.parametrize("value", ["", "  "])
+def test_blank_key_file_variable_is_rejected_not_auth_off(value):
+    """A templating slip must not silently open the API."""
+    with pytest.raises(ValueError, match="RUNNER_API_KEYS_FILE is set but empty"):
+        RuntimeConfig.from_env({"DESIGNATE_CONFIG": "exp.yaml", "RUNNER_API_KEYS_FILE": value})
+
+
 # ── Reloading ──────────────────────────────────────────────────────
 
 
@@ -141,6 +149,61 @@ def test_reload_loop_picks_up_a_rotation(tmp_path):
         return state.api_keys
 
     assert asyncio.run(rotate()) == frozenset({KEY_B})
+
+
+def test_reload_loop_survives_an_unexpected_error(tmp_path, monkeypatch, caplog):
+    """Otherwise revocations would silently stop applying until a restart."""
+    import runner.auth
+
+    path = tmp_path / "api_keys"
+    path.write_text(f"{KEY_B}\n")
+    state = _state(KEY_A)
+    real_refresh = runner.auth.refresh_api_keys
+    calls = 0
+
+    async def flaky_refresh(state: State, path):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise RuntimeError("boom")
+        await real_refresh(state, path)
+
+    monkeypatch.setattr(runner.auth, "refresh_api_keys", flaky_refresh)
+
+    async def run() -> frozenset[str]:
+        task = asyncio.create_task(reload_api_keys(state, path, 0.01))
+        for _ in range(200):
+            await asyncio.sleep(0.01)
+            if state.api_keys != frozenset({KEY_A}):
+                break
+        task.cancel()
+        return state.api_keys
+
+    with caplog.at_level(logging.ERROR, logger="runner.auth"):
+        assert asyncio.run(run()) == frozenset({KEY_B})
+    assert "reloading them failed" in caplog.text
+
+
+def test_failed_startup_cancels_the_reload_task(tmp_path, monkeypatch):
+    """The reload task must not outlive a lifespan whose startup failed."""
+    from runner.main import lifespan
+
+    keys = tmp_path / "api_keys"
+    keys.write_text(f"{KEY_A}\n")
+    monkeypatch.setenv("DESIGNATE_CONFIG", str(tmp_path / "missing.yaml"))
+    monkeypatch.setenv("RUNNER_API_KEYS_FILE", str(keys))
+
+    async def start_and_fail() -> list[asyncio.Task]:
+        with pytest.raises(FileNotFoundError):
+            async with lifespan(app):
+                pass
+        # Checked before asyncio.run tears the loop down and cancels leftovers.
+        return [t for t in asyncio.all_tasks() if t.get_name() == "secrets-reload"]
+
+    try:
+        assert asyncio.run(start_and_fail()) == []
+    finally:
+        app.state.api_keys = frozenset()
 
 
 def test_real_lifespan_loads_and_reloads_the_key_file(tmp_path, monkeypatch):
@@ -193,6 +256,11 @@ def test_real_lifespan_refuses_an_invalid_key_file(tmp_path, monkeypatch):
 
 
 # ── Enforcement ────────────────────────────────────────────────────
+
+
+def test_key_check_runs_on_the_event_loop():
+    """A sync dependency would queue every request for the shared thread pool."""
+    assert inspect.iscoroutinefunction(require_api_key)
 
 
 def test_every_route_but_health_is_protected():

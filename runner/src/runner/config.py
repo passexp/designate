@@ -25,6 +25,17 @@ def cors_allowed_origins_from_env(env: Mapping[str, str] | None = None) -> tuple
     )
 
 
+def _api_keys_file(env: Mapping[str, str]) -> Path | None:
+    """``RUNNER_API_KEYS_FILE``; set but blank is an error, not "auth off"."""
+    if "RUNNER_API_KEYS_FILE" not in env:
+        return None
+    value = env["RUNNER_API_KEYS_FILE"].strip()
+    if not value:
+        msg = "RUNNER_API_KEYS_FILE is set but empty; unset it to turn authentication off"
+        raise ValueError(msg)
+    return Path(value)
+
+
 @dataclass(frozen=True)
 class RuntimeConfig:
     """Runtime configuration for the designate runner.
@@ -86,7 +97,8 @@ class RuntimeConfig:
 
         Raises:
             ValueError: If ``DESIGNATE_CONFIG`` is not set, ``MAX_WORKERS``
-                is below 4 or ``SECRETS_RELOAD_INTERVAL`` is not positive.
+                is below 4, ``SECRETS_RELOAD_INTERVAL`` is not positive or
+                ``RUNNER_API_KEYS_FILE`` is set but empty.
         """
         if env is None:
             env = dict(os.environ)
@@ -111,9 +123,7 @@ class RuntimeConfig:
             plugins=tuple(
                 m.strip() for m in env.get("DESIGNATE_PLUGINS", "").split(",") if m.strip()
             ),
-            api_keys_file=Path(keys_file)
-            if (keys_file := env.get("RUNNER_API_KEYS_FILE"))
-            else None,
+            api_keys_file=_api_keys_file(env),
             secrets_reload_interval=float(
                 env.get("SECRETS_RELOAD_INTERVAL", cls.secrets_reload_interval)
             ),

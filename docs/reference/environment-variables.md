@@ -22,7 +22,7 @@ experiment is, and when the model updates, is in the
 Startup fails with `ValueError` if `DESIGNATE_CONFIG` is unset or empty, if a
 numeric variable does not parse, if `MAX_WORKERS` is below 4, if
 `SECRETS_RELOAD_INTERVAL` is not positive, or if `RUNNER_API_KEYS_FILE` is set
-and the file is missing, holds no keys, or holds a key shorter than 16
+but empty or the file is missing, holds no keys, or holds a key shorter than 16
 characters. No other variables are read by the
 runner. The listen address and port are arguments to `uvicorn`; the image's
 command is `uvicorn runner.main:app --host 0.0.0.0 --port 8000`.
@@ -124,7 +124,8 @@ Path to a file of API keys, one per line; blank lines and surrounding
 whitespace are ignored, and each key must be at least 16 characters. When
 set, every endpoint except `GET /health` needs an `X-API-Key` header equal to
 one of the keys, and returns `401` with code `unauthorized` otherwise. Unset,
-authentication is off and the runner logs a warning at startup.
+authentication is off and the runner logs a warning at startup; set to an
+empty value, startup fails.
 
 ```bash
 RUNNER_API_KEYS_FILE=/run/secrets/designate/api_keys
