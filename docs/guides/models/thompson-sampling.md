@@ -33,7 +33,7 @@ $\Pr(k = \arg\max_j \theta_j)$. Designate needs that probability *vector* to log
 so it computes the vector and then samples the arm from it.
 
 There is no closed form for $\Pr(k = \arg\max_j \theta_j)$ over Beta posteriors, so it is estimated
-by simulation: `n_mc` draws per arm (default 100,000), counting how often each arm has the largest
+by simulation: `n_mc` draws per arm (default 10,000), counting how often each arm has the largest
 draw. The posteriors are fixed within a model version, and so is this vector. It is computed once,
 when the version is built by the background update, from a random generator keyed by the
 experiment seed and the number of responses the version learned from. It is stored with the
@@ -52,7 +52,8 @@ The consequences:
 - Larger `n_mc` gives finer probabilities and follows Thompson Sampling more closely, at a cost
   paid once per version (about $n_{\text{mc}} \times K$ Beta draws). The cost matters when versions
   are frequent, for example with an update after every response, and above all with
-  `updates.mode: response_barrier`, where assignments wait for the update.
+  `updates.mode: response_barrier`, where assignments wait for the update. Replay rebuilds every
+  version of every replication, so it pays the cost too.
 - [`replicate`](../analysis/data-and-replay.md) rebuilds each version from the same data and seed,
   so it reproduces the logged probabilities exactly.
 
@@ -124,7 +125,7 @@ exp = Experiment(
 | `prior_beta` | float | 1.0 | Beta prior shape (higher = more prior "failures") |
 | `outcome_min` | float | 0.0 | Minimum possible outcome (for rescaling to [0,1]) |
 | `outcome_max` | float | 1.0 | Maximum possible outcome (for rescaling to [0,1]) |
-| `n_mc` | int | 100000 | Posterior draws per arm when a version's assignment probabilities are computed (once per version). Probabilities are multiples of `1/n_mc` |
+| `n_mc` | int | 10000 | Posterior draws per arm when a version's assignment probabilities are computed (once per version). Probabilities are multiples of `1/n_mc` |
 
 The seed is set with `model.seed` in a config, or `seed=` in the Python API.
 

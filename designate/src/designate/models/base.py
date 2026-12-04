@@ -106,8 +106,10 @@ class BaseModel(ABC):
 
     :meth:`prepare` precomputes whatever assignment needs from the learned
     state (posterior draws, or the whole probability vector of a
-    :class:`ContextFreeModel`).  The services call it when a version is
-    built and when it is loaded, so requests only read the result.
+    :class:`ContextFreeModel`).  It is computed when a version is stored
+    (if the model stores it) or loaded, so requests only read the result,
+    and recomputed after ``metadata`` is replaced or its
+    ``n_training_samples`` changes.
     """
 
     Params: ClassVar[type[ModelParams]] = ModelParams
@@ -131,10 +133,21 @@ class BaseModel(ABC):
         self.seed = int(np.random.default_rng().integers(2**63)) if seed is None else int(seed)
         self._params = self.Params.model_validate(params)
         self._rng = np.random.default_rng(self.seed % 2**64)
+        self._prepared: Any = None
+        self._prepared_n = -1
         self.metadata = ModelMetadata()
         self.last_assignment_probs: dict[str, float] | None = None
-        self._prepared: Any = None
         self._reset()
+
+    @property
+    def metadata(self) -> ModelMetadata:
+        """Training metadata.  Replacing it (a reset) discards prepared data."""
+        return self._metadata
+
+    @metadata.setter
+    def metadata(self, value: ModelMetadata) -> None:
+        self._metadata = value
+        self._prepared = None
 
     @property
     def params(self) -> ModelParams:
@@ -171,27 +184,24 @@ class BaseModel(ABC):
     def prepare(self) -> None:
         """Precompute what assignment needs from the current learned state.
 
-        Called by the update service before a version is stored and by the
-        assignment service when one is loaded, so requests only read the
-        result; called lazily otherwise.  Idempotent until the learned state
-        changes (see :meth:`_invalidate_prepared`).  Deterministic: anything
-        random comes from :meth:`version_rng`, so a version rebuilt from the
-        same data (for example by replay) prepares identically.
+        Called by the assignment service when a version is loaded (and when
+        a version that stores the result is serialized), so requests only
+        read the result; called lazily otherwise.  The result is kept until
+        ``metadata.n_training_samples`` changes or ``metadata`` is replaced,
+        so learned state must change only together with one of those (as
+        ``train``, ``partial_fit``, ``replay`` and ``absorb`` do).
+        Deterministic: anything random comes from :meth:`version_rng`, so a
+        version rebuilt from the same data (for example by replay) prepares
+        identically.
         """
-        if self._prepared is None:
+        n = self.metadata.n_training_samples
+        if self._prepared is None or self._prepared_n != n:
             self._prepared = self._compute_prepared()
+            self._prepared_n = n
 
     def _compute_prepared(self) -> Any:
         """What :meth:`prepare` stores.  Default: nothing to precompute."""
         return {}
-
-    def _invalidate_prepared(self) -> None:
-        """Discard prepared data after learned state changes.
-
-        :class:`IncrementalModel` calls this after every update and retrain;
-        a model that changes its state in other ways must call it itself.
-        """
-        self._prepared = None
 
     def version_rng(self, stream: int = 0) -> np.random.Generator:
         """A generator keyed by ``(seed, n_training_samples, stream)``.
@@ -318,8 +328,8 @@ class BaseModel(ABC):
     def to_dict(self) -> dict[str, Any]:
         """Serialize to a JSON-compatible dict.
 
-        Includes the prepared data (see :meth:`prepare`) when the model
-        stores it and it has been computed.
+        A model with ``_store_prepared`` includes its prepared data (see
+        :meth:`prepare`), computing it first if needed.
         """
         data = {
             "format_version": FORMAT_VERSION,
@@ -330,7 +340,8 @@ class BaseModel(ABC):
             "trained_at": self.metadata.trained_at.isoformat(),
             "n_training_samples": self.metadata.n_training_samples,
         }
-        if self._store_prepared and self._prepared is not None:
+        if self._store_prepared:
+            self.prepare()
             data["prepared"] = self._prepared
         return data
 
@@ -350,9 +361,9 @@ class BaseModel(ABC):
             trained_at=datetime.fromisoformat(data["trained_at"]),
             n_training_samples=data["n_training_samples"],
         )
-        instance._invalidate_prepared()
         if cls._store_prepared and data.get("prepared") is not None:
             instance._prepared = data["prepared"]
+            instance._prepared_n = instance.metadata.n_training_samples
         return instance
 
 
@@ -393,6 +404,15 @@ class ContextFreeModel(BaseModel):
     """
 
     _store_prepared = True
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        if cls.compute_treatment_probs is not ContextFreeModel.compute_treatment_probs:
+            msg = (
+                f"{cls.__name__} overrides compute_treatment_probs; a ContextFreeModel "
+                "implements _version_probs instead"
+            )
+            raise TypeError(msg)
 
     @abstractmethod
     def _version_probs(self) -> dict[str, float]:
@@ -474,12 +494,10 @@ class IncrementalModel(OutcomeModel):
             raise ValueError(msg)
         self._update(observation)
         self.metadata.n_training_samples += 1
-        self._invalidate_prepared()
 
     def train(self, observations: Sequence[Observation]) -> None:
         self._reset()
         self.metadata = ModelMetadata()
-        self._invalidate_prepared()
         for observation in observations:
             self.partial_fit(observation)
 

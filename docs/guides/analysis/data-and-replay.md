@@ -389,8 +389,10 @@ worker environment. The `statistic` callable must still be picklable when
 
 For data that was never served — a planned covariate stream, say — build `ParticipantData`
 with `from_covariates`. Nothing was logged, so replay fits a fresh preprocessor on the raw
-covariates, and `Schedule.from_updates(config, data)` applies the config's `updates` rule as if
-every response arrived right after its assignment:
+covariates, and `Schedule.from_updates(config, data)` gives the schedule production follows in
+`updates.mode: response_barrier` if every response arrived right after its assignment: after each
+response it checks the thresholds with the rule `MonitorService` applies (including
+`updates.final_update_at`) and makes the update `ModelUpdateService` would make:
 
 ```python
 from analysis.data import ParticipantData
@@ -409,6 +411,15 @@ How each base type is simulated follows production:
 - **Assignment-time models** (BWD) learn from every assignment, in order.
 - **Outcome models** are rebuilt at each full version from every response it used and
   updated at each incremental version with the responses it consumed, in assignment order.
+
+Each version is built with `designate.services.build_version`, the function
+`ModelUpdateService` uses, then serialized and reloaded as production stores and loads it; the
+reloaded model assigns and is the base of the next incremental version.
+
+Replay builds every version of every replication, so the per-version work of a model (for
+example Thompson Sampling's `n_mc` posterior draws per arm) is paid once per version per
+replication. With frequent versions and many replications, a smaller `n_mc` makes replay much
+faster; for `replicate`, `n_mc` must be the value production used.
 
 ## Visualization Example
 

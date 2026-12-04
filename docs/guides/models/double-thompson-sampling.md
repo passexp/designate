@@ -75,7 +75,9 @@ no simulation. Consequently:
   distribution the pair was drawn from.
 - Logged propensities are quantized to multiples of $1/n_{\text{mc}}$.
 - A pair that was never drawn in the `n_mc` runs has probability zero and is absent from
-  `assignment_probs`.
+  `assignment_probs`. That pair cannot be shown to anyone until a later version draws it, so with
+  the default `n_mc` of 1000, pairs whose true probability is well below 1/1000 are excluded for a
+  whole version. Raise `n_mc` if rare pairs matter, or update more often.
 
 Check the minimum logged propensity before inverting weights — see
 [Logged assignments and factual propensities](../analysis/data-and-replay.md#logged-assignments-and-factual-propensities).

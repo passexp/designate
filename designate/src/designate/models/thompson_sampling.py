@@ -29,7 +29,7 @@ class ThompsonSamplingParams(ModelParams):
     prior_beta: float = 1.0
     outcome_min: float = 0.0
     outcome_max: float = 1.0
-    n_mc: int = Field(default=100_000, ge=1)
+    n_mc: int = Field(default=10_000, ge=1)
 
 
 class ThompsonSamplingModel(ContextFreeModel, IncrementalModel):

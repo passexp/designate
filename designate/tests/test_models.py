@@ -392,10 +392,15 @@ class TestContextFreeModels:
         assert restored.compute_treatment_probs(X0) == m.compute_treatment_probs(X0)
         assert calls[0] == 0
 
+    def test_serializing_prepares(self, cls, kwargs, obs):
+        m = self._trained(cls, kwargs, obs)
+        assert m._prepared is None
+        assert "prepared" in m.to_dict()
+
     def test_blob_without_prepared_recomputes_identically(self, cls, kwargs, obs):
         m = self._trained(cls, kwargs, obs)
         data = m.to_dict()
-        assert "prepared" not in data  # not prepared yet
+        del data["prepared"]  # e.g. a blob written before probabilities were stored
         assert cls.from_dict(data).compute_treatment_probs(X0) == m.compute_treatment_probs(X0)
 
     def test_deterministic_given_seed_and_training_data(self, cls, kwargs, obs):
@@ -409,9 +414,19 @@ class TestContextFreeModels:
         assert m._prepared is not None
         if isinstance(m, IncrementalModel):
             m.train([])
-            assert m._prepared is None
             prior = cls(["A", "B", "C"], seed=7, **kwargs)
             assert m.compute_treatment_probs(X0) == prior.compute_treatment_probs(X0)
+
+
+def test_context_free_model_rejects_a_probability_override():
+    class Mixin:
+        def compute_treatment_probs(self, processed_covariates):
+            return {"A": 1.0}
+
+    with pytest.raises(TypeError, match="_version_probs"):
+
+        class Bad(Mixin, FixedProbabilityModel):
+            pass
 
 
 class TestPrepareInvalidation:
@@ -432,6 +447,13 @@ class TestPrepareInvalidation:
         for o in obs[1:]:
             incremental.partial_fit(o)
         assert incremental.compute_treatment_probs(X0) == full.compute_treatment_probs(X0)
+
+    def test_replacing_metadata_invalidates(self):
+        m = ThompsonSamplingModel(["A", "B"], seed=0, n_mc=2000)
+        m.train([_obs("A", 1)] * 5)
+        m.prepare()
+        m.train([_obs("B", 1)] * 5)  # same sample count, different data
+        assert m.compute_treatment_probs(X0)["B"] > 0.5
 
     def test_version_rng_depends_on_training_data_only(self):
         m = ThompsonSamplingModel(["A", "B"], seed=5)
@@ -482,8 +504,10 @@ class TestLinearThompsonSamplingModel:
     def test_update_invalidates_draws(self):
         m = self._trained()
         m.prepare()
+        draws = m._prepared
         m.partial_fit(_obs("A", 1.0, x=[1.0, 1.0]))
-        assert m._prepared is None
+        m.prepare()
+        assert m._prepared is not draws
 
     def test_dimension_includes_intercept(self):
         assert LinearThompsonSamplingModel(["A", "B"], D=3)._B["A"].shape == (4, 4)

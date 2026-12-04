@@ -12,8 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ContextFreeModel`, and `BaseModel.prepare()` / `version_rng()` for custom models: work that
   depends only on the model version is computed once per version, when it is built or loaded, from
   a generator keyed by the experiment seed and the version's training data.
-- `thompson_sampling` takes an `n_mc` hyperparameter (default 100,000): the posterior draws per arm
+- `thompson_sampling` takes an `n_mc` hyperparameter (default 10,000): the posterior draws per arm
   used to compute a version's assignment probabilities.
+- `designate.services.due_update` and `update_kind` (the update rule `MonitorService` applies and the
+  kind of version it leads to) and `build_version` (how `ModelUpdateService` builds each kind of
+  version), so the replay engine follows production exactly.
 
 ### Changed
 

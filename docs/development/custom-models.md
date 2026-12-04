@@ -613,10 +613,15 @@ estimates over a posterior, belongs in `prepare()`, not in
 | Member | Contract |
 |--------|----------|
 | `_compute_prepared() → Any` | Precompute from the current learned state; the result is kept in `self._prepared`. Default: nothing. |
-| `prepare()` | Calls `_compute_prepared` unless already prepared. `ModelUpdateService` calls it before storing a version and `AssignmentService.load_model` before swapping a version in, so requests only read `self._prepared`. Call it at the top of `compute_treatment_probs` too, for the `Experiment` API and replay. |
+| `prepare()` | Calls `_compute_prepared` unless already prepared for the current state. `AssignmentService.load_model` calls it before swapping a version in (and `to_dict` before storing one, with `_store_prepared`), so requests only read `self._prepared`. Call it at the top of `compute_treatment_probs` too, for the `Experiment` API and replay. |
 | `version_rng(stream=0)` | A generator keyed by `(seed, metadata.n_training_samples, stream)`. Draw all randomness in `_compute_prepared` from it, so every process that builds or loads a version, including the replay engine, gets the same result. Never use `self._rng` there. |
-| `_invalidate_prepared()` | Discards the prepared data. `IncrementalModel.partial_fit` and `train` call it, and so does `from_dict`; a model that changes its learned state any other way must call it too. |
 | `_store_prepared` | Class attribute. `True` stores `self._prepared` (which must then be JSON-compatible) in the version's blob, so loading the version skips the computation. Leave it `False` for large or non-JSON data; it is recomputed when the version loads. |
+
+The prepared data is recomputed when `metadata.n_training_samples` changes or
+`metadata` is replaced. The built-in base types keep to that (`train` and
+`replay` assign `self.metadata = ModelMetadata()`, `partial_fit` and `absorb`
+count each unit), so a model that overrides `_compute_prepared` must change its
+learned state only through them, or reset `metadata` itself when it does.
 
 `ContextFreeModel` is this pattern for probabilities that do not depend on
 covariates: its `_compute_prepared` is `_version_probs()`, it stores the
@@ -656,9 +661,9 @@ Sampling shows the contextual case: it prepares its posterior weight draws
 for a `CovariateModel`, `D`). `from_dict` rejects any other `format_version`
 and a mismatched `class`, calls `cls(**init)` (which runs `_reset`), then
 `_set_state(state)`, restores the RNG and the metadata. A model with
-`_store_prepared` also writes `"prepared"` (its precomputed data, once
-`prepare()` has run; stored versions always have it), and `from_dict` restores
-it; without that key it is recomputed on first use. A stored model version
+`_store_prepared` also writes `"prepared"` (its precomputed data, computed
+first if needed), and `from_dict` restores it; without that key it is
+recomputed on first use. A stored model version
 is the UTF-8 JSON of this dict (`serialize_model`); `deserialize_model`
 dispatches on `class` through the registry.
 
