@@ -352,7 +352,7 @@ class TestThompsonSamplingModel:
         p = m.compute_treatment_probs(X0)["B"]
         # B ~ Beta(1, 200) beats A ~ Beta(200, 1) with probability 200·B(200, 201).
         assert p > 0
-        assert p == pytest.approx(200 * math.exp(_betaln(200, 201)), rel=1e-8)
+        assert p == pytest.approx(200 * math.exp(_betaln(200, 201)), rel=1e-8, abs=0)
 
 
 def _betaln(a: float, b: float) -> float:
@@ -375,13 +375,21 @@ class TestBetaArgmaxProbs:
 
     @pytest.mark.parametrize(
         "shapes",
-        [[0.3, 2.5], [1.7, 0.05, 4.0, 12.25], [1.0, 1.0, 1.0], [250.5, 300.0, 7.0]],
+        [
+            [0.3, 2.5],
+            [1.7, 0.05, 4.0, 12.25],
+            [1.0, 1.0, 1.0],
+            [250.5, 300.0, 7.0],
+            # Mixed scales: a sharply peaked arm inside a diffuse arm's integral.
+            [12922.251, 25.912],
+            [1.3, 2.5e6, 7.7e6, 5894.6, 0.6],
+        ],
     )
     def test_beta_a_1_is_proportional_to_a(self, shapes):
         # With F_k(x) = x^{a_k}, P(argmax = k) = a_k / Σ_j a_j, for any real shapes.
         probs = beta_argmax_probs(shapes, [1.0] * len(shapes))
         expected = [s / sum(shapes) for s in shapes]
-        assert probs == pytest.approx(expected, rel=1e-10, abs=1e-14)
+        assert probs == pytest.approx(expected, rel=1e-10, abs=0)
 
     @pytest.mark.parametrize(
         ("a_a", "b_a", "a_b", "b_b"),
@@ -390,8 +398,8 @@ class TestBetaArgmaxProbs:
     def test_integer_two_arm_closed_form(self, a_a, b_a, a_b, b_b):
         p_a, p_b = beta_argmax_probs([a_a, a_b], [b_a, b_b])
         expected = _miller(a_a, b_a, a_b, b_b)
-        assert p_b == pytest.approx(expected, rel=1e-9, abs=1e-15)
-        assert p_a == pytest.approx(1 - expected, rel=1e-9, abs=1e-15)
+        assert p_b == pytest.approx(expected, rel=1e-9, abs=0)
+        assert p_a == pytest.approx(1 - expected, rel=1e-9, abs=0)
 
     @pytest.mark.parametrize("k", [2, 3, 7])
     @pytest.mark.parametrize("shape", [(0.5, 0.5), (1.0, 1.0), (40.0, 3.0), (1e6, 1e6)])
@@ -406,6 +414,13 @@ class TestBetaArgmaxProbs:
             ([1e7, 1e7], [1e7, 1.0001e7]),
             ([2.0, 3.0, 4.0, 5.0, 6.0], [6.0, 5.0, 4.0, 3.0, 2.0]),
             ([1.75, 2.3], [1.25, 4.1]),
+            # Mixed scales that defeated a single uniform grid.
+            ([0.277, 12975269.174], [1.124, 2600629.552]),
+            (
+                [72.387, 6075848.061, 12588.995, 3359.116, 1.071],
+                [53.67, 4469370.879, 9273.338, 2459.846, 1.052],
+            ),
+            ([109345.95, 1.07, 403630.863, 0.049], [151662.552, 2.471, 554608.408, 1.067]),
         ],
     )
     def test_matches_monte_carlo(self, alphas, betas):
