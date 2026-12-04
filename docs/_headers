@@ -1,6 +1,6 @@
 # Cloudflare Pages response headers. Early access: keep every response (HTML,
 # redirects, notebooks, assets) out of search indexes, on the custom domain and
-# on the *.pages.dev aliases alike. Remove this rule (see TODO.md) when the
-# early status is lifted.
+# on the *.pages.dev aliases alike. Remove this rule when the early status is
+# lifted; see https://github.com/passexp/designate/issues/142
 /*
   X-Robots-Tag: noindex, nofollow

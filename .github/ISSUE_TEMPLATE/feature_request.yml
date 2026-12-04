@@ -1,6 +1,7 @@
 name: Feature request
 description: Propose a new capability or a change to existing behavior.
-labels: ["enhancement"]
+type: Feature
+labels: ["status: needs triage"]
 body:
   - type: dropdown
     id: package

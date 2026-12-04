@@ -53,10 +53,15 @@ uv run pytest onorm/tests/  # Run package-specific tests
 - **PyPI publishing:** Tag-triggered (`onorm-v*`, `designate-core-v*`, `designate-runner-v*`, `designate-analysis-v*`) via trusted publishers; the same workflow creates a GitHub release from the package's changelog section for that version (see "Releasing" in `CONTRIBUTING.md`)
 - **Pre-commit:** ruff (check + format) and ty hooks configured in `.pre-commit-config.yaml`
 
-## TODO list
+## Issue tracking
 
-`TODO.md` at the repo root tracks granular, ready-to-act tasks. Each task is a
-`##` title plus a 1–3 sentence description naming files/lines and the expected
-outcome. **Delete the entry when complete** — do not check it off. Add new
-tasks here whenever a follow-up surfaces that is specific enough to act on
+Granular, ready-to-act tasks are tracked as GitHub Issues
+(https://github.com/passexp/designate/issues). Each issue has a short
+imperative title and a 1–3 sentence description naming files/lines and the
+expected outcome; reference related issues by number. Classify every new
+issue with a type, area labels, and a status label where one applies, as
+defined under "Issue triage" in `CONTRIBUTING.md` (set the type with
+`gh api -X PATCH repos/passexp/designate/issues/N -f type=Task`). Close the
+issue when the work lands (e.g. `Closes #N` in the PR). Open a new issue
+(`gh issue create`) whenever a follow-up surfaces that is specific enough to act on
 without further scoping.

@@ -199,6 +199,53 @@ affected package, a minimal reproducible example, and your environment.
 [security policy](https://github.com/passexp/designate/blob/main/SECURITY.md)
 instead.
 
+### Issue triage
+
+Every issue is classified along separate axes. A new issue arrives with a type
+set by its form and the `status: needs triage` label; a maintainer confirms the
+type, adds areas, and removes `status: needs triage`.
+
+**Type** (exactly one, set as the GitHub issue type, not a label):
+
+| Type | Use for |
+|------|---------|
+| Bug | Behavior that contradicts the documentation or a stated guarantee, including incorrect statistical results and broken docs |
+| Feature | A new user-facing capability or API |
+| Task | Refactors, performance work, CI, documentation, and release chores |
+
+**Area** (one or more labels):
+
+| Label | Covers |
+|-------|--------|
+| `area: core` | designate-core (`designate/`) |
+| `area: onorm` | onorm (`onorm/`) |
+| `area: runner` | designate-runner (`runner/`) |
+| `area: analysis` | designate-analysis (`analysis/`) |
+| `area: docs` | The documentation site, package READMEs, and example notebooks |
+| `area: ci` | GitHub Actions workflows and release tooling |
+| `area: deps` | Dependency bounds and Dependabot configuration |
+
+**Status** (at most one label; an open issue without one is accepted and ready
+to work on):
+
+| Label | Meaning |
+|-------|---------|
+| `status: needs triage` | New; type and area not yet confirmed |
+| `status: needs info` | Waiting on the reporter for a reproduction, versions, or configuration |
+| `status: needs decision` | A maintainer must choose a design before work starts |
+| `status: blocked` | Waiting on other work; a comment names the blocking issue |
+
+**Contributor labels:**
+
+- `good first issue`: small in scope, names the files to change, needs no
+  design decision, and a maintainer is ready to review it.
+- `help wanted`: accepted and ready, but no maintainer plans to work on it soon.
+
+Close duplicates and declined requests with GitHub's "duplicate" and "not
+planned" close reasons rather than labels. Close fixed issues from the pull
+request that fixes them (`Closes #N`). Plan releases with milestones; the
+project does not use priority labels.
+
 ## Pull Requests
 
 1. Fork the repository and create a branch from `main`.
