@@ -36,6 +36,13 @@ reads the covariate vector and needs its dimension: the constructor then takes
 a keyword-only `D`, stored as `self.D`, which `build_model` fills in from the
 feature graph's output width.
 
+Add the `ContextFreeModel` mixin (also before the base type) when the
+assignment probabilities do not depend on covariates, as for Thompson
+Sampling: implement `_version_probs() → dict[str, float]` instead of
+`compute_treatment_probs`. The vector is then computed once per model
+version, in the background, stored with the version, and read by every
+request; see [Per-version precomputation](#per-version-precomputation).
+
 A model that is neither a `StaticModel`, an `AssignmentTimeModel` nor an
 `OutcomeModel` makes `ModelUpdateService.train` raise `TypeError`. The replay
 engine (`analysis.replay`) rebuilds versions with the same functions as the
@@ -596,11 +603,38 @@ hold for a custom model.
 [Internals](internals.md#update-flow) for how versions and `trained_version`
 are recorded.
 
+## Per-version precomputation
+
+Assignment requests are latency-sensitive; model updates run in the
+background. Work that depends only on the learned state, such as Monte Carlo
+estimates over a posterior, belongs in `prepare()`, not in
+`compute_treatment_probs`:
+
+| Member | Contract |
+|--------|----------|
+| `_compute_prepared() → Any` | Precompute from the current learned state; the result is kept in `self._prepared`. Default: nothing. |
+| `prepare()` | Calls `_compute_prepared` unless already prepared for the current state. `AssignmentService.load_model` calls it before swapping a version in (and `to_dict` before storing one, with `_store_prepared`), so requests only read `self._prepared`. Call it at the top of `compute_treatment_probs` too, for the `Experiment` API and replay. |
+| `version_rng(stream=0)` | A generator keyed by `(seed, metadata.n_training_samples, stream)`. Draw all randomness in `_compute_prepared` from it, so every process that builds or loads a version, including the replay engine, gets the same result. Never use `self._rng` there. |
+| `_store_prepared` | Class attribute. `True` stores `self._prepared` (which must then be JSON-compatible) in the version's blob, so loading the version skips the computation. Leave it `False` for large or non-JSON data; it is recomputed when the version loads. |
+
+The prepared data is recomputed when `metadata.n_training_samples` changes or
+`metadata` is replaced. The built-in base types keep to that (`train` and
+`replay` assign `self.metadata = ModelMetadata()`, `partial_fit` and `absorb`
+count each unit), so a model that overrides `_compute_prepared` must change its
+learned state only through them, or reset `metadata` itself when it does.
+
+`ContextFreeModel` is this pattern for probabilities that do not depend on
+covariates: its `_compute_prepared` is `_version_probs()`, it stores the
+vector (`_store_prepared = True`), and its `compute_treatment_probs` returns
+it, so every participant under a version logs the same vector. Linear Thompson
+Sampling shows the contextual case: it prepares its posterior weight draws
+(not stored), and a request scores the covariates against them.
+
 ## Mutation Contracts
 
 | Method | Contract |
 |--------|----------|
-| `compute_treatment_probs` | **Pure query.** Must not change learned state. Advancing `self._rng` (Monte Carlo estimates) is allowed. `AssignmentService.predict`, `Experiment.predict` and the replay engine call it without assigning. |
+| `compute_treatment_probs` | **Pure query.** Must not change learned state. Advancing `self._rng` (Monte Carlo estimates) is allowed, but work that depends only on the version belongs in `prepare` (see [Per-version precomputation](#per-version-precomputation)). `AssignmentService.predict`, `Experiment.predict` and the replay engine call it without assigning. |
 | `assign_treatment` | Mutates only in an `AssignmentTimeModel`. Other base types use the default, which changes only `last_assignment_probs`. Services call it through `assign(x, key=...)`, which swaps in the keyed generator for the call. |
 | `partial_fit` / `_update` | Mutates learned state (`IncrementalModel`). |
 | `train` / `replay` | Reset to the prior, then rebuild; the result must not depend on state from before the call. |
@@ -626,7 +660,10 @@ are recorded.
 `init` holds the constructor arguments (labels, seed, every `Params` field and,
 for a `CovariateModel`, `D`). `from_dict` rejects any other `format_version`
 and a mismatched `class`, calls `cls(**init)` (which runs `_reset`), then
-`_set_state(state)`, restores the RNG and the metadata. A stored model version
+`_set_state(state)`, restores the RNG and the metadata. A model with
+`_store_prepared` also writes `"prepared"` (its precomputed data, computed
+first if needed), and `from_dict` restores it; without that key it is
+recomputed on first use. A stored model version
 is the UTF-8 JSON of this dict (`serialize_model`); `deserialize_model`
 dispatches on `class` through the registry.
 

@@ -66,12 +66,18 @@ Each pair is chosen in two phases:
    all other arms are candidates.
 
 The pair-selection procedure is random, and its distribution has no closed form.
-`compute_treatment_probs` runs it `n_mc` times and returns the frequency of each pair;
-`assign_treatment` samples the pair from those frequencies. Consequently:
+It is run `n_mc` times, once per model version, when the background update builds the version, from
+a generator keyed by the experiment seed and the version's training data. The frequencies of the
+pairs are stored with the version; `assign_treatment` samples the pair from them, and a request does
+no simulation. Consequently:
 
+- Every participant under a version logs the same pair probabilities, and they are exactly the
+  distribution the pair was drawn from.
 - Logged propensities are quantized to multiples of $1/n_{\text{mc}}$.
 - A pair that was never drawn in the `n_mc` runs has probability zero and is absent from
-  `assignment_probs`.
+  `assignment_probs`. That pair cannot be shown to anyone until a later version draws it, so with
+  the default `n_mc` of 1000, pairs whose true probability is well below 1/1000 are excluded for a
+  whole version. Raise `n_mc` if rare pairs matter, or update more often.
 
 Check the minimum logged propensity before inverting weights — see
 [Logged assignments and factual propensities](../analysis/data-and-replay.md#logged-assignments-and-factual-propensities).
@@ -118,7 +124,7 @@ print(exp.predict({"session_count": 3}))              # {"algo_a,algo_b": ..., .
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `alpha` | float | 0.5 | Scale of the confidence bounds, $\sqrt{\alpha \log t / n_{ij}}$. Higher values widen them, increasing exploration |
-| `n_mc` | int | 1000 | Monte Carlo runs of the pair selection per probability computation. Higher values give finer propensities at the cost of computation |
+| `n_mc` | int | 1000 | Monte Carlo runs of the pair selection, once per model version. Higher values give finer propensities at the cost of a slower model update |
 
 The seed is set with `model.seed` in a config, or `seed=` in the Python API.
 
@@ -135,8 +141,8 @@ The seed is set with `model.seed` in a config, or `seed=` in the Python API.
 ## What to Watch For
 
 - **State grows quadratically.** With $K$ arms, DTS tracks $K^2$ win counts, and each Monte Carlo
-  run samples $K(K-1)/2$ pairwise preferences. With many arms (more than about 10), probability
-  computation slows down; lower `n_mc` or reduce the arm set.
+  run samples $K(K-1)/2$ pairwise preferences. With many arms (more than about 10), computing a
+  version's probabilities slows model updates (not requests); lower `n_mc` or reduce the arm set.
 - **Validate responses client-side.** The service stores whatever response it receives; see
   [Assignments and Responses](#assignments-and-responses).
 - **Inference.** DTS is outcome-adaptive, so naive win rates are biased. The logged pair
@@ -146,7 +152,8 @@ The seed is set with `model.seed` in a config, or `seed=` in the Python API.
 ## Differences from Wu & Liu (2016)
 
 - The pair shown is sampled from a Monte Carlo estimate of the selection procedure's distribution
-  (`n_mc` runs), so that its probability can be logged, rather than produced by a single run.
+  (`n_mc` runs per model version), so that its probability can be logged, rather than produced by a
+  single run.
 - The two arms are always distinct.
 
 ## References

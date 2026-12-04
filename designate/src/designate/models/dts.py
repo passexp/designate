@@ -12,9 +12,9 @@ from typing import Any, cast
 import numpy as np
 from pydantic import Field
 
-from designate.types import Covariates, Observation, PairAssignment
+from designate.types import Observation, PairAssignment
 
-from .base import IncrementalModel, ModelParams
+from .base import ContextFreeModel, IncrementalModel, ModelParams
 
 TIE = "tie"
 
@@ -24,19 +24,22 @@ class DoubleThompsonSamplingParams(ModelParams):
 
     Attributes:
         alpha: Confidence-bound scale for candidate elimination.
-        n_mc: Monte Carlo pair draws per probability computation.
+        n_mc: Monte Carlo runs of the pair selection when a model version's
+            probabilities are computed (once per version, not per request).
     """
 
     alpha: float = Field(default=0.5, gt=0)
     n_mc: int = Field(default=1000, ge=1)
 
 
-class DoubleThompsonSamplingModel(IncrementalModel):
+class DoubleThompsonSamplingModel(ContextFreeModel, IncrementalModel):
     """Double Thompson Sampling over pairwise win counts.
 
     ``compute_treatment_probs`` returns probabilities over *pairs*, keyed by
     :meth:`PairAssignment.to_label` (``"A,B"``, in ``treatment_labels``
     order), so the logged propensity is that of the pair actually shown.
+    They are the frequencies of ``n_mc`` runs of the selection procedure,
+    computed once per model version from the version's generator.
     """
 
     Params = DoubleThompsonSamplingParams
@@ -91,11 +94,12 @@ class DoubleThompsonSamplingModel(IncrementalModel):
             self.wins[b, a] += 1
         self.t += 1
 
-    def compute_treatment_probs(self, processed_covariates: Covariates) -> dict[str, float]:
+    def _version_probs(self) -> dict[str, float]:
+        rng = self.version_rng()
         counts: dict[str, int] = {}
         for _ in range(self.params.n_mc):
-            arm1 = self._select_first_arm()
-            arm2 = self._select_second_arm(arm1)
+            arm1 = self._select_first_arm(rng)
+            arm2 = self._select_second_arm(arm1, rng)
             key = self._pair_label(arm1, arm2)
             counts[key] = counts.get(key, 0) + 1
         return {k: c / self.params.n_mc for k, c in counts.items()}
@@ -109,10 +113,10 @@ class DoubleThompsonSamplingModel(IncrementalModel):
 
     # ── DTS selection ────────────────────────────────────────────
 
-    def _select_first_arm(self) -> int:
+    def _select_first_arm(self, rng: np.random.Generator) -> int:
         """Phase 1: Select first candidate using confidence bounds."""
         if self.t <= 1:
-            return int(self._rng.integers(self.K))
+            return int(rng.integers(self.K))
 
         win_rates = self.wins / (self.wins + self.wins.T)
         n_comps = np.maximum(self.wins + self.wins.T, 1e-10)
@@ -124,17 +128,17 @@ class DoubleThompsonSamplingModel(IncrementalModel):
         zeta = np.mean(upper > 0.5, axis=1)
         candidates = np.where(zeta == np.max(zeta))[0]
 
-        sampled = self._sample_beta_matrix()
+        sampled = self._sample_beta_matrix(rng)
         win_counts = np.sum(sampled > 0.5, axis=1)[candidates]
 
         final = candidates[win_counts == np.max(win_counts)]
-        return int(self._rng.choice(final))
+        return int(rng.choice(final))
 
-    def _select_second_arm(self, arm1: int) -> int:
+    def _select_second_arm(self, arm1: int, rng: np.random.Generator) -> int:
         """Phase 2: Select second candidate based on first."""
         prefs = np.array(
             [
-                self._rng.beta(self.wins[j, arm1], self.wins.T[j, arm1]) if j != arm1 else 0
+                rng.beta(self.wins[j, arm1], self.wins.T[j, arm1]) if j != arm1 else 0
                 for j in range(self.K)
             ]
         )
@@ -157,13 +161,13 @@ class DoubleThompsonSamplingModel(IncrementalModel):
 
         return 0 if arm1 != 0 else 1  # Fallback
 
-    def _sample_beta_matrix(self) -> np.ndarray:
+    def _sample_beta_matrix(self, rng: np.random.Generator) -> np.ndarray:
         """Sample pairwise win probabilities from Beta posteriors."""
         sampled = np.zeros((self.K, self.K))
 
         for i in range(self.K):
             for j in range(i + 1, self.K):
-                p = self._rng.beta(self.wins[i, j], self.wins.T[i, j])
+                p = rng.beta(self.wins[i, j], self.wins.T[i, j])
                 sampled[i, j] = p
                 sampled[j, i] = 1 - p
 

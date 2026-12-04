@@ -80,7 +80,8 @@ class ModelUpdateService:
         latest = self._db.latest_version()
         if latest is not None:
             return latest.version
-        return self._commit(build_model(self._config), VersionKind.INITIAL, 0, (), preprocessor)
+        model = build_version(self._config, VersionKind.INITIAL)
+        return self._commit(model, VersionKind.INITIAL, 0, (), preprocessor)
 
     def train(self, preprocessor: str | None = None) -> str:
         """Rebuild the model from the database and record it as a new version.
@@ -105,7 +106,8 @@ class ModelUpdateService:
         static = issubclass(cls, StaticModel)
         rows = [] if static else self._query(Predicate.ASSIGNED)
         seed = experiment_seed(self._db, self._storage)
-        model = rebuild(self._config, [self._observation(r) for r in rows], seed=seed)
+        units = [self._observation(r) for r in rows]
+        model = build_version(self._config, VersionKind.FULL, units=units, seed=seed)
         responded = [r for r in rows if r["response"] is not None]
         new = [r["participant_id"] for r in responded if r["trained_version"] is None]
         return self._commit(model, VersionKind.FULL, len(responded), new, preprocessor)
@@ -122,7 +124,7 @@ class ModelUpdateService:
             for r in rows
         ]
         seed = experiment_seed(self._db, self._storage)
-        model = rebuild(self._config, observations, seed=seed)
+        model = build_version(self._config, VersionKind.FULL, units=observations, seed=seed)
         new = [
             (r["participant_id"], r["observation_id"]) for r in rows if r["trained_version"] is None
         ]
@@ -155,7 +157,8 @@ class ModelUpdateService:
         if not rows:
             msg = "No new responses since the last version"
             raise RuntimeError(msg)
-        fold(model, [self._observation(r) for r in rows])
+        new = [self._observation(r) for r in rows]
+        model = build_version(self._config, VersionKind.INCREMENTAL, previous=model, new=new)
         return self._commit(
             model,
             VersionKind.INCREMENTAL,
@@ -176,6 +179,8 @@ class ModelUpdateService:
     ) -> str:
         version_time = now()
         version = _version_string(version_time)
+        # Serializing computes the prepared data a model stores with its version
+        # (e.g. a context-free model's probabilities) here, in the background.
         self._storage.save_model(version, serialize_model(model))
         self._db.insert_version(
             ModelVersion(version, version_time, kind, n_responses, preprocessor),
@@ -217,6 +222,40 @@ def experiment_seed(db: DatabaseBackend, storage: StorageBackend) -> int | None:
     if latest is None:
         return None
     return deserialize_model(storage.load_model(latest.version)).seed
+
+
+def build_version(
+    config: ExperimentConfig,
+    kind: VersionKind,
+    *,
+    previous: BaseModel | None = None,
+    units: Sequence[Observation] = (),
+    new: Sequence[Observation] = (),
+    seed: int | None = None,
+) -> BaseModel:
+    """The model of a new version of *kind* — the one path production and replay share.
+
+    - ``INITIAL``: the prior (:func:`~designate.models.build_model`).
+    - ``FULL``: :func:`rebuild` over *units*, every assigned unit so far.
+    - ``INCREMENTAL``: *previous*, the previous version as loaded from its
+      stored blob, with the *new* units folded in (**mutates** it).
+
+    The returned model is stored with :func:`~designate.models.serialize_model`
+    and served from the reloaded blob.
+    """
+    match kind:
+        case VersionKind.INITIAL:
+            return build_model(config, seed=seed)
+        case VersionKind.FULL:
+            return rebuild(config, units, seed=seed)
+        case VersionKind.INCREMENTAL:
+            if not isinstance(previous, IncrementalModel):
+                msg = "An incremental version needs a previous IncrementalModel to update"
+                raise ValueError(msg)
+            fold(previous, new)
+            return previous
+    msg = f"Unknown version kind {kind!r}"
+    raise ValueError(msg)
 
 
 def rebuild(

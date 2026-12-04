@@ -409,6 +409,13 @@ Version strings are `v` + the UTC creation time as `%Y%m%dT%H%M%S%f`
   `created_at` order (`RuntimeError` if there are none), and the result is
   recorded as kind `incremental` with `n_responses` = previous + new.
 
+The model of every kind of version comes from `build_version(config, kind,
+previous=..., units=..., new=..., seed=...)` (`designate.services`): the prior
+for `initial`, `rebuild` over every unit for `full`, and the previous version
+as loaded from its blob with `fold` over the new units for `incremental`. The
+replay engine builds its versions with the same function, then stores and
+reloads each one as production does.
+
 Errors propagate to the caller; nothing falls back silently.
 
 Observations are built from stored rows: `covariates` from `processed_data`
@@ -420,7 +427,12 @@ without covariates) gives a vector of NaN.
 
 ### MonitorService
 
-`MonitorService(config, db).check_thresholds()` returns a `MonitorAction`:
+`MonitorService(config, db).check_thresholds()` returns a `MonitorAction`.
+It counts units in the database and applies `due_update(updates, total=...,
+untrained=..., latest=..., baseline=...)`, a pure function the replay engine
+also uses; `update_kind(action, model_class)` gives the kind of version that
+`ModelUpdateService` then records (`full` for an incremental update of a
+model that is not an `IncrementalModel`, none for a `StaticModel`). The rule:
 
 1. `NONE` for a `StaticModel`.
 2. With `updates.final_update_at`: `NONE` if the latest version's

@@ -12,12 +12,13 @@ from designate import ThompsonSampling, BWD, FixedProbability, DoubleThompsonSam
 from designate.config import load_config, ExperimentConfig
 from designate.preprocessing import Preprocessor, build_graph, features_to_array
 from designate.models import (
-    BaseModel, StaticModel, AssignmentTimeModel, OutcomeModel, IncrementalModel, CovariateModel,
+    BaseModel, StaticModel, AssignmentTimeModel, OutcomeModel, IncrementalModel, CovariateModel, ContextFreeModel,
     ObservationStreamModel, BTSetDisagreementModel, PairwiseRankThenEvaluateModel,
     ModelParams, build_model, register_model, get_model_class, serialize_model, deserialize_model,
     EpsGreedyMixin, EpsGreedyParams, BootstrapTSMixin, BootstrapTSParams, JoblibMixin,
 )
 from designate.services import AssignmentService, ModelUpdateService, MonitorService, MonitorAction
+from designate.services import build_version, due_update, update_kind  # shared with analysis.replay
 from designate.db import connect_db, DatabaseBackend, SQLiteBackend, PostgresBackend, DoltBackend
 from designate.db import ModelVersion, VersionKind, Predicate, ResponseAlreadyRecordedError, ObservationWrite
 from designate.storage import StorageBackend, FilesystemStorage, MemoryStorage
@@ -49,5 +50,5 @@ from designate.types import Observation, DiscreteAssignment, PairAssignment
 - Timestamps are integer UTC microseconds set by the server clock; JSON columns are TEXT. Old databases are rejected at connect.
 - `covariates` only validates/encodes; every learned transformation is a node of the feature graph in `preprocessing.py` (onorm `Graph`). The graph is compiled during config validation. The live preprocessor state belongs to `AssignmentService` and is snapshotted into each version row.
 - Models subclass exactly one of `StaticModel`, `AssignmentTimeModel` (implements `assign_treatment` + `absorb`), `OutcomeModel` (`train`), `IncrementalModel` (`_update`) or `ObservationStreamModel` (`train`, `validate_observation`); `CovariateModel` adds `D`. Hyperparameters are a nested `Params(ModelParams)`. `build_model(config)` is the only config → model path (injects labels, `D`, seed). Stored model = JSON of `to_dict()` (`format_version` 2).
-- `compute_treatment_probs` is a pure query (RNG may advance).
+- `compute_treatment_probs` is a pure query (RNG may advance). Work that depends only on the version goes in `prepare()` (random draws from `version_rng()`, keyed by `(seed, n_training_samples)`); the cache is dropped when `n_training_samples` changes or `metadata` is replaced. `to_dict` prepares models with `_store_prepared` and `AssignmentService.load_model` prepares every loaded version, so requests only read the result. `ContextFreeModel`s (TS, DTS, Tsallis-INF, fixed) precompute their whole probability vector and store it in the version blob; Linear TS precomputes its posterior draws.
 - Balancing Walk Design (BWD) is implemented natively (`designate.models.bwd_model`), not as an external dependency.

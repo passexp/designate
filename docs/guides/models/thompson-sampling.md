@@ -25,22 +25,40 @@ Thompson Sampling maintains a Beta posterior distribution for each treatment arm
 
 With uniform priors ($\alpha = \beta = 1$), assignment starts at roughly 50/50. As the model observes that one arm has better outcomes, it shifts probability toward that arm.
 
-### Probabilities are a Monte Carlo approximation
+### Probabilities are computed once per model version
 
 Textbook Thompson Sampling draws one $\theta_k$ per arm per assignment and takes the argmax, which
 implements probability matching exactly: arm $k$ is played with probability
-$\Pr(k = \arg\max_j \theta_j)$. Designate instead needs an explicit probability *vector* to log as
-the propensity, and that quantity has no closed form over Beta posteriors.
+$\Pr(k = \arg\max_j \theta_j)$. Designate needs that probability *vector* to log as the propensity,
+so it computes the vector and then samples the arm from it.
 
-`compute_treatment_probs` therefore estimates it by simulation: it draws 1000 samples per arm and
-returns the fraction of draws in which each arm was the maximum. The consequences:
+There is no closed form for $\Pr(k = \arg\max_j \theta_j)$ over Beta posteriors, so it is estimated
+by simulation: `n_mc` draws per arm (default 10,000), counting how often each arm has the largest
+draw. The posteriors are fixed within a model version, and so is this vector. It is computed once,
+when the version is built by the background update, from a random generator keyed by the
+experiment seed and the number of responses the version learned from. It is stored with the
+version, and every assignment under that version reads it. A request does no simulation.
 
-- Logged propensities are quantized to multiples of $1/1000$.
-- An arm whose true probability is below roughly $10^{-3}$ can log a propensity of exactly zero,
-  which is a positivity violation for any weighted estimator.
-- The draw count is fixed at 1000 regardless of how often the model is retrained.
+The consequences:
 
-Check the minimum logged propensity before inverting weights — see
+- Every participant assigned under a version logs the same `assignment_probs`.
+- The logged vector is exactly the distribution the arm was drawn from, so it is the true
+  assignment probability of the design that ran, not an estimate of it. Monte Carlo error only
+  affects how closely that design follows ideal Thompson Sampling.
+- Probabilities are multiples of $1/n_{\text{mc}}$. An arm whose true probability is well below
+  $1/n_{\text{mc}}$ usually gets probability zero for that version. It is then never assigned, so
+  no assigned participant has a propensity of zero, but the design excludes that arm until a later
+  version gives it mass.
+- Larger `n_mc` gives finer probabilities and follows Thompson Sampling more closely, at a cost
+  paid once per version (about $n_{\text{mc}} \times K$ Beta draws). The cost matters when versions
+  are frequent, for example with an update after every response, and above all with
+  `updates.mode: response_barrier`, where assignments wait for the update. Replay rebuilds every
+  version of every replication, so it pays the cost too.
+- [`replicate`](../analysis/data-and-replay.md) rebuilds each version from the same data and seed,
+  so it reproduces the logged probabilities exactly.
+
+Small propensities still give large inverse weights. Check the minimum logged propensity before
+weighting — see
 [Logged assignments and factual propensities](../analysis/data-and-replay.md#logged-assignments-and-factual-propensities).
 
 ### Continuous outcomes use a pseudo-likelihood
@@ -107,6 +125,7 @@ exp = Experiment(
 | `prior_beta` | float | 1.0 | Beta prior shape (higher = more prior "failures") |
 | `outcome_min` | float | 0.0 | Minimum possible outcome (for rescaling to [0,1]) |
 | `outcome_max` | float | 1.0 | Maximum possible outcome (for rescaling to [0,1]) |
+| `n_mc` | int | 10000 | Posterior draws per arm when a version's assignment probabilities are computed (once per version). Probabilities are multiples of `1/n_mc` |
 
 The seed is set with `model.seed` in a config, or `seed=` in the Python API.
 

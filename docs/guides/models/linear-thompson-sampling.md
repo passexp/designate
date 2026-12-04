@@ -32,7 +32,7 @@ On each assignment:
 2. Compute predicted reward $x^\top \tilde\theta_a$ for the current participant's context $x$
 3. Assign the treatment with the highest predicted reward
 
-The probability returned by `compute_treatment_probs()` is estimated via Monte Carlo: draw many posterior samples and count how often each arm wins.
+The probability returned by `compute_treatment_probs()` is estimated via Monte Carlo: the fraction of `n_mc` posterior weight draws per arm under which each arm scores highest for the participant's $x$. The posterior is fixed within a model version, so the draws are made once per version, from a generator keyed by the experiment seed and the version's training data, when the background update builds the version or a runner loads it. A request only scores its covariates against the stored draws (an `n_mc` × K × d product) and takes the argmax; it does no sampling or triangular solves. Two participants with the same covariates under the same version log the same probabilities, and the treatment is drawn from that logged vector.
 
 **Why it works:** Early on, posteriors are wide (high uncertainty), so the algorithm explores broadly. As data accumulates, posteriors concentrate around the true reward function, and the algorithm converges to the best arm for each context.
 
@@ -129,7 +129,7 @@ result = model.assign_treatment(np.array([0.1, 0.5, 0.2]))
 | `intercept` | bool | True | Whether to prepend a 1.0 to the feature vector (bias term) |
 | `outcome_min` | float | 0.0 | Minimum possible outcome (for rescaling to [0,1]) |
 | `outcome_max` | float | 1.0 | Maximum possible outcome (for rescaling to [0,1]) |
-| `n_mc` | int | 1000 | Number of Monte Carlo samples for probability estimation |
+| `n_mc` | int | 1000 | Posterior weight draws per arm, made once per model version. Probabilities are multiples of `1/n_mc`; a request costs an `n_mc` × K × d product |
 
 `D` is supplied from the feature graph. The seed is set with `model.seed` in a config, or `seed=` in
 the Python API.
@@ -160,6 +160,7 @@ Linear Thompson Sampling is the right choice when you believe the optimal treatm
 - **`alpha` controls exploration.** Higher values of `alpha` widen the posterior, encouraging more exploration. If the model is exploiting too aggressively early on, increase `alpha`. If it's still exploring after many observations, decrease it.
 - **Inference requires weighting.** As an outcome-adaptive model, naive estimates are biased. Weight
   by the **logged** `assignment_probs` recorded at assignment time, not by replay output. Like
-  Thompson Sampling, these probabilities come from `n_mc` Monte Carlo draws, so they are quantized to
-  multiples of `1/n_mc` and can reach zero — check positivity before inverting. See
+  Thompson Sampling's, these probabilities come from `n_mc` Monte Carlo draws, so they are quantized
+  to multiples of `1/n_mc`. An arm at zero is never assigned, but small values give large weights —
+  check the minimum before inverting. See
   [Logged assignments and factual propensities](../analysis/data-and-replay.md#logged-assignments-and-factual-propensities).

@@ -20,12 +20,18 @@ from designate.config.schema import (
 )
 from designate.db.base import Predicate, VersionKind
 from designate.db.sqlite import SQLiteBackend
-from designate.models import BWDModel, ModelType, ThompsonSamplingModel, TsallisInfModel
+from designate.models import (
+    BWDModel,
+    FixedProbabilityModel,
+    ModelType,
+    ThompsonSamplingModel,
+    TsallisInfModel,
+)
 from designate.models.serialization import deserialize_model
 from designate.preprocessing import features_to_array
 from designate.services.assignment import AssignmentService
 from designate.services.model_update import ModelUpdateService, experiment_seed
-from designate.services.monitor import MonitorAction, MonitorService
+from designate.services.monitor import MonitorAction, MonitorService, due_update, update_kind
 from designate.storage.memory import MemoryStorage
 from designate.types import DiscreteAssignment
 
@@ -128,6 +134,35 @@ class TestAssignmentService:
         svc = AssignmentService(config, db, storage)
         svc.load_model()
         assert svc.model_version == v1
+
+
+class TestPreparedVersions:
+    """Per-version work happens when a version is built or loaded, not per request."""
+
+    def test_versions_are_stored_prepared(self, ts_config, db, storage):
+        v0 = _seed_model(ts_config, db, storage)
+        assert "prepared" in json.loads(storage.load_model(v0))
+        svc = AssignmentService(ts_config, db, storage)
+        svc.load_model()
+        _assign_and_respond(svc, db, range(5))
+        v1 = ModelUpdateService(ts_config, db, storage).incremental_update()
+        stored = json.loads(storage.load_model(v1))
+        assert stored["prepared"] == _latest_model(db, storage).compute_treatment_probs([])
+
+    def test_requests_read_the_loaded_vector(self, ts_config, db, storage, monkeypatch):
+        _seed_model(ts_config, db, storage)
+        svc = AssignmentService(ts_config, db, storage)
+        svc.load_model()
+        model = svc._model
+        assert model is not None and model._prepared is not None
+        monkeypatch.setattr(model, "_version_probs", lambda: pytest.fail("computed per request"))
+        for i in range(5):
+            svc.assign(f"p{i}", {"age": 20 + i})
+        probs = {
+            json.dumps(db.get_participant(f"p{i}", ["assignment_probs"])["assignment_probs"])
+            for i in range(5)
+        }
+        assert len(probs) == 1
 
 
 # ── ModelUpdateService ──
@@ -435,6 +470,41 @@ def norm_config() -> ExperimentConfig:
 
 def _stats(svc: AssignmentService) -> dict:
     return json.loads(svc._preprocessor.to_json())
+
+
+class TestDueUpdate:
+    def _due(
+        self,
+        final: int | None = None,
+        *,
+        total: int,
+        untrained: int,
+        latest: int | None = None,
+        baseline: int = 0,
+    ) -> MonitorAction:
+        updates = UpdatesConfig(incremental_every=5, retrain_every=20, final_update_at=final)
+        return due_update(
+            updates, total=total, untrained=untrained, latest=latest, baseline=baseline
+        )
+
+    def test_thresholds(self):
+        assert self._due(total=4, untrained=4) is MonitorAction.NONE
+        assert self._due(total=5, untrained=5) is MonitorAction.INCREMENTAL_UPDATE
+        assert self._due(total=20, untrained=5, latest=15) is MonitorAction.FULL_RETRAIN
+        assert self._due(total=20, untrained=0, latest=20, baseline=20) is MonitorAction.NONE
+
+    def test_final_update(self):
+        due = self._due(final=7, total=7, untrained=2, latest=5)
+        assert due is MonitorAction.INCREMENTAL_UPDATE
+        assert self._due(final=7, total=40, untrained=33, latest=7) is MonitorAction.NONE
+
+    def test_update_kind(self):
+        inc, full = MonitorAction.INCREMENTAL_UPDATE, MonitorAction.FULL_RETRAIN
+        assert update_kind(inc, ThompsonSamplingModel) is VersionKind.INCREMENTAL
+        assert update_kind(full, ThompsonSamplingModel) is VersionKind.FULL
+        assert update_kind(inc, BWDModel) is VersionKind.FULL
+        assert update_kind(inc, FixedProbabilityModel) is None
+        assert update_kind(MonitorAction.NONE, ThompsonSamplingModel) is None
 
 
 class TestAssignmentServicePreprocessing:

@@ -4,9 +4,15 @@ from __future__ import annotations
 
 import enum
 
-from designate.config.schema import ExperimentConfig
+from designate.config.schema import ExperimentConfig, UpdatesConfig
 from designate.db.base import DatabaseBackend, Predicate, VersionKind
-from designate.models import ObservationStreamModel, StaticModel, get_model_class
+from designate.models import (
+    BaseModel,
+    IncrementalModel,
+    ObservationStreamModel,
+    StaticModel,
+    get_model_class,
+)
 
 
 class MonitorAction(enum.Enum):
@@ -15,6 +21,53 @@ class MonitorAction(enum.Enum):
     NONE = "none"
     INCREMENTAL_UPDATE = "incremental_update"
     FULL_RETRAIN = "full_retrain"
+
+
+def due_update(
+    updates: UpdatesConfig,
+    *,
+    total: int,
+    untrained: int,
+    latest: int | None,
+    baseline: int,
+) -> MonitorAction:
+    """The update the ``updates`` thresholds call for (the rule :class:`MonitorService` applies).
+
+    A pure function of the unit counts, so the replay engine applies the
+    same rule to simulated data.
+
+    Args:
+        updates: The experiment's update thresholds.
+        total: Outcome units stored so far.
+        untrained: Units no model version has learned from yet.
+        latest: ``n_responses`` of the latest version (``None`` if none).
+        baseline: ``n_responses`` of the latest full or initial version
+            (0 if none).
+    """
+    final = updates.final_update_at
+    if final is not None:
+        if latest is not None and latest >= final:
+            return MonitorAction.NONE
+        if total >= final:
+            return MonitorAction.INCREMENTAL_UPDATE
+    if total - baseline >= updates.retrain_every:
+        return MonitorAction.FULL_RETRAIN
+    if untrained >= updates.incremental_every:
+        return MonitorAction.INCREMENTAL_UPDATE
+    return MonitorAction.NONE
+
+
+def update_kind(action: MonitorAction, model_cls: type[BaseModel]) -> VersionKind | None:
+    """The kind of version :class:`~designate.services.ModelUpdateService` records for *action*.
+
+    A model that cannot update incrementally is rebuilt instead, and a
+    :class:`StaticModel` records no update.
+    """
+    if action is MonitorAction.NONE or issubclass(model_cls, StaticModel):
+        return None
+    if action is MonitorAction.INCREMENTAL_UPDATE and issubclass(model_cls, IncrementalModel):
+        return VersionKind.INCREMENTAL
+    return VersionKind.FULL
 
 
 class MonitorService:
@@ -49,21 +102,15 @@ class MonitorService:
         )
 
     def check_thresholds(self) -> MonitorAction:
-        """Return the update that is due, if any."""
+        """Return the update that is due, if any (see :func:`due_update`)."""
         if self._static:
             return MonitorAction.NONE
-        total = self._count()
-        final = self._updates.final_update_at
-        if final is not None:
-            latest = self._db.latest_version()
-            if latest is not None and latest.n_responses >= final:
-                return MonitorAction.NONE
-            if total >= final:
-                return MonitorAction.INCREMENTAL_UPDATE
+        latest = self._db.latest_version()
         baseline = self._db.latest_version(kinds=[VersionKind.FULL, VersionKind.INITIAL])
-        since_full = total - (baseline.n_responses if baseline else 0)
-        if since_full >= self._updates.retrain_every:
-            return MonitorAction.FULL_RETRAIN
-        if self._count(untrained=True) >= self._updates.incremental_every:
-            return MonitorAction.INCREMENTAL_UPDATE
-        return MonitorAction.NONE
+        return due_update(
+            self._updates,
+            total=self._count(),
+            untrained=self._count(untrained=True),
+            latest=latest.n_responses if latest else None,
+            baseline=baseline.n_responses if baseline else 0,
+        )

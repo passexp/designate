@@ -9,29 +9,35 @@ from __future__ import annotations
 from typing import Any, cast
 
 import numpy as np
+from pydantic import Field
 
-from designate.types import Covariates, Observation
+from designate.types import Observation
 
 from ._util import rescale
-from .base import IncrementalModel, ModelParams
-
-_N_DRAWS = 1000
+from .base import ContextFreeModel, IncrementalModel, ModelParams
 
 
 class ThompsonSamplingParams(ModelParams):
-    """Hyperparameters for :class:`ThompsonSamplingModel`."""
+    """Hyperparameters for :class:`ThompsonSamplingModel`.
+
+    Attributes:
+        n_mc: Posterior draws per arm when a model version's assignment
+            probabilities are computed (once per version, not per request).
+    """
 
     prior_alpha: float = 1.0
     prior_beta: float = 1.0
     outcome_min: float = 0.0
     outcome_max: float = 1.0
+    n_mc: int = Field(default=10_000, ge=1)
 
 
-class ThompsonSamplingModel(IncrementalModel):
+class ThompsonSamplingModel(ContextFreeModel, IncrementalModel):
     """Independent Beta(alpha, beta) posterior per treatment arm.
 
     Assignment probabilities are the Monte Carlo frequency with which each
-    arm has the largest posterior draw.
+    arm has the largest posterior draw, over ``n_mc`` draws from the
+    version's generator.  They are computed once per model version.
     """
 
     Params = ThompsonSamplingParams
@@ -51,13 +57,12 @@ class ThompsonSamplingModel(IncrementalModel):
         self.alphas[t] += r
         self.betas[t] += 1.0 - r
 
-    def compute_treatment_probs(self, processed_covariates: Covariates) -> dict[str, float]:
-        labels = self.treatment_labels
-        draws = np.column_stack(
-            [self._rng.beta(self.alphas[t], self.betas[t], size=_N_DRAWS) for t in labels]
-        )
+    def _version_probs(self) -> dict[str, float]:
+        labels, n = self.treatment_labels, self.params.n_mc
+        rng = self.version_rng()
+        draws = np.column_stack([rng.beta(self.alphas[t], self.betas[t], size=n) for t in labels])
         wins = np.bincount(np.argmax(draws, axis=1), minlength=len(labels))
-        return {t: float(w) / _N_DRAWS for t, w in zip(labels, wins, strict=True)}
+        return {t: float(w) / n for t, w in zip(labels, wins, strict=True)}
 
     def _get_state(self) -> dict[str, Any]:
         return {"alphas": dict(self.alphas), "betas": dict(self.betas)}

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `Schedule.from_updates` applies production's update rule after every response, as the runner does
+  in `updates.mode: response_barrier`. It now honors `updates.final_update_at`, which it ignored.
+- Replay builds each model version with the function production uses
+  (`designate.services.build_version`) and assigns with the version as stored and reloaded.
+
 ## [0.1.0] - 2026-12-03
 
 First release on PyPI.
