@@ -16,11 +16,14 @@ experiment is, and when the model updates, is in the
 | `LOG_LEVEL` | string | `INFO` | Python logging level name (`DEBUG`, `INFO`, `WARNING`, `ERROR`) |
 | `DESIGNATE_PLUGINS` | comma-separated module names | empty | Modules imported before the config is loaded, to register custom models |
 | `CORS_ALLOWED_ORIGINS` | comma-separated origins | empty | Browser origins allowed to call the API cross-origin |
-| `RUNNER_API_KEYS` | comma-separated keys (each ≥ 16 characters) | empty (auth off) | API keys accepted in the `X-API-Key` header |
+| `RUNNER_API_KEYS_FILE` | path | unset (auth off) | File of API keys accepted in the `X-API-Key` header, one per line |
+| `SETTINGS_RELOAD_INTERVAL` | float (seconds) > 0 | `5.0` | Interval between background re-reads of `RUNNER_API_KEYS_FILE` |
 
 Startup fails with `ValueError` if `DESIGNATE_CONFIG` is unset or empty, if a
-numeric variable does not parse, if `MAX_WORKERS` is below 4, or if a
-`RUNNER_API_KEYS` entry is shorter than 16 characters. No other variables are read by the
+numeric variable does not parse, if `MAX_WORKERS` is below 4, if
+`SETTINGS_RELOAD_INTERVAL` is not positive, or if `RUNNER_API_KEYS_FILE` is set
+and the file is missing, holds no keys, or holds a key shorter than 16
+characters. No other variables are read by the
 runner. The listen address and port are arguments to `uvicorn`; the image's
 command is `uvicorn runner.main:app --host 0.0.0.0 --port 8000`.
 
@@ -115,22 +118,29 @@ permitted and `X-Request-ID` is exposed. Do not use `*` for a public deployment
 (see the [deployment guide](../guides/deployment.md)).
 The variable is read when the application module is imported.
 
-### `RUNNER_API_KEYS`
+### `RUNNER_API_KEYS_FILE`
 
-Comma-separated API keys. When set, every endpoint except `GET /health` needs
-an `X-API-Key` header equal to one of the keys, and returns `401` with code
-`unauthorized` otherwise:
+Path to a file of API keys, one per line; blank lines and surrounding
+whitespace are ignored, and each key must be at least 16 characters. When
+set, every endpoint except `GET /health` needs an `X-API-Key` header equal to
+one of the keys, and returns `401` with code `unauthorized` otherwise. Unset,
+authentication is off and the runner logs a warning at startup.
 
 ```bash
-RUNNER_API_KEYS=3f9c...e1,8a02...7d
+RUNNER_API_KEYS_FILE=/run/secrets/designate/api_keys
 ```
 
-Empty entries and surrounding whitespace are ignored; each key must be at
-least 16 characters. Several keys may be listed so one can be rotated without
-downtime, and every key grants access to every endpoint. Unset or empty,
-authentication is off and the runner logs a warning at startup. The variable
-is read when the application module is imported. See
+The file is read at startup and then re-read every
+`SETTINGS_RELOAD_INTERVAL` seconds in the background, so keys can be added
+and removed without a restart. A reload that finds the file unreadable or
+invalid keeps the current keys and logs an error. See
 [API keys](../guides/deployment.md#api-keys).
+
+### `SETTINGS_RELOAD_INTERVAL`
+
+Seconds between background re-reads of the settings files the runner reloads
+while running; currently only `RUNNER_API_KEYS_FILE`. A change takes effect
+at most this long after the file is written. Requests never read these files.
 
 ### `LOG_LEVEL`
 
@@ -172,6 +182,7 @@ MAX_WORKERS=4
 LOG_LEVEL=INFO
 # CORS_ALLOWED_ORIGINS=https://survey.example.org
 
-# Authentication (generate keys with `openssl rand -hex 32`)
-# RUNNER_API_KEYS=<key>,<next-key>
+# Authentication: one key per line (generate with `openssl rand -hex 32`)
+# RUNNER_API_KEYS_FILE=/run/secrets/designate/api_keys
+# SETTINGS_RELOAD_INTERVAL=5
 ```

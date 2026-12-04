@@ -8,7 +8,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 _MIN_WORKERS = 4
-_MIN_API_KEY_LENGTH = 16
 
 
 def cors_allowed_origins_from_env(env: Mapping[str, str] | None = None) -> tuple[str, ...]:
@@ -24,27 +23,6 @@ def cors_allowed_origins_from_env(env: Mapping[str, str] | None = None) -> tuple
         for origin in source.get("CORS_ALLOWED_ORIGINS", "").split(",")
         if origin.strip()
     )
-
-
-def api_keys_from_env(env: Mapping[str, str] | None = None) -> frozenset[str]:
-    """API keys accepted in the ``X-API-Key`` header, from ``RUNNER_API_KEYS``.
-
-    A comma-separated list; empty entries and surrounding whitespace are
-    ignored.  Several keys may be valid at once so a key can be rotated
-    without downtime.  An empty set means authentication is off.  Read when
-    the app is created, like ``CORS_ALLOWED_ORIGINS``.
-
-    Raises:
-        ValueError: If a key is shorter than 16 characters.
-    """
-    source = os.environ if env is None else env
-    keys = frozenset(
-        key.strip() for key in source.get("RUNNER_API_KEYS", "").split(",") if key.strip()
-    )
-    if any(len(key) < _MIN_API_KEY_LENGTH for key in keys):
-        msg = f"Every RUNNER_API_KEYS entry must be at least {_MIN_API_KEY_LENGTH} characters"
-        raise ValueError(msg)
-    return keys
 
 
 @dataclass(frozen=True)
@@ -69,6 +47,11 @@ class RuntimeConfig:
         plugins: Modules imported before the experiment config is loaded,
             so custom models they register (``register_model``) can be
             named in ``model.type``.
+        api_keys_file: File of API keys, one per line.  When set, every
+            endpoint except ``GET /health`` needs one of them in the
+            ``X-API-Key`` header; unset, authentication is off.
+        settings_reload_interval: Seconds between background re-reads of
+            reloadable settings files (``api_keys_file``).
     """
 
     config_path: Path
@@ -79,10 +62,15 @@ class RuntimeConfig:
     max_workers: int = 4
     log_level: str = "INFO"
     plugins: tuple[str, ...] = ()
+    api_keys_file: Path | None = None
+    settings_reload_interval: float = 5.0
 
     def __post_init__(self) -> None:
         if self.max_workers < _MIN_WORKERS:
             msg = f"MAX_WORKERS must be at least {_MIN_WORKERS}, got {self.max_workers}"
+            raise ValueError(msg)
+        if self.settings_reload_interval <= 0:
+            msg = f"SETTINGS_RELOAD_INTERVAL must be positive, got {self.settings_reload_interval}"
             raise ValueError(msg)
 
     @classmethod
@@ -97,8 +85,8 @@ class RuntimeConfig:
             A populated ``RuntimeConfig``.
 
         Raises:
-            ValueError: If ``DESIGNATE_CONFIG`` is not set or ``MAX_WORKERS``
-                is below 4.
+            ValueError: If ``DESIGNATE_CONFIG`` is not set, ``MAX_WORKERS``
+                is below 4 or ``SETTINGS_RELOAD_INTERVAL`` is not positive.
         """
         if env is None:
             env = dict(os.environ)
@@ -122,5 +110,11 @@ class RuntimeConfig:
             log_level=env.get("LOG_LEVEL", cls.log_level),
             plugins=tuple(
                 m.strip() for m in env.get("DESIGNATE_PLUGINS", "").split(",") if m.strip()
+            ),
+            api_keys_file=Path(keys_file)
+            if (keys_file := env.get("RUNNER_API_KEYS_FILE"))
+            else None,
+            settings_reload_interval=float(
+                env.get("SETTINGS_RELOAD_INTERVAL", cls.settings_reload_interval)
             ),
         )

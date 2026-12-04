@@ -8,8 +8,8 @@ provisioning infrastructure through to a running production service.
     By default the runner is an **unauthenticated internal service**. Before exposing it to anything,
     be explicit about what it does and does not do:
 
-    - **Authentication is optional and off by default.** Unless `RUNNER_API_KEYS` is set, there is
-      no credential check on any endpoint, and every route is open to anyone who can reach the port.
+    - **Authentication is optional and off by default.** Unless `RUNNER_API_KEYS_FILE` is set, there
+      is no credential check on any endpoint, and every route is open to anyone who can reach the port.
       With it set, every endpoint except `GET /health` needs a valid `X-API-Key` header (see
       [API keys](#api-keys)).
     - **No authorization.** There are no roles or scopes. Any caller with a valid key (or any caller
@@ -364,34 +364,56 @@ you lose audit trails and time-travel queries.
 
 ### API keys
 
-Set `RUNNER_API_KEYS` to require an `X-API-Key` header on every endpoint except `GET /health`
-(which load balancers and the Compose healthcheck call without credentials). `/docs`, `/redoc` and
+The runner reads API keys from a file, one key per line, named by `RUNNER_API_KEYS_FILE`. With it
+set, every endpoint except `GET /health` (which load balancers and the Compose healthcheck call
+without credentials) requires an `X-API-Key` header equal to one of the keys. `/docs`, `/redoc` and
 `/openapi.json` stay open; they describe the API but hold no experiment data.
 
-1. Generate a key of at least 16 characters (shorter keys stop startup):
+1. Generate a key of at least 16 characters and write it to `runner/secrets/api_keys`. Everything
+   in `runner/secrets/` except its `.gitignore` is ignored by git.
 
    ```bash
-   openssl rand -hex 32
+   openssl rand -hex 32 > runner/secrets/api_keys
    ```
 
-2. Add it to `runner/.env` and restart the runner:
+2. Point the runner at it in `runner/.env`. The shipped Compose file mounts `runner/secrets/`
+   read-only at `/run/secrets/designate`:
 
    ```bash
-   RUNNER_API_KEYS=3f9c...e1
+   RUNNER_API_KEYS_FILE=/run/secrets/designate/api_keys
    ```
 
-3. Send it on every request:
+3. Recreate the runner (`docker compose up -d runner`) and send the key on every request:
 
    ```bash
-   curl -H "X-API-Key: 3f9c...e1" https://experiment.example.com/schema
+   curl -H "X-API-Key: $(cat runner/secrets/api_keys)" https://experiment.example.com/schema
    ```
 
 A missing or wrong key returns `401` with code `unauthorized` and a `WWW-Authenticate: ApiKey`
-header. Every key unlocks every endpoint; the keys are interchangeable.
+header. Every key unlocks every endpoint; the keys are interchangeable. Startup fails if the file
+is missing, holds no keys, or holds a key shorter than 16 characters.
 
-To rotate a key without downtime, list the old and new keys together
-(`RUNNER_API_KEYS=<old>,<new>`), restart, move every client to the new key, then remove the old key
-and restart again. Every runner replica needs the same list.
+#### Rotating a key
+
+The runner re-reads the file in the background every `SETTINGS_RELOAD_INTERVAL` seconds (default
+5) and logs `API keys reloaded` with the fingerprints of the keys added and removed. Requests never
+read the file. Rotation needs no restart:
+
+1. Append the new key as a second line: `openssl rand -hex 32 >> runner/secrets/api_keys`.
+2. Wait for the `API keys reloaded` log line (at most one interval; on every replica, if several
+   share the file).
+3. Move every client to the new key. Each request's log line names the key it used by fingerprint
+   (`api_key=1a2b3c4d`, the first 8 hex digits of the key's SHA-256), so you can see when nothing
+   uses the old key any more.
+4. Delete the old key's line and wait for the reload again.
+
+If the file becomes unreadable or invalid (empty, a short key, or briefly missing while an editor
+saves it), the runner keeps the keys it has and logs an error: a bad edit neither turns
+authentication off nor locks clients out.
+
+Mount the directory that holds the file, not the file itself. A single-file bind mount keeps
+showing the old file after an editor replaces it, so the runner would never see the change.
+Kubernetes secret volumes and directory mounts update in place.
 
 Browser clients calling the runner cross-origin (`CORS_ALLOWED_ORIGINS`) may send `X-API-Key`, but a
 key shipped to a browser is visible to every participant; prefer calling the runner from your

@@ -20,9 +20,9 @@ value sent by the client in that header, or a generated 16-character id.
 ## Authentication
 
 Authentication is off unless the runner is started with
-[`RUNNER_API_KEYS`](environment-variables.md#runner_api_keys). With it set,
-every endpoint except `GET /health` requires an `X-API-Key` header equal to
-one of the configured keys:
+[`RUNNER_API_KEYS_FILE`](environment-variables.md#runner_api_keys_file). With it
+set, every endpoint except `GET /health` requires an `X-API-Key` header equal
+to one of the keys in that file:
 
 ```bash
 curl -H "X-API-Key: $RUNNER_API_KEY" http://localhost:8000/schema

@@ -312,7 +312,7 @@
     },
     "securitySchemes": {
       "APIKeyHeader": {
-        "description": "Required when the runner is started with RUNNER_API_KEYS.",
+        "description": "Required when the runner is started with RUNNER_API_KEYS_FILE.",
         "in": "header",
         "name": "X-API-Key",
         "type": "apiKey"

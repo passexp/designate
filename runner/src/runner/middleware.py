@@ -20,7 +20,8 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
 
     Generates a unique request ID for each incoming request (or accepts one from
     the ``X-Request-ID`` header), attaches it to ``request.state.request_id``,
-    logs method/path/status/duration, and echoes the ID back in the response.
+    logs method/path/status/duration (and the API key's fingerprint, when one
+    was checked), and echoes the ID back in the response.
     """
 
     async def dispatch(self, request: Request, call_next) -> Response:
@@ -38,13 +39,16 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
         response = await call_next(request)
 
         duration_ms = (time.perf_counter() - start) * 1000
+        # Set by runner.auth.require_api_key: a fingerprint, never the key.
+        api_key_id = getattr(request.state, "api_key_id", "-")
         logger.info(
-            "%s %s completed  status=%d duration_ms=%.1f request_id=%s",
+            "%s %s completed  status=%d duration_ms=%.1f request_id=%s api_key=%s",
             request.method,
             request.url.path,
             response.status_code,
             duration_ms,
             request_id,
+            api_key_id,
         )
 
         response.headers[REQUEST_ID_HEADER] = request_id

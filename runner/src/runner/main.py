@@ -7,7 +7,7 @@ loop.  Assignment and training run in the orchestrator's pool.
 Every error is ``{"detail": ..., "code": ...}`` with a stable
 :class:`runner.errors.ErrorCode`; each route declares the codes it returns,
 so the OpenAPI schema (``/openapi.json``) is the contract.  Missing or
-invalid API key (only when ``RUNNER_API_KEYS`` is set) → 401, invalid input →
+invalid API key (only when ``RUNNER_API_KEYS_FILE`` is set) → 401, invalid input →
 422, unknown participant → 404, a different second response or a conflicting
 fallback assignment → 409, no model loaded → 503, assignment still running
 → 408.
@@ -15,6 +15,8 @@ fallback assignment → 409, no model loaded → 503, assignment still running
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import importlib
 import logging
 from contextlib import asynccontextmanager
@@ -35,8 +37,8 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from runner.auth import API_KEY_HEADER, require_api_key
-from runner.config import RuntimeConfig, api_keys_from_env, cors_allowed_origins_from_env
+from runner.auth import API_KEY_HEADER, read_api_keys, reload_api_keys, require_api_key
+from runner.config import RuntimeConfig, cors_allowed_origins_from_env
 from runner.errors import ApiError, ErrorCode, error_responses, install_error_handlers
 from runner.middleware import RequestLoggingMiddleware
 from runner.orchestration import AsyncOrchestrator
@@ -145,6 +147,26 @@ async def lifespan(app: FastAPI):
     runtime = RuntimeConfig.from_env()
     logging.basicConfig(level=runtime.log_level)
 
+    reload_task: asyncio.Task[None] | None = None
+    if runtime.api_keys_file is not None:
+        app.state.api_keys = read_api_keys(runtime.api_keys_file)  # an invalid file stops startup
+        logger.info(
+            "API-key authentication enabled: %d key(s) from %s, re-read every %ss",
+            len(app.state.api_keys),
+            runtime.api_keys_file,
+            runtime.settings_reload_interval,
+        )
+        reload_task = asyncio.create_task(
+            reload_api_keys(app.state, runtime.api_keys_file, runtime.settings_reload_interval),
+            name="settings-reload",
+        )
+    else:
+        app.state.api_keys = frozenset()
+        logger.warning(
+            "API-key authentication is off: every endpoint is open to anyone who can "
+            "reach the runner. Set RUNNER_API_KEYS_FILE to require an X-API-Key header."
+        )
+
     for module in runtime.plugins:  # custom models register themselves on import
         importlib.import_module(module)
     experiment = load_config(runtime.config_path)
@@ -153,14 +175,6 @@ async def lifespan(app: FastAPI):
         logger.warning(
             "DoltgreSQL connection has no password. "
             "Set DOLT_PASSWORD in .env for production deployments."
-        )
-    keys = getattr(app.state, "api_keys", frozenset())
-    if keys:
-        logger.info("API-key authentication enabled (%d key(s))", len(keys))
-    else:
-        logger.warning(
-            "API-key authentication is off: every endpoint is open to anyone who can "
-            "reach the runner. Set RUNNER_API_KEYS to require an X-API-Key header."
         )
     db = connect_db(url)
     orch = AsyncOrchestrator(runtime, experiment, db, FilesystemStorage(runtime.storage_path))
@@ -172,6 +186,10 @@ async def lifespan(app: FastAPI):
     await orch.stop()
     db.close()
     app.state.orchestrator = None
+    if reload_task is not None:
+        reload_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await reload_task
 
 
 app = FastAPI(
@@ -179,7 +197,7 @@ app = FastAPI(
     description="Adaptive experimental design API",
     lifespan=lifespan,
 )
-app.state.api_keys = api_keys_from_env()
+app.state.api_keys = frozenset()  # set by the lifespan from RUNNER_API_KEYS_FILE
 install_error_handlers(app)
 app.add_middleware(RequestLoggingMiddleware)  # type: ignore[arg-type]  # BaseHTTPMiddleware subclass
 _cors_origins = cors_allowed_origins_from_env()
@@ -193,7 +211,7 @@ if _cors_origins:
     )
 
 
-#: Added to every route except ``/health``; a no-op unless RUNNER_API_KEYS is set.
+#: Added to every route except ``/health``; a no-op unless RUNNER_API_KEYS_FILE is set.
 _AUTH = [Security(require_api_key)]
 
 

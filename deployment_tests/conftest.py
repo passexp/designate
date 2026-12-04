@@ -20,7 +20,7 @@ COMPOSE_FILE = Path(__file__).parent / "docker-compose.test.yml"
 BASE_URL = "http://localhost:18000"
 JUPYTER_BASE_URL = "http://localhost:18888"
 JUPYTER_TOKEN = "test-token"
-RUNNER_API_KEY = "test-runner-api-key-0123456789"  # RUNNER_API_KEYS in docker-compose.test.yml
+RUNNER_API_KEY = (Path(__file__).parent / "secrets" / "api_keys").read_text().strip()
 
 
 def _docker_env() -> dict[str, str]:

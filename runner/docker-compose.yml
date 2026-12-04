@@ -29,6 +29,9 @@ services:
     volumes:
       - model_storage:/data/model_storage
       - ./config:/app/config:ro
+      # A directory, not a single file: a single-file bind mount keeps the old
+      # file when an editor replaces it, so key rotations would not be seen.
+      - ./secrets:/run/secrets/designate:ro
     ports:
       - "${PORT:-8000}:8000"
 

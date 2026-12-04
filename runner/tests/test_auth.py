@@ -1,16 +1,28 @@
-"""Optional API-key authentication (``RUNNER_API_KEYS`` / ``X-API-Key``)."""
+"""Optional API-key authentication (``RUNNER_API_KEYS_FILE`` / ``X-API-Key``)."""
 
 from __future__ import annotations
 
+import asyncio
+import logging
+import textwrap
+import time
 from collections.abc import Generator
 from contextlib import contextmanager
 
 import pytest
 from conftest import running_app
 from fastapi.routing import APIRoute
-from runner.auth import require_api_key
-from runner.config import api_keys_from_env
+from fastapi.testclient import TestClient
+from runner.auth import (
+    fingerprint,
+    read_api_keys,
+    refresh_api_keys,
+    reload_api_keys,
+    require_api_key,
+)
+from runner.config import RuntimeConfig
 from runner.main import app
+from starlette.datastructures import State
 
 KEY_A = "a" * 32
 KEY_B = "b" * 32
@@ -36,22 +48,148 @@ def _protected_routes() -> list[tuple[str, str]]:
     )
 
 
-# ── RUNNER_API_KEYS parsing ────────────────────────────────────────
+def _state(*keys: str) -> State:
+    return State({"api_keys": frozenset(keys)})
 
 
-def test_api_keys_ignore_whitespace_and_empty_entries():
-    env = {"RUNNER_API_KEYS": f" {KEY_A} , ,{KEY_B},"}
-    assert api_keys_from_env(env) == frozenset({KEY_A, KEY_B})
+# ── The key file ───────────────────────────────────────────────────
 
 
-def test_no_api_keys_means_auth_is_off():
-    assert api_keys_from_env({}) == frozenset()
-    assert api_keys_from_env({"RUNNER_API_KEYS": " , "}) == frozenset()
+def test_key_file_is_one_key_per_line(tmp_path):
+    path = tmp_path / "api_keys"
+    path.write_text(f"  {KEY_A}  \n\n{KEY_B}\n")
+    assert read_api_keys(path) == frozenset({KEY_A, KEY_B})
 
 
-def test_short_api_key_is_rejected():
-    with pytest.raises(ValueError, match="at least 16"):
-        api_keys_from_env({"RUNNER_API_KEYS": f"{KEY_A},short"})
+@pytest.mark.parametrize(
+    ("content", "match"), [("", "no keys"), ("\n  \n", "no keys"), (f"{KEY_A}\nshort\n", "16")]
+)
+def test_invalid_key_file_is_rejected(tmp_path, content, match):
+    path = tmp_path / "api_keys"
+    path.write_text(content)
+    with pytest.raises(ValueError, match=match):
+        read_api_keys(path)
+
+
+def test_missing_key_file_is_rejected(tmp_path):
+    with pytest.raises(OSError):
+        read_api_keys(tmp_path / "missing")
+
+
+def test_runtime_config_reads_key_file_and_reload_interval():
+    config = RuntimeConfig.from_env(
+        {
+            "DESIGNATE_CONFIG": "exp.yaml",
+            "RUNNER_API_KEYS_FILE": "/run/secrets/designate/api_keys",
+            "SETTINGS_RELOAD_INTERVAL": "2.5",
+        }
+    )
+    assert str(config.api_keys_file) == "/run/secrets/designate/api_keys"
+    assert config.settings_reload_interval == 2.5
+    defaults = RuntimeConfig.from_env({"DESIGNATE_CONFIG": "exp.yaml"})
+    assert defaults.api_keys_file is None
+    assert defaults.settings_reload_interval == 5.0
+
+
+@pytest.mark.parametrize("interval", ["0", "-1"])
+def test_reload_interval_must_be_positive(interval):
+    with pytest.raises(ValueError, match="SETTINGS_RELOAD_INTERVAL must be positive"):
+        RuntimeConfig.from_env(
+            {"DESIGNATE_CONFIG": "exp.yaml", "SETTINGS_RELOAD_INTERVAL": interval}
+        )
+
+
+# ── Reloading ──────────────────────────────────────────────────────
+
+
+def test_refresh_swaps_in_changed_keys_and_logs_fingerprints(tmp_path, caplog):
+    path = tmp_path / "api_keys"
+    path.write_text(f"{KEY_A}\n{KEY_B}\n")
+    state = _state(KEY_A)
+    with caplog.at_level(logging.INFO, logger="runner.auth"):
+        asyncio.run(refresh_api_keys(state, path))
+    assert state.api_keys == frozenset({KEY_A, KEY_B})
+    assert fingerprint(KEY_B) in caplog.text
+    assert KEY_B not in caplog.text
+
+
+@pytest.mark.parametrize("content", [None, "", f"{KEY_B}\nshort\n"])
+def test_invalid_file_on_reload_keeps_current_keys(tmp_path, caplog, content):
+    """A bad reload must neither turn auth off nor lock every client out."""
+    path = tmp_path / "api_keys"
+    if content is not None:
+        path.write_text(content)
+    state = _state(KEY_A)
+    with caplog.at_level(logging.ERROR, logger="runner.auth"):
+        asyncio.run(refresh_api_keys(state, path))
+    assert state.api_keys == frozenset({KEY_A})
+    assert "Keeping the current API keys" in caplog.text
+
+
+def test_reload_loop_picks_up_a_rotation(tmp_path):
+    path = tmp_path / "api_keys"
+    state = _state(KEY_A)
+
+    async def rotate() -> frozenset[str]:
+        task = asyncio.create_task(reload_api_keys(state, path, 0.01))
+        path.write_text(f"{KEY_B}\n")
+        for _ in range(200):
+            await asyncio.sleep(0.01)
+            if state.api_keys != frozenset({KEY_A}):
+                break
+        task.cancel()
+        return state.api_keys
+
+    assert asyncio.run(rotate()) == frozenset({KEY_B})
+
+
+def test_real_lifespan_loads_and_reloads_the_key_file(tmp_path, monkeypatch):
+    (tmp_path / "experiment.yaml").write_text(
+        textwrap.dedent(
+            """
+            experiment: {name: auth}
+            covariates: {age: {type: numeric}}
+            treatments: {labels: [A, B]}
+            model: {type: fixed_probability}
+            """
+        )
+    )
+    keys = tmp_path / "secrets" / "api_keys"
+    keys.parent.mkdir()
+    keys.write_text(f"{KEY_A}\n")
+    monkeypatch.setenv("DESIGNATE_CONFIG", str(tmp_path / "experiment.yaml"))
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'designate.db'}")
+    monkeypatch.setenv("STORAGE_PATH", str(tmp_path / "models"))
+    monkeypatch.setenv("RUNNER_API_KEYS_FILE", str(keys))
+    monkeypatch.setenv("SETTINGS_RELOAD_INTERVAL", "0.05")
+
+    try:
+        with TestClient(app) as client:
+            assert client.get("/schema").status_code == 401
+            assert client.get("/schema", headers={"X-API-Key": KEY_A}).status_code == 200
+
+            keys.write_text(f"{KEY_B}\n")
+            for _ in range(100):
+                if client.get("/schema", headers={"X-API-Key": KEY_B}).status_code == 200:
+                    break
+                time.sleep(0.05)  # the app's event loop runs in the client's thread
+            assert client.get("/schema", headers={"X-API-Key": KEY_B}).status_code == 200
+            assert client.get("/schema", headers={"X-API-Key": KEY_A}).status_code == 401
+    finally:
+        app.state.api_keys = frozenset()
+
+
+def test_real_lifespan_refuses_an_invalid_key_file(tmp_path, monkeypatch):
+    (tmp_path / "experiment.yaml").write_text(
+        "experiment: {name: auth}\ncovariates: {age: {type: numeric}}\n"
+        "treatments: {labels: [A, B]}\nmodel: {type: fixed_probability}\n"
+    )
+    (tmp_path / "api_keys").write_text("short\n")
+    monkeypatch.setenv("DESIGNATE_CONFIG", str(tmp_path / "experiment.yaml"))
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'designate.db'}")
+    monkeypatch.setenv("RUNNER_API_KEYS_FILE", str(tmp_path / "api_keys"))
+    with pytest.raises(ValueError, match="16"), TestClient(app):
+        pass
 
 
 # ── Enforcement ────────────────────────────────────────────────────
@@ -92,6 +230,19 @@ def test_any_configured_key_is_accepted(tmp_path, key):
             json={"participant_id": "p1", "covariates": {"age": 30}},
         )
         assert response.status_code == 200
+
+
+def test_request_log_names_the_key_by_fingerprint(tmp_path, caplog):
+    with (
+        api_keys(KEY_A, KEY_B),
+        running_app(tmp_path) as (client, *_),
+        caplog.at_level(logging.INFO, logger="runner.requests"),
+    ):
+        client.get("/schema", headers={"X-API-Key": KEY_B})
+    completed = [m for m in caplog.messages if "GET /schema completed" in m]
+    assert completed
+    assert f"api_key={fingerprint(KEY_B)}" in completed[0]
+    assert KEY_B not in caplog.text
 
 
 def test_health_and_openapi_need_no_key(tmp_path):
