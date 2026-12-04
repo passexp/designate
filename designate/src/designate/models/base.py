@@ -17,6 +17,9 @@ Mixins add capabilities orthogonal to that choice:
 
 * :class:`CovariateModel` — consumes the covariate vector and needs its
   dimension ``D``, which :func:`designate.models.build_model` injects.
+* :class:`ContextFreeModel` — assignment probabilities that do not depend
+  on covariates, computed once per model version by :meth:`BaseModel.prepare`
+  (in the background, when the version is built) and stored with it.
 
 Hyperparameters are declared as a nested pydantic ``Params`` model, so
 configs are validated when loaded and defaults live in one place.
@@ -93,11 +96,18 @@ class BaseModel(ABC):
     ``assign_treatment`` samples from those probabilities and records them
     in ``last_assignment_probs``.
 
-    Randomness has two sources.  :meth:`assign` draws from a generator keyed
-    by ``(seed, participant key)``, so an assignment depends only on the
-    model state, the covariates and the participant — not on how many
-    assignments came before, restarts or which process served it.  The
-    model's own generator is advanced only by training.
+    Randomness has three sources.  :meth:`assign` draws from a generator
+    keyed by ``(seed, participant key)``, so an assignment depends only on
+    the model state, the covariates and the participant — not on how many
+    assignments came before, restarts or which process served it.
+    :meth:`version_rng` is keyed by ``(seed, n_training_samples)``, for
+    work done once per model version in :meth:`prepare`.  The model's own
+    generator is advanced only by training.
+
+    :meth:`prepare` precomputes whatever assignment needs from the learned
+    state (posterior draws, or the whole probability vector of a
+    :class:`ContextFreeModel`).  The services call it when a version is
+    built and when it is loaded, so requests only read the result.
     """
 
     Params: ClassVar[type[ModelParams]] = ModelParams
@@ -123,6 +133,7 @@ class BaseModel(ABC):
         self._rng = np.random.default_rng(self.seed % 2**64)
         self.metadata = ModelMetadata()
         self.last_assignment_probs: dict[str, float] | None = None
+        self._prepared: Any = None
         self._reset()
 
     @property
@@ -150,6 +161,47 @@ class BaseModel(ABC):
 
     def _set_state(self, state: dict[str, Any]) -> None:  # noqa: B027 - optional hook
         """Restore learned state produced by :meth:`_get_state`."""
+
+    # ── Per-version precomputation ───────────────────────────────────
+
+    #: Whether :meth:`to_dict` stores the result of :meth:`_compute_prepared`
+    #: (which must then be JSON-compatible), so loading a version skips it.
+    _store_prepared: ClassVar[bool] = False
+
+    def prepare(self) -> None:
+        """Precompute what assignment needs from the current learned state.
+
+        Called by the update service before a version is stored and by the
+        assignment service when one is loaded, so requests only read the
+        result; called lazily otherwise.  Idempotent until the learned state
+        changes (see :meth:`_invalidate_prepared`).  Deterministic: anything
+        random comes from :meth:`version_rng`, so a version rebuilt from the
+        same data (for example by replay) prepares identically.
+        """
+        if self._prepared is None:
+            self._prepared = self._compute_prepared()
+
+    def _compute_prepared(self) -> Any:
+        """What :meth:`prepare` stores.  Default: nothing to precompute."""
+        return {}
+
+    def _invalidate_prepared(self) -> None:
+        """Discard prepared data after learned state changes.
+
+        :class:`IncrementalModel` calls this after every update and retrain;
+        a model that changes its state in other ways must call it itself.
+        """
+        self._prepared = None
+
+    def version_rng(self, stream: int = 0) -> np.random.Generator:
+        """A generator keyed by ``(seed, n_training_samples, stream)``.
+
+        It depends only on the experiment seed and how much data the version
+        learned from, so it is the same in every process that builds or
+        loads that version.  Use it for Monte Carlo work in :meth:`prepare`.
+        """
+        n = self.metadata.n_training_samples
+        return np.random.default_rng(np.random.SeedSequence([self.seed % 2**64, n, stream]))
 
     def _init_kwargs(self) -> dict[str, Any]:
         """Constructor arguments sufficient to rebuild a fresh instance."""
@@ -264,8 +316,12 @@ class BaseModel(ABC):
     # ── Serialization ────────────────────────────────────────────────
 
     def to_dict(self) -> dict[str, Any]:
-        """Serialize to a JSON-compatible dict."""
-        return {
+        """Serialize to a JSON-compatible dict.
+
+        Includes the prepared data (see :meth:`prepare`) when the model
+        stores it and it has been computed.
+        """
+        data = {
             "format_version": FORMAT_VERSION,
             "class": type(self).__name__,
             "init": self._init_kwargs(),
@@ -274,6 +330,9 @@ class BaseModel(ABC):
             "trained_at": self.metadata.trained_at.isoformat(),
             "n_training_samples": self.metadata.n_training_samples,
         }
+        if self._store_prepared and self._prepared is not None:
+            data["prepared"] = self._prepared
+        return data
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Self:
@@ -291,6 +350,9 @@ class BaseModel(ABC):
             trained_at=datetime.fromisoformat(data["trained_at"]),
             n_training_samples=data["n_training_samples"],
         )
+        instance._invalidate_prepared()
+        if cls._store_prepared and data.get("prepared") is not None:
+            instance._prepared = data["prepared"]
         return instance
 
 
@@ -317,6 +379,32 @@ class CovariateModel(BaseModel):
 
     def _init_kwargs(self) -> dict[str, Any]:
         return {**super()._init_kwargs(), "D": self.D}
+
+
+class ContextFreeModel(BaseModel):
+    """A model whose assignment probabilities do not depend on covariates.
+
+    The probability vector is a function of the model version alone, so it
+    is computed once per version by :meth:`prepare` — in the background,
+    when the version is built — stored with it, and every assignment under
+    the version reads the same vector.  Subclasses implement
+    :meth:`_version_probs`, drawing any Monte Carlo samples from
+    :meth:`version_rng`; ``compute_treatment_probs`` must not be overridden.
+    """
+
+    _store_prepared = True
+
+    @abstractmethod
+    def _version_probs(self) -> dict[str, float]:
+        """The assignment probabilities under the current learned state."""
+
+    def _compute_prepared(self) -> dict[str, float]:
+        return self._version_probs()
+
+    def compute_treatment_probs(self, processed_covariates: Covariates) -> dict[str, float]:
+        """The version's precomputed probabilities (computed now if not yet prepared)."""
+        self.prepare()
+        return dict(self._prepared)
 
 
 class StaticModel(BaseModel):
@@ -386,10 +474,12 @@ class IncrementalModel(OutcomeModel):
             raise ValueError(msg)
         self._update(observation)
         self.metadata.n_training_samples += 1
+        self._invalidate_prepared()
 
     def train(self, observations: Sequence[Observation]) -> None:
         self._reset()
         self.metadata = ModelMetadata()
+        self._invalidate_prepared()
         for observation in observations:
             self.partial_fit(observation)
 

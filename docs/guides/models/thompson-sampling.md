@@ -25,59 +25,40 @@ Thompson Sampling maintains a Beta posterior distribution for each treatment arm
 
 With uniform priors ($\alpha = \beta = 1$), assignment starts at roughly 50/50. As the model observes that one arm has better outcomes, it shifts probability toward that arm.
 
-### Probabilities are computed exactly
+### Probabilities are computed once per model version
 
 Textbook Thompson Sampling draws one $\theta_k$ per arm per assignment and takes the argmax, which
 implements probability matching exactly: arm $k$ is played with probability
 $\Pr(k = \arg\max_j \theta_j)$. Designate needs that probability *vector* to log as the propensity,
-so it computes it and then samples the arm from it. The two procedures assign with the same
-probabilities.
+so it computes the vector and then samples the arm from it.
 
-There is no closed form for $\Pr(k = \arg\max_j \theta_j)$ over Beta posteriors, but it is the
-one-dimensional integral
+There is no closed form for $\Pr(k = \arg\max_j \theta_j)$ over Beta posteriors, so it is estimated
+by simulation: `n_mc` draws per arm (default 100,000), counting how often each arm has the largest
+draw. The posteriors are fixed within a model version, and so is this vector. It is computed once,
+when the version is built by the background update, from a random generator keyed by the
+experiment seed and the number of responses the version learned from. It is stored with the
+version, and every assignment under that version reads it. A request does no simulation.
 
-$$\Pr(k = \arg\max_j \theta_j) = \int f_k(y) \prod_{j \ne k} F_j(y)\, dy,$$
+The consequences:
 
-where $f_k$ is the density of $\operatorname{logit}(\theta_k)$ and $F_j$ the CDF of
-$\operatorname{logit}(\theta_j)$. `compute_treatment_probs` evaluates it by deterministic
-quadrature:
+- Every participant assigned under a version logs the same `assignment_probs`.
+- The logged vector is exactly the distribution the arm was drawn from, so it is the true
+  assignment probability of the design that ran, not an estimate of it. Monte Carlo error only
+  affects how closely that design follows ideal Thompson Sampling.
+- Probabilities are multiples of $1/n_{\text{mc}}$. An arm whose true probability is well below
+  $1/n_{\text{mc}}$ usually gets probability zero for that version. It is then never assigned, so
+  no assigned participant has a propensity of zero, but the design excludes that arm until a later
+  version gives it mass.
+- Larger `n_mc` gives finer probabilities and follows Thompson Sampling more closely, at a cost
+  paid once per version (about $n_{\text{mc}} \times K$ Beta draws). The cost matters when versions
+  are frequent, for example with an update after every response, and above all with
+  `updates.mode: response_barrier`, where assignments wait for the update.
+- [`replicate`](../analysis/data-and-replay.md) rebuilds each version from the same data and seed,
+  so it reproduces the logged probabilities exactly.
 
-- On the logit scale every Beta density is smooth and log-concave with exponentially decaying tails.
-  Each density is integrated over the interval where it is within $e^{-700}$ of its peak, near the
-  bottom of double precision. Its CDF is never truncated to 0, so a dominated arm's tiny probability
-  keeps its relative accuracy.
-- The integration range is cut into panels. Near any arm's mode, panels are narrower than that arm's
-  posterior width, so a sharply peaked arm (one with many responses) is resolved even inside a
-  diffuse arm's integral. Each panel is integrated with 16- and 32-point Gauss–Legendre rules and
-  bisected until the two agree to $10^{-12}$ relative.
-- CDFs are evaluated with scipy's regularized incomplete beta function. $\theta$ and $1 - \theta$
-  are both computed from the logit directly, so tails near 0 and 1 keep full precision.
-- The probabilities must sum to 1 within $10^{-9}$ before they are normalized, or the computation
-  raises instead of logging a wrong propensity.
-
-The test suite checks the result against closed forms (integer two-arm posteriors, and
-$\operatorname{Beta}(a_k, 1)$ arms with non-integer $a_k$, where the answer is $a_k / \sum_j a_j$)
-to a relative error of $10^{-9}$, including propensities as small as $10^{-120}$, and against Monte
-Carlo for posteriors with up to $10^7$ pseudo-counts per arm. In a randomized sweep of posteriors
-mixing 1 to $10^{7.5}$ pseudo-counts across up to 8 arms, the closed-form cases matched to
-$2 \times 10^{-15}$ relative and the median computation took 15 ms (99th percentile 65 ms). The
-consequences:
-
-- Logged propensities are the exact assignment probabilities under the version's posteriors, not
-  estimates, and are not quantized. An arm is logged at exactly zero only when its probability is
-  negligible: in the sweep above every such arm's true probability was below $10^{-106}$, and
-  values down to $10^{-120}$ are reproduced to full relative accuracy in tests. An arm at zero
-  cannot be drawn, so the logged propensity of the treatment actually assigned is always positive.
-- Propensities are **positive but can be extremely small**: an arm that has clearly lost can log
-  $10^{-20}$ or less. Such a unit is rarely assigned, but if it is, its inverse weight is
-  enormous. Positivity is a property of the design, not of the logging, so still check the
-  minimum logged propensity before weighting — see
-  [Logged assignments and factual propensities](../analysis/data-and-replay.md#logged-assignments-and-factual-propensities).
-- The probabilities depend only on the posteriors, so they are computed once per model version
-  (typically 5–60 ms) and reused for every assignment it makes. Computing them uses no
-  randomness: the participant's keyed generator is used only to draw the arm.
-- [`replicate`](../analysis/data-and-replay.md) rebuilds each version and recomputes the same
-  deterministic function, so it reproduces logged propensities, not just the treatments.
+Small propensities still give large inverse weights. Check the minimum logged propensity before
+weighting — see
+[Logged assignments and factual propensities](../analysis/data-and-replay.md#logged-assignments-and-factual-propensities).
 
 ### Continuous outcomes use a pseudo-likelihood
 
@@ -143,6 +124,7 @@ exp = Experiment(
 | `prior_beta` | float | 1.0 | Beta prior shape (higher = more prior "failures") |
 | `outcome_min` | float | 0.0 | Minimum possible outcome (for rescaling to [0,1]) |
 | `outcome_max` | float | 1.0 | Maximum possible outcome (for rescaling to [0,1]) |
+| `n_mc` | int | 100000 | Posterior draws per arm when a version's assignment probabilities are computed (once per version). Probabilities are multiples of `1/n_mc` |
 
 The seed is set with `model.seed` in a config, or `seed=` in the Python API.
 

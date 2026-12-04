@@ -130,6 +130,35 @@ class TestAssignmentService:
         assert svc.model_version == v1
 
 
+class TestPreparedVersions:
+    """Per-version work happens when a version is built or loaded, not per request."""
+
+    def test_versions_are_stored_prepared(self, ts_config, db, storage):
+        v0 = _seed_model(ts_config, db, storage)
+        assert "prepared" in json.loads(storage.load_model(v0))
+        svc = AssignmentService(ts_config, db, storage)
+        svc.load_model()
+        _assign_and_respond(svc, db, range(5))
+        v1 = ModelUpdateService(ts_config, db, storage).incremental_update()
+        stored = json.loads(storage.load_model(v1))
+        assert stored["prepared"] == _latest_model(db, storage).compute_treatment_probs([])
+
+    def test_requests_read_the_loaded_vector(self, ts_config, db, storage, monkeypatch):
+        _seed_model(ts_config, db, storage)
+        svc = AssignmentService(ts_config, db, storage)
+        svc.load_model()
+        model = svc._model
+        assert model is not None and model._prepared is not None
+        monkeypatch.setattr(model, "_version_probs", lambda: pytest.fail("computed per request"))
+        for i in range(5):
+            svc.assign(f"p{i}", {"age": 20 + i})
+        probs = {
+            json.dumps(db.get_participant(f"p{i}", ["assignment_probs"])["assignment_probs"])
+            for i in range(5)
+        }
+        assert len(probs) == 1
+
+
 # ── ModelUpdateService ──
 
 

@@ -205,12 +205,14 @@ e = [p[t] for p, t in zip(probs, participants.treatments)]   # factual propensit
 
 For BWD these values are exact. `compute_treatment_probs` reads each walker's pre-update state, and
 only walkers on the assignment path advance, so the recorded probability is the true conditional
-assignment probability rather than an approximation. Thompson Sampling's values are exact too:
-they are computed by deterministic quadrature over the version's Beta posteriors (see
-[Thompson Sampling](../models/thompson-sampling.md#probabilities-are-computed-exactly)), so they are
-positive, though possibly tiny. For Linear Thompson Sampling and Double Thompson Sampling the vector
-is a Monte Carlo estimate from `n_mc` draws, so propensities are quantized to multiples of `1/n_mc`;
-check for zero or near-zero values before inverting them. For Double Thompson Sampling the
+assignment probability rather than an approximation. For Thompson Sampling, Linear Thompson
+Sampling and Double Thompson Sampling the vector comes from `n_mc` Monte Carlo draws made once per
+model version, from a generator keyed by the experiment seed and the version's training data.
+The treatment is then drawn from that logged vector, so it is the exact assignment probability of
+the design as run. Its values are multiples of `1/n_mc`, and an arm with probability zero is never
+assigned. For Thompson Sampling and Double Thompson Sampling, every participant under a version
+logs the same vector; for Linear Thompson Sampling it also depends on the participant's covariates.
+Check for near-zero values before inverting them. For Double Thompson Sampling the
 keys are pair labels such as `"A,B"`, matching the stored treatment.
 
 !!! warning "Check positivity before weighting"

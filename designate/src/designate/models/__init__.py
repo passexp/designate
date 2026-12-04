@@ -3,6 +3,7 @@
 from designate.models.base import (
     AssignmentTimeModel,
     BaseModel,
+    ContextFreeModel,
     CovariateModel,
     IncrementalModel,
     ModelMetadata,
@@ -52,6 +53,7 @@ __all__ = [
     "BaseModel",
     "BootstrapTSMixin",
     "BootstrapTSParams",
+    "ContextFreeModel",
     "CovariateModel",
     "DoubleThompsonSamplingModel",
     "EpsGreedyMixin",

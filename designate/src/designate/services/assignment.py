@@ -103,6 +103,7 @@ class AssignmentService:
             msg = "No model versions available"
             raise RuntimeError(msg)
         model = deserialize_model(self._storage.load_model(record.version))
+        model.prepare()  # before the swap, so no request pays for it
 
         with self._lock:
             if isinstance(model, AssignmentTimeModel):

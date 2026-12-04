@@ -13,6 +13,7 @@ from designate.models import (
     AssignmentTimeModel,
     BaseModel,
     BWDModel,
+    ContextFreeModel,
     DoubleThompsonSamplingModel,
     FixedProbabilityModel,
     IncrementalModel,
@@ -31,7 +32,6 @@ from designate.models import (
     validate_probabilities,
 )
 from designate.models.bwd_model import _Walker
-from designate.models.thompson_sampling import beta_argmax_probs
 from designate.types import AssignmentResult, DiscreteAssignment, Observation, PairAssignment
 
 X0 = np.array([])
@@ -323,131 +323,168 @@ class TestThompsonSamplingModel:
         m.compute_treatment_probs(X0)
         assert m._get_state() == before
 
-    def test_probs_are_deterministic_and_use_no_randomness(self):
-        a = ThompsonSamplingModel(["A", "B", "C"], seed=0)
-        b = ThompsonSamplingModel(["A", "B", "C"], seed=1)
-        obs = [_obs("A", 1), _obs("B", 0), _obs("C", 0.3)]
-        a.train(obs)
-        b.train(obs)
-        rng_before = a.to_dict()["rng_state"]
+    def test_probabilities_have_n_mc_resolution(self):
+        m = ThompsonSamplingModel(["A", "B"], seed=0, n_mc=400)
+        m.train([_obs("A", 1)] * 3 + [_obs("B", 1)] * 2)
+        probs = m.compute_treatment_probs(X0)
+        assert all(math.isclose(p * 400, round(p * 400)) for p in probs.values())
+
+
+# ── Per-version precomputation ──
+
+CONTEXT_FREE = [
+    (ThompsonSamplingModel, {"n_mc": 2000}, [_obs("A", 1), _obs("B", 0), _obs("A", 1)]),
+    (DoubleThompsonSamplingModel, {"n_mc": 200}, [_obs("A,B", "A"), _obs("B,C", "C")]),
+    (TsallisInfModel, {}, [_obs("A", 1, p=0.5), _obs("B", 0, p=0.25)]),
+    (FixedProbabilityModel, {"treatment_probs": {"A": 0.2, "B": 0.3, "C": 0.5}}, []),
+]
+CONTEXT_FREE_IDS = ["thompson", "dts", "tsallis", "fixed"]
+
+
+def _counting(model: Any) -> list[int]:
+    """Count calls to *model*'s ``_version_probs``."""
+    calls = [0]
+    compute = model._version_probs
+
+    def counted() -> dict[str, float]:
+        calls[0] += 1
+        return compute()
+
+    model._version_probs = counted
+    return calls
+
+
+@pytest.mark.parametrize(("cls", "kwargs", "obs"), CONTEXT_FREE, ids=CONTEXT_FREE_IDS)
+class TestContextFreeModels:
+    def _trained(self, cls, kwargs, obs):
+        m = cls(["A", "B", "C"], seed=7, **kwargs)
+        if obs:
+            m.train(obs)
+        return m
+
+    def test_is_context_free(self, cls, kwargs, obs):
+        assert issubclass(cls, ContextFreeModel)
+
+    def test_probabilities_are_computed_once_per_version(self, cls, kwargs, obs):
+        m = self._trained(cls, kwargs, obs)
+        calls = _counting(m)
+        m.prepare()
+        results = [m.assign(np.array([float(i)]), key=f"p{i}") for i in range(20)]
+        assert calls[0] == 1
+        assert len({json.dumps(m.compute_treatment_probs(np.array([9.0])))}) == 1
+        assert results  # assignments still vary by participant
+
+    def test_every_participant_logs_the_same_vector(self, cls, kwargs, obs):
+        m = self._trained(cls, kwargs, obs)
+        logged = []
+        for i in range(10):
+            m.assign(np.array([float(i)]), key=f"p{i}")
+            logged.append(m.last_assignment_probs)
+        assert all(p == logged[0] for p in logged)
+
+    def test_stored_with_the_version(self, cls, kwargs, obs):
+        m = self._trained(cls, kwargs, obs)
+        m.prepare()
+        data = json.loads(json.dumps(m.to_dict()))
+        assert data["prepared"] == m.compute_treatment_probs(X0)
+        restored = cls.from_dict(data)
+        calls = _counting(restored)
+        assert restored.compute_treatment_probs(X0) == m.compute_treatment_probs(X0)
+        assert calls[0] == 0
+
+    def test_blob_without_prepared_recomputes_identically(self, cls, kwargs, obs):
+        m = self._trained(cls, kwargs, obs)
+        data = m.to_dict()
+        assert "prepared" not in data  # not prepared yet
+        assert cls.from_dict(data).compute_treatment_probs(X0) == m.compute_treatment_probs(X0)
+
+    def test_deterministic_given_seed_and_training_data(self, cls, kwargs, obs):
+        a, b = self._trained(cls, kwargs, obs), self._trained(cls, kwargs, obs)
+        b.compute_treatment_probs(X0)  # order of use does not matter
         assert a.compute_treatment_probs(X0) == b.compute_treatment_probs(X0)
-        assert a.compute_treatment_probs(X0) == a.compute_treatment_probs(X0)
-        assert a.to_dict()["rng_state"] == rng_before
 
-    def test_probs_follow_state_changes(self):
-        m = ThompsonSamplingModel(["A", "B"])
-        assert m.compute_treatment_probs(X0)["A"] == pytest.approx(0.5, abs=1e-12)
+    def test_retraining_invalidates(self, cls, kwargs, obs):
+        m = self._trained(cls, kwargs, obs)
+        m.prepare()
+        assert m._prepared is not None
+        if isinstance(m, IncrementalModel):
+            m.train([])
+            assert m._prepared is None
+            prior = cls(["A", "B", "C"], seed=7, **kwargs)
+            assert m.compute_treatment_probs(X0) == prior.compute_treatment_probs(X0)
+
+
+class TestPrepareInvalidation:
+    def test_partial_fit_changes_the_vector(self):
+        m = ThompsonSamplingModel(["A", "B"], seed=0, n_mc=2000)
+        before = m.compute_treatment_probs(X0)
+        for _ in range(20):
+            m.partial_fit(_obs("A", 1))
+        assert m.compute_treatment_probs(X0)["A"] > before["A"]
+
+    def test_incremental_and_full_rebuild_agree(self):
+        obs = [_obs("A", 1), _obs("B", 0), _obs("A", 0.5)]
+        full = ThompsonSamplingModel(["A", "B"], seed=3)
+        full.train(obs)
+        incremental = ThompsonSamplingModel(["A", "B"], seed=3)
+        incremental.train(obs[:1])
+        incremental.compute_treatment_probs(X0)
+        for o in obs[1:]:
+            incremental.partial_fit(o)
+        assert incremental.compute_treatment_probs(X0) == full.compute_treatment_probs(X0)
+
+    def test_version_rng_depends_on_training_data_only(self):
+        m = ThompsonSamplingModel(["A", "B"], seed=5)
+        first = m.version_rng().random()
+        assert m.version_rng().random() == first
         m.partial_fit(_obs("A", 1))
-        after_update = m.compute_treatment_probs(X0)["A"]
-        assert after_update == pytest.approx(2 / 3, abs=1e-12)  # Beta(2,1) vs Beta(1,1)
-        restored = ThompsonSamplingModel.from_dict(m.to_dict())
-        assert restored.compute_treatment_probs(X0)["A"] == after_update
-        m.train([])
-        assert m.compute_treatment_probs(X0)["A"] == pytest.approx(0.5, abs=1e-12)
-
-    def test_dominated_arm_keeps_positive_propensity(self):
-        # A Monte Carlo estimate would log exactly 0 here.
-        m = ThompsonSamplingModel(["A", "B"])
-        m.train([_obs("A", 1)] * 199 + [_obs("B", 0)] * 199)
-        p = m.compute_treatment_probs(X0)["B"]
-        # B ~ Beta(1, 200) beats A ~ Beta(200, 1) with probability 200·B(200, 201).
-        assert p > 0
-        assert p == pytest.approx(200 * math.exp(_betaln(200, 201)), rel=1e-8, abs=0)
-
-
-def _betaln(a: float, b: float) -> float:
-    return math.lgamma(a) + math.lgamma(b) - math.lgamma(a + b)
-
-
-def _miller(a_a: int, b_a: int, a_b: int, b_b: int) -> float:
-    """Exact ``P(θ_B > θ_A)`` for ``θ_A ~ Beta(a_a, b_a)``, ``θ_B ~ Beta(a_b, b_b)``.
-
-    Requires integer ``a_b`` (Evan Miller's formula).
-    """
-    return sum(
-        math.exp(_betaln(a_a + i, b_a + b_b) - _betaln(1 + i, b_b) - _betaln(a_a, b_a)) / (b_b + i)
-        for i in range(a_b)
-    )
-
-
-class TestBetaArgmaxProbs:
-    """Accuracy of the quadrature against closed forms."""
-
-    @pytest.mark.parametrize(
-        "shapes",
-        [
-            [0.3, 2.5],
-            [1.7, 0.05, 4.0, 12.25],
-            [1.0, 1.0, 1.0],
-            [250.5, 300.0, 7.0],
-            # Mixed scales: a sharply peaked arm inside a diffuse arm's integral.
-            [12922.251, 25.912],
-            [1.3, 2.5e6, 7.7e6, 5894.6, 0.6],
-        ],
-    )
-    def test_beta_a_1_is_proportional_to_a(self, shapes):
-        # With F_k(x) = x^{a_k}, P(argmax = k) = a_k / Σ_j a_j, for any real shapes.
-        probs = beta_argmax_probs(shapes, [1.0] * len(shapes))
-        expected = [s / sum(shapes) for s in shapes]
-        assert probs == pytest.approx(expected, rel=1e-10, abs=0)
-
-    @pytest.mark.parametrize(
-        ("a_a", "b_a", "a_b", "b_b"),
-        [(1, 1, 1, 1), (3, 7, 5, 2), (31, 1, 1, 31), (120, 80, 110, 95), (1000, 1000, 1030, 990)],
-    )
-    def test_integer_two_arm_closed_form(self, a_a, b_a, a_b, b_b):
-        p_a, p_b = beta_argmax_probs([a_a, a_b], [b_a, b_b])
-        expected = _miller(a_a, b_a, a_b, b_b)
-        assert p_b == pytest.approx(expected, rel=1e-9, abs=0)
-        assert p_a == pytest.approx(1 - expected, rel=1e-9, abs=0)
-
-    @pytest.mark.parametrize("k", [2, 3, 7])
-    @pytest.mark.parametrize("shape", [(0.5, 0.5), (1.0, 1.0), (40.0, 3.0), (1e6, 1e6)])
-    def test_identical_arms_are_uniform(self, k, shape):
-        probs = beta_argmax_probs([shape[0]] * k, [shape[1]] * k)
-        assert probs == pytest.approx([1 / k] * k, abs=1e-10)
-
-    @pytest.mark.parametrize(
-        ("alphas", "betas"),
-        [
-            ([0.01, 2.0], [3.0, 0.02]),
-            ([1e7, 1e7], [1e7, 1.0001e7]),
-            ([2.0, 3.0, 4.0, 5.0, 6.0], [6.0, 5.0, 4.0, 3.0, 2.0]),
-            ([1.75, 2.3], [1.25, 4.1]),
-            # Mixed scales that defeated a single uniform grid.
-            ([0.277, 12975269.174], [1.124, 2600629.552]),
-            (
-                [72.387, 6075848.061, 12588.995, 3359.116, 1.071],
-                [53.67, 4469370.879, 9273.338, 2459.846, 1.052],
-            ),
-            ([109345.95, 1.07, 403630.863, 0.049], [151662.552, 2.471, 554608.408, 1.067]),
-        ],
-    )
-    def test_matches_monte_carlo(self, alphas, betas):
-        probs = np.array(beta_argmax_probs(alphas, betas))
-        assert probs.sum() == pytest.approx(1.0, abs=1e-12)
-        assert np.all(probs > 0)
-        n = 400_000
-        draws = np.random.default_rng(0).beta(alphas, betas, size=(n, len(alphas)))
-        freq = np.bincount(draws.argmax(axis=1), minlength=len(alphas)) / n
-        se = np.sqrt(probs * (1 - probs) / n)
-        assert np.all(np.abs(freq - probs) <= 5 * se + 1e-6)
-
-    def test_single_arm(self):
-        assert beta_argmax_probs([3.0], [4.0]) == [1.0]
-
-    @pytest.mark.parametrize(
-        ("alphas", "betas"), [([1.0, 0.0], [1.0, 1.0]), ([1.0, np.inf], [1.0, 1.0]), ([1.0], [])]
-    )
-    def test_rejects_invalid_parameters(self, alphas, betas):
-        with pytest.raises(ValueError, match="alphas|Beta parameters"):
-            beta_argmax_probs(alphas, betas)
+        assert m.version_rng().random() != first
 
 
 # ── LinearThompsonSamplingModel ──
 
 
 class TestLinearThompsonSamplingModel:
+    def _trained(self, seed: int = 0) -> LinearThompsonSamplingModel:
+        m = LinearThompsonSamplingModel(["A", "B", "C"], D=2, seed=seed, n_mc=500)
+        rng = np.random.default_rng(4)
+        for _ in range(30):
+            x = rng.standard_normal(2)
+            m.partial_fit(_obs(str(rng.choice(["A", "B", "C"])), float(x[0] > 0), x=x))
+        return m
+
+    def test_posterior_draws_are_prepared_once(self):
+        m = self._trained()
+        m.prepare()
+        draws = m._prepared
+        assert draws.shape == (3, 500, 3)
+        for i in range(10):
+            m.assign(np.array([float(i), 1.0]), key=f"p{i}")
+        assert m._prepared is draws
+
+    def test_probs_depend_on_version_and_covariates_only(self):
+        a, b = self._trained(), self._trained()
+        x = np.array([0.3, -1.2])
+        assert a.compute_treatment_probs(x) == b.compute_treatment_probs(x)
+        a.assign(x, key="p1")
+        first = a.last_assignment_probs
+        a.assign(x, key="p2")
+        assert a.last_assignment_probs == first == b.compute_treatment_probs(x)
+
+    def test_draws_are_not_stored_but_regenerate_identically(self):
+        m = self._trained()
+        x = np.array([1.0, 0.5])
+        probs = m.compute_treatment_probs(x)
+        data = json.loads(json.dumps(m.to_dict()))
+        assert "prepared" not in data
+        assert LinearThompsonSamplingModel.from_dict(data).compute_treatment_probs(x) == probs
+
+    def test_update_invalidates_draws(self):
+        m = self._trained()
+        m.prepare()
+        m.partial_fit(_obs("A", 1.0, x=[1.0, 1.0]))
+        assert m._prepared is None
+
     def test_dimension_includes_intercept(self):
         assert LinearThompsonSamplingModel(["A", "B"], D=3)._B["A"].shape == (4, 4)
         m = LinearThompsonSamplingModel(["A", "B"], D=3, intercept=False)

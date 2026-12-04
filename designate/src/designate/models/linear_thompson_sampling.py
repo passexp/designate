@@ -3,7 +3,10 @@
 Implements the disjoint linear model of Agrawal & Goyal (2013): each arm
 keeps an independent Bayesian linear regression.  Assignment probabilities
 are estimated by Monte Carlo — sample a weight vector from each arm's
-Gaussian posterior and count how often each arm scores highest.
+Gaussian posterior and count how often each arm scores highest.  The weight
+draws depend only on the model version, so they are drawn once per version
+(:meth:`~designate.models.BaseModel.prepare`); a request scores the
+participant's covariates against them.
 
 Reference:
     Agrawal, S. & Goyal, N. (2013). Thompson Sampling for Contextual Bandits
@@ -32,7 +35,7 @@ class LinearThompsonSamplingParams(ModelParams):
         lam: Ridge prior precision (``λI``).
         intercept: Prepend ``1.0`` to the covariate vector.
         outcome_min, outcome_max: Bounds for rescaling responses to ``[0, 1]``.
-        n_mc: Monte Carlo draws per probability computation.
+        n_mc: Posterior weight draws per arm, drawn once per model version.
     """
 
     alpha: float = Field(default=1.0, gt=0)
@@ -48,7 +51,9 @@ class LinearThompsonSamplingModel(CovariateModel, IncrementalModel):
 
     ``B_a = λI + Σ xᵢxᵢᵀ`` is the precision and ``f_a = Σ rᵢxᵢ`` the
     reward-weighted context sum.  A Cholesky factor of each ``B_a`` is kept
-    up to date with rank-1 updates.
+    up to date with rank-1 updates.  Each version draws ``n_mc`` posterior
+    weight vectors per arm from its generator; a participant's probabilities
+    are the fractions of those draws under which each arm scores highest.
     """
 
     Params = LinearThompsonSamplingParams
@@ -99,25 +104,25 @@ class LinearThompsonSamplingModel(CovariateModel, IncrementalModel):
         y = solve_triangular(L, self._f[treatment], lower=True)
         return solve_triangular(L, y, lower=True, trans="T")
 
+    def _compute_prepared(self) -> np.ndarray:
+        """Posterior weight draws ``θ = μ + √α·L⁻ᵀz``, shape ``(K, n_mc, d)``."""
+        rng = self.version_rng()
+        n_mc, d, scale = self.params.n_mc, self._dim, np.sqrt(self.params.alpha)
+        draws = np.empty((len(self.treatment_labels), n_mc, d))
+        for i, t in enumerate(self.treatment_labels):
+            z = rng.standard_normal((n_mc, d))
+            w = solve_triangular(self._L[t], z.T, lower=True, trans="T").T
+            draws[i] = self.posterior_mean(t) + scale * w
+        return draws
+
     def compute_treatment_probs(self, processed_covariates: Covariates) -> dict[str, float]:
         labels = self.treatment_labels
-        K = len(labels)
-        if K == 1:
+        if len(labels) == 1:
             return {labels[0]: 1.0}
-
-        x = self._expand(processed_covariates)
-        n_mc, d = self.params.n_mc, len(x)
-        z = self._rng.standard_normal((n_mc, K, d))
-        scale = np.sqrt(self.params.alpha)
-
-        scores = np.empty((n_mc, K))
-        for i, t in enumerate(labels):
-            # Posterior draws θ = μ + √α·L⁻ᵀz, with z standard normal.
-            w = solve_triangular(self._L[t], z[:, i, :].T, lower=True, trans="T").T
-            scores[:, i] = (self.posterior_mean(t) + scale * w) @ x
-
-        wins = np.bincount(np.argmax(scores, axis=1), minlength=K)
-        return {t: float(w) / n_mc for t, w in zip(labels, wins, strict=True)}
+        self.prepare()
+        scores = self._prepared @ self._expand(processed_covariates)  # (K, n_mc)
+        wins = np.bincount(np.argmax(scores, axis=0), minlength=len(labels))
+        return {t: float(w) / self.params.n_mc for t, w in zip(labels, wins, strict=True)}
 
     def _get_state(self) -> dict[str, Any]:
         return {

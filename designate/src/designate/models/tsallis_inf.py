@@ -17,10 +17,10 @@ from typing import Any, cast
 
 import numpy as np
 
-from designate.types import Covariates, Observation
+from designate.types import Observation
 
 from ._util import rescale
-from .base import IncrementalModel, ModelParams
+from .base import ContextFreeModel, IncrementalModel, ModelParams
 
 
 class OutcomeMode(StrEnum):
@@ -38,7 +38,7 @@ class TsallisInfParams(ModelParams):
     outcome_max: float = 1.0
 
 
-class TsallisInfModel(IncrementalModel):
+class TsallisInfModel(ContextFreeModel, IncrementalModel):
     """Tsallis-INF over cumulative importance-weighted losses.
 
     Each update requires the *factual* logged propensity of the assigned
@@ -70,7 +70,7 @@ class TsallisInfModel(IncrementalModel):
         self.cumulative_losses[t] += self._to_loss(observation.response) / p
         self.t += 1
 
-    def compute_treatment_probs(self, processed_covariates: Covariates) -> dict[str, float]:
+    def _version_probs(self) -> dict[str, float]:
         return self._compute_probs_at_round(self.t + 1)
 
     @staticmethod

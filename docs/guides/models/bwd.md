@@ -69,9 +69,9 @@ and restart rules the walker will apply when it steps, and only walkers on the r
 path advance. The vector written to `assignment_probs` is therefore exactly
 $\Pr(A_i \mid \mathcal{H}_{i-1}, X_i)$.
 
-Thompson Sampling's logged propensities are also exact. This is stronger than the Monte Carlo
-propensities logged by Linear Thompson Sampling and Double Thompson Sampling, which are quantized to
-`1/n_mc` and can round to zero. See
+Thompson Sampling and Linear Thompson Sampling log Monte Carlo propensities instead: the
+distribution each treatment was drawn from, estimated once per model version from `n_mc` posterior
+draws and therefore quantized to `1/n_mc`. See
 [Logged assignments and factual propensities](../analysis/data-and-replay.md#logged-assignments-and-factual-propensities).
 
 ## Configuration

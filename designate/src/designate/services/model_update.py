@@ -176,6 +176,9 @@ class ModelUpdateService:
     ) -> str:
         version_time = now()
         version = _version_string(version_time)
+        # Precompute per-version work (e.g. a context-free model's probabilities)
+        # here, in the background update, so it is stored with the version.
+        model.prepare()
         self._storage.save_model(version, serialize_model(model))
         self._db.insert_version(
             ModelVersion(version, version_time, kind, n_responses, preprocessor),
