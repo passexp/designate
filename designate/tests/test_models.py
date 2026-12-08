@@ -30,6 +30,7 @@ from designate.models import (
     serialize_model,
     validate_probabilities,
 )
+from designate.models.base import EVALUATION_STREAM, FINALIST_STREAM
 from designate.models.bwd_model import _Walker
 from designate.types import AssignmentResult, DiscreteAssignment, Observation, PairAssignment
 
@@ -393,6 +394,18 @@ class TestContextFreeModels:
         m.train(obs[::-1])  # same sample count, new metadata
         m.prepare()
         assert calls[0] == 3
+
+
+def test_version_streams_do_not_coincide_with_other_purposes():
+    def first(*entropy: int) -> float:
+        return np.random.default_rng(np.random.SeedSequence(list(entropy))).random()
+
+    m = ThompsonSamplingModel(["A", "B"], seed=5)
+    for n in range(4):
+        m.metadata.n_training_samples = n
+        drawn = m.version_rng().random()
+        assert drawn not in {first(5, FINALIST_STREAM), first(5, EVALUATION_STREAM, n)}
+        assert drawn != first(5, n)  # the unkeyed layout that zero padding made collide
 
 
 # ── LinearThompsonSamplingModel ──

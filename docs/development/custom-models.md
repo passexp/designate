@@ -618,7 +618,10 @@ estimates over a posterior, belongs in `_compute_prepared()`, not in
 - Draw any randomness there from `version_rng()`, a generator keyed by
   `(seed, metadata.n_training_samples)`, never from `self._rng`, so every
   process that builds or loads a version, including replay, gets the same
-  result.
+  result. A model that needs a seeded generator for another purpose should
+  key it as `SeedSequence([seed, tag, ...])` with a tag not used in
+  `designate.models.base` (`VERSION_STREAM` and the others), so the streams
+  never coincide.
 
 `ContextFreeModel` is this pattern for probabilities that do not depend on
 covariates: implement `_version_probs()`, and the vector is computed once per

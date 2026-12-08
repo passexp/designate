@@ -222,7 +222,7 @@ BARRIER_UPDATES = {
 
 
 @pytest.mark.parametrize("updates", list(BARRIER_UPDATES))
-@pytest.mark.parametrize("name", ["fixed", "thompson", "dts", "bwd", "linear_ts"])
+@pytest.mark.parametrize("name", ["fixed", "thompson", "dts", "bwd", "tsallis", "linear_ts"])
 def test_schedule_from_updates_is_the_barrier_schedule(name, updates):
     config = CONFIGS[name].model_copy(update={"updates": BARRIER_UPDATES[updates]})
     db, storage = _run_barrier_production(config)

@@ -147,7 +147,7 @@ class TestPreparedVersions:
         _assign_and_respond(svc, db, range(5))
         v1 = ModelUpdateService(ts_config, db, storage).incremental_update()
         stored = json.loads(storage.load_model(v1))
-        assert stored["probs"] == _latest_model(db, storage).compute_treatment_probs([])
+        assert stored["probs"] == _latest_model(db, storage)._version_probs()  # recomputed
 
     def test_requests_read_the_loaded_vector(self, ts_config, db, storage, monkeypatch):
         _seed_model(ts_config, db, storage)

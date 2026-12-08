@@ -49,6 +49,14 @@ from .rng import restore_rng_state, serialize_rng_state
 
 FORMAT_VERSION = 3
 
+#: Seed-sequence stream tags.  A generator for a purpose is keyed by
+#: ``[seed, tag, *key]`` with the tag in a fixed position, so streams for
+#: different purposes never coincide (``SeedSequence`` pads entropy with
+#: zeros, so ``[seed, n, 0]`` would equal ``[seed, n]``).
+VERSION_STREAM = 1
+FINALIST_STREAM = 2
+EVALUATION_STREAM = 3
+
 
 #: ``raw_data`` marker on participants registered by :meth:`BaseModel.uniform_fallback`.
 UNIFORM_FALLBACK = "browser_uniform_fallback"
@@ -199,14 +207,14 @@ class BaseModel(ABC):
         return {}
 
     def version_rng(self) -> np.random.Generator:
-        """A generator keyed by ``(seed, n_training_samples)``.
+        """A generator keyed by ``(seed, VERSION_STREAM, n_training_samples)``.
 
         It depends only on the experiment seed and how much data the version
         learned from, so it is the same in every process that builds or
         loads that version.  Use it for Monte Carlo work in :meth:`prepare`.
         """
         n = self.metadata.n_training_samples
-        return np.random.default_rng(np.random.SeedSequence([self.seed % 2**64, n, 0]))
+        return np.random.default_rng(np.random.SeedSequence([self.seed % 2**64, VERSION_STREAM, n]))
 
     def _init_kwargs(self) -> dict[str, Any]:
         """Constructor arguments sufficient to rebuild a fresh instance."""
