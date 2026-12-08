@@ -358,8 +358,7 @@ class _Run:
         if kind is VersionKind.INCREMENTAL and k == 0:
             msg = "Version 0 is incremental but there is no model to update"
             raise ValueError(msg)
-        units: list[Observation] = []
-        new: list[Observation] = []
+        observations: list[Observation] = []
         if kind is VersionKind.FULL:
             used = sorted(i for j, rows in trained.items() if j <= k for i in rows)
             unit = (
@@ -367,12 +366,10 @@ class _Run:
                 if isinstance(self.prior, ObservationStreamModel)
                 else self.observation
             )
-            units = [unit(i) for i in used]
+            observations = [unit(i) for i in used]
         elif kind is VersionKind.INCREMENTAL:
-            new = [self.observation(i) for i in trained.get(k, [])]
-        model = build_version(
-            self.config, kind, previous=previous, units=units, new=new, seed=self.seed
-        )
+            observations = [self.observation(i) for i in trained.get(k, [])]
+        model = build_version(self.config, kind, observations, previous=previous, seed=self.seed)
         return _stored(model)
 
     def result(self) -> ReplicationResult:

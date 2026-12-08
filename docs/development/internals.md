@@ -414,9 +414,10 @@ Version strings are `v` + the UTC creation time as `%Y%m%dT%H%M%S%f`
   recorded as kind `incremental` with `n_responses` = previous + new.
 
 The model of every kind of version comes from `build_version(config, kind,
-previous=..., units=..., new=..., seed=...)` (`designate.services`): the prior
-for `initial`, `rebuild` over every unit for `full`, and the previous version
-as loaded from its blob with `fold` over the new units for `incremental`. The
+observations, previous=..., seed=...)` (`designate.services`): the prior for
+`initial`, `rebuild` over every unit for `full`, and the previous version as
+loaded from its blob with `fold` over the new units for `incremental`.
+`incremental_update` picks the kind with `update_kind`, as replay does. The
 replay engine builds its versions with the same function, then stores and
 reloads each one as production does.
 

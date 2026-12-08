@@ -30,6 +30,7 @@ metadata.
 
 from __future__ import annotations
 
+import copy
 import math
 from abc import ABC, abstractmethod
 from collections.abc import Generator, Iterator, Sequence
@@ -48,6 +49,11 @@ from designate.types import AssignmentResult, Covariates, DiscreteAssignment, Ob
 from .rng import restore_rng_state, serialize_rng_state
 
 FORMAT_VERSION = 2
+"""Blob format of a model whose ``policy_version`` is 1 (what designate-core 0.1.0 reads)."""
+POLICY_FORMAT_VERSION = 3
+"""Blob format of a model with a later policy.  Readers before policy versions
+accept only :data:`FORMAT_VERSION`, so they refuse these blobs instead of
+serving them under the old policy."""
 
 
 #: ``raw_data`` marker on participants registered by :meth:`BaseModel.uniform_fallback`.
@@ -341,7 +347,7 @@ class BaseModel(ABC):
         :meth:`prepare`), computing it first if needed.
         """
         data = {
-            "format_version": FORMAT_VERSION,
+            "format_version": FORMAT_VERSION if self.policy_version == 1 else POLICY_FORMAT_VERSION,
             "class": type(self).__name__,
             "init": self._init_kwargs(),
             "state": self._get_state(),
@@ -352,13 +358,13 @@ class BaseModel(ABC):
         }
         if self._store_prepared:
             self.prepare()
-            data["prepared"] = self._prepared
+            data["prepared"] = copy.deepcopy(self._prepared)
         return data
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Self:
         """Rebuild a model serialized by :meth:`to_dict`."""
-        if data.get("format_version") != FORMAT_VERSION:
+        if data.get("format_version") not in (FORMAT_VERSION, POLICY_FORMAT_VERSION):
             msg = f"Unsupported model format version {data.get('format_version')!r}"
             raise ValueError(msg)
         if data.get("class") != cls.__name__:
@@ -374,7 +380,7 @@ class BaseModel(ABC):
         # Blobs written before policy versions were recorded have policy 1.
         instance.stored_policy_version = int(data.get("policy_version", 1))
         if cls._store_prepared and data.get("prepared") is not None:
-            instance._prepared = data["prepared"]
+            instance._prepared = copy.deepcopy(data["prepared"])
             instance._prepared_n = instance.metadata.n_training_samples
         return instance
 

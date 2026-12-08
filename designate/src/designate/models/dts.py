@@ -97,10 +97,14 @@ class DoubleThompsonSamplingModel(ContextFreeModel, IncrementalModel):
 
     def _version_probs(self) -> dict[str, float]:
         rng = self.version_rng()
+        # The confidence bounds are fixed within a version; only the Beta
+        # draws vary between Monte Carlo runs.
+        first = self._first_arm_candidates()
+        second = [self._second_arm_candidates(arm1) for arm1 in range(self.K)]
         counts: dict[str, int] = {}
         for _ in range(self.params.n_mc):
-            arm1 = self._select_first_arm(rng)
-            arm2 = self._select_second_arm(arm1, rng)
+            arm1 = self._select_first_arm(first, rng)
+            arm2 = self._select_second_arm(arm1, second[arm1], rng)
             key = self._pair_label(arm1, arm2)
             counts[key] = counts.get(key, 0) + 1
         return {k: c / self.params.n_mc for k, c in counts.items()}
@@ -114,52 +118,54 @@ class DoubleThompsonSamplingModel(ContextFreeModel, IncrementalModel):
 
     # ── DTS selection ────────────────────────────────────────────
 
-    def _select_first_arm(self, rng: np.random.Generator) -> int:
-        """Phase 1: Select first candidate using confidence bounds."""
-        if self.t <= 1:
-            return int(rng.integers(self.K))
-
+    def _bounds(self) -> tuple[np.ndarray, np.ndarray | float]:
+        """Pairwise win rates and confidence widths of the current version."""
         win_rates = self.wins / (self.wins + self.wins.T)
         n_comps = np.maximum(self.wins + self.wins.T, 1e-10)
-        conf_width = np.sqrt(self.params.alpha * np.log(self.t) / n_comps)
+        conf_width = np.sqrt(self.params.alpha * np.log(self.t) / n_comps) if self.t > 1 else 0.0
+        return win_rates, conf_width
 
+    def _first_arm_candidates(self) -> np.ndarray | None:
+        """Arms with the most upper bounds above 1/2 (``None`` before two rounds)."""
+        if self.t <= 1:
+            return None
+        win_rates, conf_width = self._bounds()
         upper = win_rates + conf_width
         np.fill_diagonal(upper, 0)
-
         zeta = np.mean(upper > 0.5, axis=1)
-        candidates = np.where(zeta == np.max(zeta))[0]
+        return np.where(zeta == np.max(zeta))[0]
 
+    def _second_arm_candidates(self, arm1: int) -> np.ndarray:
+        """Arms not confidently beaten by *arm1* (every other arm if none)."""
+        win_rates, conf_width = self._bounds()
+        lower = win_rates - conf_width
+        others = np.arange(self.K) != arm1
+        candidates = np.where((lower[:, arm1] < 0.5) & others)[0]
+        if len(candidates) == 0:
+            candidates = np.arange(self.K)[others]
+        return candidates
+
+    def _select_first_arm(self, candidates: np.ndarray | None, rng: np.random.Generator) -> int:
+        """Phase 1: among the *candidates*, the arm winning the most sampled comparisons."""
+        if candidates is None:
+            return int(rng.integers(self.K))
         sampled = self._sample_beta_matrix(rng)
         win_counts = np.sum(sampled > 0.5, axis=1)[candidates]
-
         final = candidates[win_counts == np.max(win_counts)]
         return int(rng.choice(final))
 
-    def _select_second_arm(self, arm1: int, rng: np.random.Generator) -> int:
-        """Phase 2: Select second candidate based on first."""
+    def _select_second_arm(
+        self, arm1: int, candidates: np.ndarray, rng: np.random.Generator
+    ) -> int:
+        """Phase 2: the candidate with the highest sampled preference over *arm1*."""
         prefs = np.array(
             [
                 rng.beta(self.wins[j, arm1], self.wins.T[j, arm1]) if j != arm1 else 0
                 for j in range(self.K)
             ]
         )
-
-        win_rates = self.wins / (self.wins + self.wins.T)
-        n_comps = np.maximum(self.wins + self.wins.T, 1e-10)
-        conf_width = (
-            np.sqrt(self.params.alpha * np.log(max(self.t, 1)) / n_comps) if self.t > 1 else 0.0
-        )
-        lower = win_rates - conf_width
-
-        candidates = np.where((lower[:, arm1] < 0.5) & (np.arange(self.K) != arm1))[0]
-
-        if len(candidates) == 0:
-            candidates = np.arange(self.K)[np.arange(self.K) != arm1]
-
         if len(candidates) > 0:
-            best = candidates[np.argmax(prefs[candidates])]
-            return int(best)
-
+            return int(candidates[np.argmax(prefs[candidates])])
         return 0 if arm1 != 0 else 1  # Fallback
 
     def _sample_beta_matrix(self, rng: np.random.Generator) -> np.ndarray:

@@ -224,6 +224,15 @@ class TestBaseContract:
         with pytest.raises(ValueError, match="format version"):
             ThompsonSamplingModel.from_dict(d)
 
+    @pytest.mark.parametrize(("cls", "kwargs"), MODELS, ids=IDS)
+    def test_readers_before_policy_versions_refuse_new_policies(self, cls, kwargs):
+        # designate-core 0.1.0 accepts only format_version 2 and ignores
+        # policy_version, so a later policy must use another format.
+        d = cls(["A", "B"], **kwargs).to_dict()
+        assert d["policy_version"] == cls.policy_version
+        assert (d["format_version"] == 2) is (cls.policy_version == 1)
+        assert cls.from_dict(json.loads(json.dumps(d))).stored_policy_version == cls.policy_version
+
     def test_incomplete_subclass_cannot_instantiate(self):
         class Incomplete(IncrementalModel):
             def _reset(self):
@@ -369,10 +378,10 @@ class TestContextFreeModels:
         m = self._trained(cls, kwargs, obs)
         calls = _counting(m)
         m.prepare()
-        results = [m.assign(np.array([float(i)]), key=f"p{i}") for i in range(20)]
+        for i in range(20):
+            m.assign(np.array([float(i)]), key=f"p{i}")
+        m.compute_treatment_probs(np.array([9.0]))
         assert calls[0] == 1
-        assert len({json.dumps(m.compute_treatment_probs(np.array([9.0])))}) == 1
-        assert results  # assignments still vary by participant
 
     def test_every_participant_logs_the_same_vector(self, cls, kwargs, obs):
         m = self._trained(cls, kwargs, obs)
@@ -381,6 +390,17 @@ class TestContextFreeModels:
             m.assign(np.array([float(i)]), key=f"p{i}")
             logged.append(m.last_assignment_probs)
         assert all(p == logged[0] for p in logged)
+
+    def test_serialized_vector_is_a_copy(self, cls, kwargs, obs):
+        m = self._trained(cls, kwargs, obs)
+        served = m.compute_treatment_probs(X0)
+        exported = m.to_dict()
+        exported["prepared"].clear()  # editing the export leaves the model alone
+        assert m.compute_treatment_probs(X0) == served
+        imported = m.to_dict()
+        restored = cls.from_dict(imported)
+        imported["prepared"].clear()  # and editing the import leaves the copy alone
+        assert restored.compute_treatment_probs(X0) == served
 
     def test_stored_with_the_version(self, cls, kwargs, obs):
         m = self._trained(cls, kwargs, obs)

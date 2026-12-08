@@ -674,7 +674,10 @@ when a release changes how the same learned state maps to assignment
 probabilities: `AssignmentService.load_model` refuses a version whose blob
 records another policy (a blob without the key has policy 1), so a running
 experiment is never served under a new policy with an old version id.
-`from_dict` itself still loads such blobs, for analysis. A stored model version
+`from_dict` itself still loads such blobs, for analysis. A model whose
+`policy_version` is above 1 is written with `format_version` 3, which
+designate-core 0.1.0 refuses, so an older worker cannot serve it under the old
+policy either; `from_dict` reads formats 2 and 3. A stored model version
 is the UTF-8 JSON of this dict (`serialize_model`); `deserialize_model`
 dispatches on `class` through the registry.
 

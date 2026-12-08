@@ -24,6 +24,7 @@ from designate.models import (
     serialize_model,
 )
 from designate.preprocessing import build_graph, features_to_array
+from designate.services.monitor import MonitorAction, update_kind
 from designate.storage.base import StorageBackend
 from designate.types import Observation
 
@@ -107,7 +108,7 @@ class ModelUpdateService:
         rows = [] if static else self._query(Predicate.ASSIGNED)
         seed = experiment_seed(self._db, self._storage)
         units = [self._observation(r) for r in rows]
-        model = build_version(self._config, VersionKind.FULL, units=units, seed=seed)
+        model = build_version(self._config, VersionKind.FULL, units, seed=seed)
         responded = [r for r in rows if r["response"] is not None]
         new = [r["participant_id"] for r in responded if r["trained_version"] is None]
         return self._commit(model, VersionKind.FULL, len(responded), new, preprocessor)
@@ -124,7 +125,7 @@ class ModelUpdateService:
             for r in rows
         ]
         seed = experiment_seed(self._db, self._storage)
-        model = build_version(self._config, VersionKind.FULL, units=observations, seed=seed)
+        model = build_version(self._config, VersionKind.FULL, observations, seed=seed)
         new = [
             (r["participant_id"], r["observation_id"]) for r in rows if r["trained_version"] is None
         ]
@@ -135,8 +136,10 @@ class ModelUpdateService:
     def incremental_update(self, preprocessor: str | None = None) -> str:
         """Fold responses not yet used into the latest model.
 
-        Models that are not :class:`IncrementalModel` are rebuilt with
-        :meth:`train` instead; a :class:`StaticModel` keeps its version.
+        The kind of version follows :func:`~designate.services.update_kind`
+        (shared with replay): models that are not :class:`IncrementalModel`
+        are rebuilt with :meth:`train` instead; a :class:`StaticModel` keeps
+        its version.
 
         Returns:
             The new (or, for static models, current) version string.
@@ -147,18 +150,21 @@ class ModelUpdateService:
         latest = self._db.latest_version()
         if latest is None:
             return self.train(preprocessor)
-        model = deserialize_model(self._storage.load_model(latest.version))
-        if isinstance(model, StaticModel):
+        kind = update_kind(
+            MonitorAction.INCREMENTAL_UPDATE, get_model_class(self._config.model.type)
+        )
+        if kind is None:
             return latest.version
-        if not isinstance(model, IncrementalModel):
+        if kind is VersionKind.FULL:
             return self.train(preprocessor)
 
         rows = self._query(Predicate.RESPONDED, Predicate.UNTRAINED)
         if not rows:
             msg = "No new responses since the last version"
             raise RuntimeError(msg)
+        previous = deserialize_model(self._storage.load_model(latest.version))
         new = [self._observation(r) for r in rows]
-        model = build_version(self._config, VersionKind.INCREMENTAL, previous=model, new=new)
+        model = build_version(self._config, VersionKind.INCREMENTAL, new, previous=previous)
         return self._commit(
             model,
             VersionKind.INCREMENTAL,
@@ -227,32 +233,36 @@ def experiment_seed(db: DatabaseBackend, storage: StorageBackend) -> int | None:
 def build_version(
     config: ExperimentConfig,
     kind: VersionKind,
+    observations: Sequence[Observation] = (),
     *,
     previous: BaseModel | None = None,
-    units: Sequence[Observation] = (),
-    new: Sequence[Observation] = (),
     seed: int | None = None,
 ) -> BaseModel:
     """The model of a new version of *kind* — the one path production and replay share.
 
-    - ``INITIAL``: the prior (:func:`~designate.models.build_model`).
-    - ``FULL``: :func:`rebuild` over *units*, every assigned unit so far.
+    - ``INITIAL``: the prior (:func:`~designate.models.build_model`);
+      *observations* must be empty.
+    - ``FULL``: :func:`rebuild` over *observations*, every assigned unit so far.
     - ``INCREMENTAL``: *previous*, the previous version as loaded from its
-      stored blob, with the *new* units folded in (**mutates** it).
+      stored blob, with *observations* (the units no version has used)
+      folded in (**mutates** it).
 
     The returned model is stored with :func:`~designate.models.serialize_model`
     and served from the reloaded blob.
     """
     match kind:
         case VersionKind.INITIAL:
+            if observations:
+                msg = "An initial version learns from no observations"
+                raise ValueError(msg)
             return build_model(config, seed=seed)
         case VersionKind.FULL:
-            return rebuild(config, units, seed=seed)
+            return rebuild(config, observations, seed=seed)
         case VersionKind.INCREMENTAL:
             if not isinstance(previous, IncrementalModel):
                 msg = "An incremental version needs a previous IncrementalModel to update"
                 raise ValueError(msg)
-            fold(previous, new)
+            fold(previous, observations)
             return previous
     msg = f"Unknown version kind {kind!r}"
     raise ValueError(msg)

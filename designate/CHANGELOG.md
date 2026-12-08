@@ -36,7 +36,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Thompson Sampling version stored by 0.1.0, so an upgraded experiment never assigns under the new
   policy with a version id from the old one. Finish those experiments with 0.1.x. Model blobs record
   a `policy_version` (see the custom-models guide); `deserialize_model` still loads old blobs for
-  analysis, and other models are unaffected.
+  analysis, and other models are unaffected. Blobs of a model with a later policy have
+  `format_version` 3, which 0.1.0 refuses, so a worker still on 0.1.0 (during a rolling upgrade or
+  after a rollback) cannot serve a new version under the old policy either.
 - `designate-core` declares its direct dependency on `scipy`.
 
 ## [0.1.0] - 2026-12-03

@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in `updates.mode: response_barrier`. It now honors `updates.final_update_at`, which it ignored.
 - Replay builds each model version with the function production uses
   (`designate.services.build_version`) and assigns with the version as stored and reloaded.
+- Requires `designate-core>=0.2`, the first release with the functions replay now shares.
 
 ## [0.1.0] - 2026-12-03
 
