@@ -13,7 +13,6 @@ from designate.models import (
     AssignmentTimeModel,
     BaseModel,
     BWDModel,
-    ContextFreeModel,
     DoubleThompsonSamplingModel,
     FixedProbabilityModel,
     IncrementalModel,
@@ -224,15 +223,6 @@ class TestBaseContract:
         with pytest.raises(ValueError, match="format version"):
             ThompsonSamplingModel.from_dict(d)
 
-    @pytest.mark.parametrize(("cls", "kwargs"), MODELS, ids=IDS)
-    def test_readers_before_policy_versions_refuse_new_policies(self, cls, kwargs):
-        # designate-core 0.1.0 accepts only format_version 2 and ignores
-        # policy_version, so a later policy must use another format.
-        d = cls(["A", "B"], **kwargs).to_dict()
-        assert d["policy_version"] == cls.policy_version
-        assert (d["format_version"] == 2) is (cls.policy_version == 1)
-        assert cls.from_dict(json.loads(json.dumps(d))).stored_policy_version == cls.policy_version
-
     def test_incomplete_subclass_cannot_instantiate(self):
         class Incomplete(IncrementalModel):
             def _reset(self):
@@ -345,9 +335,8 @@ CONTEXT_FREE = [
     (ThompsonSamplingModel, {"n_mc": 2000}, [_obs("A", 1), _obs("B", 0), _obs("A", 1)]),
     (DoubleThompsonSamplingModel, {"n_mc": 200}, [_obs("A,B", "A"), _obs("B,C", "C")]),
     (TsallisInfModel, {}, [_obs("A", 1, p=0.5), _obs("B", 0, p=0.25)]),
-    (FixedProbabilityModel, {"treatment_probs": {"A": 0.2, "B": 0.3, "C": 0.5}}, []),
 ]
-CONTEXT_FREE_IDS = ["thompson", "dts", "tsallis", "fixed"]
+CONTEXT_FREE_IDS = ["thompson", "dts", "tsallis"]
 
 
 def _counting(model: Any) -> list[int]:
@@ -367,121 +356,43 @@ def _counting(model: Any) -> list[int]:
 class TestContextFreeModels:
     def _trained(self, cls, kwargs, obs):
         m = cls(["A", "B", "C"], seed=7, **kwargs)
-        if obs:
-            m.train(obs)
+        m.train(obs)
         return m
 
-    def test_is_context_free(self, cls, kwargs, obs):
-        assert issubclass(cls, ContextFreeModel)
-
-    def test_probabilities_are_computed_once_per_version(self, cls, kwargs, obs):
+    def test_computed_once_and_logged_by_everyone(self, cls, kwargs, obs):
         m = self._trained(cls, kwargs, obs)
         calls = _counting(m)
-        m.prepare()
-        for i in range(20):
-            m.assign(np.array([float(i)]), key=f"p{i}")
-        m.compute_treatment_probs(np.array([9.0]))
-        assert calls[0] == 1
-
-    def test_every_participant_logs_the_same_vector(self, cls, kwargs, obs):
-        m = self._trained(cls, kwargs, obs)
         logged = []
         for i in range(10):
             m.assign(np.array([float(i)]), key=f"p{i}")
             logged.append(m.last_assignment_probs)
+        assert calls[0] == 1
         assert all(p == logged[0] for p in logged)
 
-    def test_serialized_vector_is_a_copy(self, cls, kwargs, obs):
+    def test_saved_with_the_version(self, cls, kwargs, obs):
         m = self._trained(cls, kwargs, obs)
-        served = m.compute_treatment_probs(X0)
-        exported = m.to_dict()
-        exported["prepared"].clear()  # editing the export leaves the model alone
-        assert m.compute_treatment_probs(X0) == served
-        imported = m.to_dict()
-        restored = cls.from_dict(imported)
-        imported["prepared"].clear()  # and editing the import leaves the copy alone
-        assert restored.compute_treatment_probs(X0) == served
-
-    def test_stored_with_the_version(self, cls, kwargs, obs):
-        m = self._trained(cls, kwargs, obs)
-        m.prepare()
-        data = json.loads(json.dumps(m.to_dict()))
-        assert data["prepared"] == m.compute_treatment_probs(X0)
-        restored = cls.from_dict(data)
+        restored = cls.from_dict(json.loads(json.dumps(m.to_dict())))
         calls = _counting(restored)
         assert restored.compute_treatment_probs(X0) == m.compute_treatment_probs(X0)
         assert calls[0] == 0
 
-    def test_serializing_prepares(self, cls, kwargs, obs):
-        m = self._trained(cls, kwargs, obs)
-        assert m._prepared is None
-        assert "prepared" in m.to_dict()
-
-    def test_blob_without_prepared_recomputes_identically(self, cls, kwargs, obs):
-        m = self._trained(cls, kwargs, obs)
-        data = m.to_dict()
-        del data["prepared"]  # e.g. a blob written before probabilities were stored
-        assert cls.from_dict(data).compute_treatment_probs(X0) == m.compute_treatment_probs(X0)
-
-    def test_deterministic_given_seed_and_training_data(self, cls, kwargs, obs):
-        a, b = self._trained(cls, kwargs, obs), self._trained(cls, kwargs, obs)
-        b.compute_treatment_probs(X0)  # order of use does not matter
-        assert a.compute_treatment_probs(X0) == b.compute_treatment_probs(X0)
-
-    def test_retraining_invalidates(self, cls, kwargs, obs):
-        m = self._trained(cls, kwargs, obs)
-        m.prepare()
-        assert m._prepared is not None
-        if isinstance(m, IncrementalModel):
-            m.train([])
-            prior = cls(["A", "B", "C"], seed=7, **kwargs)
-            assert m.compute_treatment_probs(X0) == prior.compute_treatment_probs(X0)
-
-
-def test_context_free_override_can_build_on_the_prepared_vector():
-    class Floored(ThompsonSamplingModel):
-        def compute_treatment_probs(self, processed_covariates):
-            probs = {t: max(p, 0.1) for t, p in super().compute_treatment_probs(X0).items()}
-            total = sum(probs.values())
-            return {t: p / total for t, p in probs.items()}
-
-    m = Floored(["A", "B"], seed=0, n_mc=1000)
-    m.train([_obs("A", 1)] * 50)
-    assert min(m.compute_treatment_probs(X0).values()) >= 0.09
-
-
-class TestPrepareInvalidation:
-    def test_partial_fit_changes_the_vector(self):
-        m = ThompsonSamplingModel(["A", "B"], seed=0, n_mc=2000)
-        before = m.compute_treatment_probs(X0)
-        for _ in range(20):
-            m.partial_fit(_obs("A", 1))
-        assert m.compute_treatment_probs(X0)["A"] > before["A"]
-
-    def test_incremental_and_full_rebuild_agree(self):
-        obs = [_obs("A", 1), _obs("B", 0), _obs("A", 0.5)]
-        full = ThompsonSamplingModel(["A", "B"], seed=3)
-        full.train(obs)
-        incremental = ThompsonSamplingModel(["A", "B"], seed=3)
-        incremental.train(obs[:1])
-        incremental.compute_treatment_probs(X0)
+    def test_depends_only_on_seed_and_training_data(self, cls, kwargs, obs):
+        full = self._trained(cls, kwargs, obs)
+        incremental = self._trained(cls, kwargs, obs[:1])
+        incremental.compute_treatment_probs(X0)  # prepared before the update
         for o in obs[1:]:
             incremental.partial_fit(o)
         assert incremental.compute_treatment_probs(X0) == full.compute_treatment_probs(X0)
 
-    def test_replacing_metadata_invalidates(self):
-        m = ThompsonSamplingModel(["A", "B"], seed=0, n_mc=2000)
-        m.train([_obs("A", 1)] * 5)
+    def test_new_data_invalidates(self, cls, kwargs, obs):
+        m = self._trained(cls, kwargs, obs)
+        calls = _counting(m)
         m.prepare()
-        m.train([_obs("B", 1)] * 5)  # same sample count, different data
-        assert m.compute_treatment_probs(X0)["B"] > 0.5
-
-    def test_version_rng_depends_on_training_data_only(self):
-        m = ThompsonSamplingModel(["A", "B"], seed=5)
-        first = m.version_rng().random()
-        assert m.version_rng().random() == first
-        m.partial_fit(_obs("A", 1))
-        assert m.version_rng().random() != first
+        m.partial_fit(obs[0])
+        m.prepare()
+        m.train(obs[::-1])  # same sample count, new metadata
+        m.prepare()
+        assert calls[0] == 3
 
 
 # ── LinearThompsonSamplingModel ──

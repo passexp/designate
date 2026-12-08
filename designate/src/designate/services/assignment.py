@@ -96,24 +96,13 @@ class AssignmentService:
 
         Raises:
             KeyError: If the requested version does not exist.
-            RuntimeError: If no model versions are recorded, or the version
-                was stored under another assignment policy
-                (:attr:`~designate.models.BaseModel.policy_version`).
+            RuntimeError: If no model versions are recorded.
         """
         record = self._db.get_version(version) if version else self._db.latest_version()
         if record is None:
             msg = "No model versions available"
             raise RuntimeError(msg)
         model = deserialize_model(self._storage.load_model(record.version))
-        if model.stored_policy_version != model.policy_version:
-            msg = (
-                f"Model version {record.version} was stored under {type(model).__name__} "
-                f"assignment policy {model.stored_policy_version}, but this release implements "
-                f"policy {model.policy_version}; serving it would assign under a different "
-                "policy with the same version id. Finish the experiment with the release "
-                "that stored it (see the CHANGELOG)."
-            )
-            raise RuntimeError(msg)
         model.prepare()  # before the swap, so no request pays for it
 
         with self._lock:

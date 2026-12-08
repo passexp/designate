@@ -114,7 +114,7 @@ class MonitorService:
             self._updates,
             total=self._count,
             untrained=lambda: self._count(untrained=True),
-            latest=lambda: self._n_responses(),
+            latest=self._n_responses,
             baseline=lambda: self._n_responses([VersionKind.FULL, VersionKind.INITIAL]) or 0,
         )
 

@@ -391,8 +391,8 @@ class BTSetDisagreementModel(PairBatchModel):
         n = self.metadata.n_training_samples
         if n < self.params.initial_uniform_tasks:
             return np.full(len(self.pairs), 1 / len(self.pairs))
-        rng = np.random.default_rng(np.random.SeedSequence([self.seed % 2**64, n, 0]))
-        return self._apply_exploration_floor(self._set_disagreement_probabilities(rng))
+        probabilities = self._set_disagreement_probabilities(self.version_rng())
+        return self._apply_exploration_floor(probabilities)
 
     def _set_disagreement_probabilities(self, rng: np.random.Generator) -> np.ndarray:
         theta, covariance = fit_bt_laplace(self.wins, ridge_lambda=self.params.ridge_lambda)

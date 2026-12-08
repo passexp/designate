@@ -40,8 +40,7 @@ Add the `ContextFreeModel` mixin (also before the base type) when the
 assignment probabilities do not depend on covariates, as for Thompson
 Sampling: implement `_version_probs() → dict[str, float]` instead of
 `compute_treatment_probs`. The vector is then computed once per model
-version, in the background, stored with the version, and read by every
-request; see [Per-version precomputation](#per-version-precomputation).
+version and read by every request; see [Per-version precomputation](#per-version-precomputation).
 
 A model that is neither a `StaticModel`, an `AssignmentTimeModel` nor an
 `OutcomeModel` makes `ModelUpdateService.train` raise `TypeError`. The replay
@@ -607,31 +606,25 @@ are recorded.
 
 Assignment requests are latency-sensitive; model updates run in the
 background. Work that depends only on the learned state, such as Monte Carlo
-estimates over a posterior, belongs in `prepare()`, not in
+estimates over a posterior, belongs in `_compute_prepared()`, not in
 `compute_treatment_probs`:
 
-| Member | Contract |
-|--------|----------|
-| `_compute_prepared() → Any` | Precompute from the current learned state; the result is kept in `self._prepared`. Default: nothing. |
-| `prepare()` | Calls `_compute_prepared` unless already prepared for the current state. `AssignmentService.load_model` calls it before swapping a version in (and `to_dict` before storing one, with `_store_prepared`), so requests only read `self._prepared`. Call it at the top of `compute_treatment_probs` too, for the `Experiment` API and replay. |
-| `version_rng(stream=0)` | A generator keyed by `(seed, metadata.n_training_samples, stream)`. Draw all randomness in `_compute_prepared` from it, so every process that builds or loads a version, including the replay engine, gets the same result. Never use `self._rng` there. |
-| `_store_prepared` | Class attribute. `True` stores `self._prepared` (which must then be JSON-compatible) in the version's blob, so loading the version skips the computation. Leave it `False` for large or non-JSON data; it is recomputed when the version loads. |
-
-The prepared data is recomputed when `metadata.n_training_samples` changes or
-`metadata` is replaced. The built-in base types keep to that (`train` and
-`replay` assign `self.metadata = ModelMetadata()`, `partial_fit` and `absorb`
-count each unit), so a model that overrides `_compute_prepared` must change its
-learned state only through them, or reset `metadata` itself when it does.
+- `prepare()` calls `_compute_prepared()` and keeps the result in
+  `self._prepared` until `metadata.n_training_samples` changes or `metadata`
+  is replaced (as `train`, `replay`, `partial_fit` and `absorb` do).
+  `AssignmentService.load_model` calls it before swapping a version in; call
+  it at the top of `compute_treatment_probs` too, for the `Experiment` API and
+  replay.
+- Draw any randomness there from `version_rng()`, a generator keyed by
+  `(seed, metadata.n_training_samples)`, never from `self._rng`, so every
+  process that builds or loads a version, including replay, gets the same
+  result.
 
 `ContextFreeModel` is this pattern for probabilities that do not depend on
-covariates: its `_compute_prepared` is `_version_probs()`, it stores the
-vector (`_store_prepared = True`), and its `compute_treatment_probs` returns
-it, so every participant under a version logs the same vector. A subclass can
-override `compute_treatment_probs` (for example to add an exploration floor);
-start from `super().compute_treatment_probs(...)` so requests keep reading the
-precomputed vector instead of recomputing it. Linear Thompson
-Sampling shows the contextual case: it prepares its posterior weight draws
-(not stored), and a request scores the covariates against them.
+covariates: implement `_version_probs()`, and the vector is computed once per
+version, stored in the version's blob (`"probs"`) and returned to every
+request. Linear Thompson Sampling shows the contextual case: it prepares its
+posterior weight draws, and a request scores the covariates against them.
 
 ## Mutation Contracts
 
@@ -650,34 +643,21 @@ Sampling shows the contextual case: it prepares its posterior weight draws
 
 ```json
 {
-  "format_version": 2,
+  "format_version": 3,
   "class": "RunningMeans",
   "init": {"treatment_labels": ["control", "treatment"], "seed": 7, "epsilon": 0.2, "prior_mean": 0.0},
   "state": {"n": {"control": 0, "treatment": 0}, "mean": {"control": 0.0, "treatment": 0.0}},
   "rng_state": {"bit_generator": "PCG64", "state": {"...": "..."}, "has_uint32": 0, "uinteger": 0},
   "trained_at": "2026-09-29T12:00:00+00:00",
-  "n_training_samples": 0,
-  "policy_version": 1
+  "n_training_samples": 0
 }
 ```
 
 `init` holds the constructor arguments (labels, seed, every `Params` field and,
 for a `CovariateModel`, `D`). `from_dict` rejects any other `format_version`
 and a mismatched `class`, calls `cls(**init)` (which runs `_reset`), then
-`_set_state(state)`, restores the RNG and the metadata. A model with
-`_store_prepared` also writes `"prepared"` (its precomputed data, computed
-first if needed), and `from_dict` restores it; without that key it is
-recomputed on first use.
-
-`policy_version` is the class attribute `policy_version` (default 1). Bump it
-when a release changes how the same learned state maps to assignment
-probabilities: `AssignmentService.load_model` refuses a version whose blob
-records another policy (a blob without the key has policy 1), so a running
-experiment is never served under a new policy with an old version id.
-`from_dict` itself still loads such blobs, for analysis. A model whose
-`policy_version` is above 1 is written with `format_version` 3, which
-designate-core 0.1.0 refuses, so an older worker cannot serve it under the old
-policy either; `from_dict` reads formats 2 and 3. A stored model version
+`_set_state(state)`, restores the RNG and the metadata. A `ContextFreeModel`
+also writes and restores its probability vector (`"probs"`). A stored model version
 is the UTF-8 JSON of this dict (`serialize_model`); `deserialize_model`
 dispatches on `class` through the registry.
 

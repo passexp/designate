@@ -41,7 +41,6 @@ class ThompsonSamplingModel(ContextFreeModel, IncrementalModel):
     """
 
     Params = ThompsonSamplingParams
-    policy_version = 2  # per-version Monte Carlo (0.1.0 drew per request)
 
     @property
     def params(self) -> ThompsonSamplingParams:

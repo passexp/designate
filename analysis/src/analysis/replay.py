@@ -39,7 +39,6 @@ from designate.models import (
     AssignmentTimeModel,
     BaseModel,
     ObservationStreamModel,
-    StaticModel,
     build_model,
     deserialize_model,
     get_model_class,
@@ -147,20 +146,19 @@ class Schedule:
         trained_by: list[int | None] = [None] * len(data)
         untrained: list[int] = []
         total = 0
-        static = issubclass(model_cls, StaticModel)
 
         for i, response in enumerate(data.responses):
             assigned_with.append(len(kinds) - 1)
-            if response is None or static:
+            if response is None:
                 continue
             total += 1
             untrained.append(i)
             action = due_update(
                 config.updates,
-                total=lambda n=total: n,
-                untrained=lambda: len(untrained),
-                latest=lambda n=latest: n,
-                baseline=lambda n=baseline: n,
+                total=_const(total),
+                untrained=_const(len(untrained)),
+                latest=_const(latest),
+                baseline=_const(baseline),
             )
             kind = update_kind(action, model_cls)
             if kind is None:
@@ -173,6 +171,10 @@ class Schedule:
                 trained_by[j] = len(kinds) - 1
             untrained.clear()
         return cls(kinds=kinds, assigned_with=assigned_with, trained_by=trained_by)
+
+
+def _const(value: int) -> Callable[[], int]:
+    return lambda: value
 
 
 # ── Results ──────────────────────────────────────────────────────────

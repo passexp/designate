@@ -32,30 +32,17 @@ implements probability matching exactly: arm $k$ is played with probability
 $\Pr(k = \arg\max_j \theta_j)$. Designate needs that probability *vector* to log as the propensity,
 so it computes the vector and then samples the arm from it.
 
-There is no closed form for $\Pr(k = \arg\max_j \theta_j)$ over Beta posteriors, so it is estimated
-by simulation: `n_mc` draws per arm (default 10,000), counting how often each arm has the largest
-draw. The posteriors are fixed within a model version, and so is this vector. It is computed once,
-when the version is built by the background update, from a random generator keyed by the
-experiment seed and the number of responses the version learned from. It is stored with the
-version, and every assignment under that version reads it. A request does no simulation.
+It has no closed form over Beta posteriors, so it is estimated from `n_mc` draws per arm (default
+10,000). The posteriors are fixed within a model version, so the vector is computed once per
+version, from a generator keyed by the experiment seed and the version's training data, and stored
+with it. Consequently:
 
-The consequences:
-
-- Every participant assigned under a version logs the same `assignment_probs`.
-- The logged vector is exactly the distribution the arm was drawn from, so it is the true
-  assignment probability of the design that ran, not an estimate of it. Monte Carlo error only
-  affects how closely that design follows ideal Thompson Sampling.
-- Probabilities are multiples of $1/n_{\text{mc}}$. An arm whose true probability is well below
-  $1/n_{\text{mc}}$ usually gets probability zero for that version. It is then never assigned, so
-  no assigned participant has a propensity of zero, but the design excludes that arm until a later
-  version gives it mass.
-- Larger `n_mc` gives finer probabilities and follows Thompson Sampling more closely, at a cost
-  paid once per version (about $n_{\text{mc}} \times K$ Beta draws). The cost matters when versions
-  are frequent, for example with an update after every response, and above all with
-  `updates.mode: response_barrier`, where assignments wait for the update. Replay rebuilds every
-  version of every replication, so it pays the cost too.
-- [`replicate`](../analysis/data-and-replay.md) rebuilds each version from the same data and seed,
-  so it reproduces the logged probabilities exactly.
+- Every participant under a version logs the same `assignment_probs`, and the arm is drawn from
+  exactly that vector, so it is the true assignment probability of the design that ran.
+- Probabilities are multiples of $1/n_{\text{mc}}$. An arm well below that gets probability zero and
+  is not assigned until a later version gives it mass.
+- The cost (about $n_{\text{mc}} \times K$ Beta draws) is paid once per version, which matters when
+  updates are frequent, in `response_barrier` mode and in replay.
 
 Small propensities still give large inverse weights. Check the minimum logged propensity before
 weighting — see

@@ -141,29 +141,13 @@ class TestPreparedVersions:
 
     def test_versions_are_stored_prepared(self, ts_config, db, storage):
         v0 = _seed_model(ts_config, db, storage)
-        assert "prepared" in json.loads(storage.load_model(v0))
+        assert "probs" in json.loads(storage.load_model(v0))
         svc = AssignmentService(ts_config, db, storage)
         svc.load_model()
         _assign_and_respond(svc, db, range(5))
         v1 = ModelUpdateService(ts_config, db, storage).incremental_update()
         stored = json.loads(storage.load_model(v1))
-        assert stored["prepared"] == _latest_model(db, storage).compute_treatment_probs([])
-
-    def test_refuses_a_version_stored_under_another_policy(self, ts_config, db, storage):
-        v0 = _seed_model(ts_config, db, storage)
-        legacy = json.loads(storage.load_model(v0))
-        del legacy["policy_version"]  # as written by 0.1.0
-        storage.save_model(v0, json.dumps(legacy).encode())
-        with pytest.raises(RuntimeError, match="assignment policy 1"):
-            AssignmentService(ts_config, db, storage).load_model()
-
-    def test_unchanged_policies_load_blobs_without_a_policy_version(self, db, storage):
-        config = _config(ModelType.TSALLIS_INF)
-        v0 = _seed_model(config, db, storage)
-        legacy = json.loads(storage.load_model(v0))
-        del legacy["policy_version"]
-        storage.save_model(v0, json.dumps(legacy).encode())
-        AssignmentService(config, db, storage).load_model()
+        assert stored["probs"] == _latest_model(db, storage).compute_treatment_probs([])
 
     def test_requests_read_the_loaded_vector(self, ts_config, db, storage, monkeypatch):
         _seed_model(ts_config, db, storage)

@@ -30,7 +30,6 @@ metadata.
 
 from __future__ import annotations
 
-import copy
 import math
 from abc import ABC, abstractmethod
 from collections.abc import Generator, Iterator, Sequence
@@ -48,12 +47,7 @@ from designate.types import AssignmentResult, Covariates, DiscreteAssignment, Ob
 
 from .rng import restore_rng_state, serialize_rng_state
 
-FORMAT_VERSION = 2
-"""Blob format of a model whose ``policy_version`` is 1 (what designate-core 0.1.0 reads)."""
-POLICY_FORMAT_VERSION = 3
-"""Blob format of a model with a later policy.  Readers before policy versions
-accept only :data:`FORMAT_VERSION`, so they refuse these blobs instead of
-serving them under the old policy."""
+FORMAT_VERSION = 3
 
 
 #: ``raw_data`` marker on participants registered by :meth:`BaseModel.uniform_fallback`.
@@ -120,14 +114,6 @@ class BaseModel(ABC):
 
     Params: ClassVar[type[ModelParams]] = ModelParams
     result_type: ClassVar[type[AssignmentResult]] = DiscreteAssignment
-    policy_version: ClassVar[int] = 1
-    """Version of the model's assignment policy, stored with each model version.
-
-    Bump it when a release changes how the same learned state maps to
-    assignment probabilities; the assignment service then refuses to serve a
-    version stored under the old policy (see :attr:`stored_policy_version`)
-    instead of serving it with a different policy under the same version id.
-    """
     uses_assignment_index: ClassVar[bool] = False
     """``True`` if assignments follow a prespecified schedule: the service then
     passes each participant's position within the model version to
@@ -149,7 +135,6 @@ class BaseModel(ABC):
         self._rng = np.random.default_rng(self.seed % 2**64)
         self._prepared: Any = None
         self._prepared_n = -1
-        self.stored_policy_version = self.policy_version
         self.metadata = ModelMetadata()
         self.last_assignment_probs: dict[str, float] | None = None
         self._reset()
@@ -192,16 +177,11 @@ class BaseModel(ABC):
 
     # ── Per-version precomputation ───────────────────────────────────
 
-    #: Whether :meth:`to_dict` stores the result of :meth:`_compute_prepared`
-    #: (which must then be JSON-compatible), so loading a version skips it.
-    _store_prepared: ClassVar[bool] = False
-
     def prepare(self) -> None:
         """Precompute what assignment needs from the current learned state.
 
-        Called by the assignment service when a version is loaded (and when
-        a version that stores the result is serialized), so requests only
-        read the result; called lazily otherwise.  The result is kept until
+        Called by the assignment service when a version is loaded, so
+        requests only read the result; called lazily otherwise.  The result is kept until
         ``metadata.n_training_samples`` changes or ``metadata`` is replaced,
         so learned state must change only together with one of those (as
         ``train``, ``partial_fit``, ``replay`` and ``absorb`` do).
@@ -218,15 +198,15 @@ class BaseModel(ABC):
         """What :meth:`prepare` stores.  Default: nothing to precompute."""
         return {}
 
-    def version_rng(self, stream: int = 0) -> np.random.Generator:
-        """A generator keyed by ``(seed, n_training_samples, stream)``.
+    def version_rng(self) -> np.random.Generator:
+        """A generator keyed by ``(seed, n_training_samples)``.
 
         It depends only on the experiment seed and how much data the version
         learned from, so it is the same in every process that builds or
         loads that version.  Use it for Monte Carlo work in :meth:`prepare`.
         """
         n = self.metadata.n_training_samples
-        return np.random.default_rng(np.random.SeedSequence([self.seed % 2**64, n, stream]))
+        return np.random.default_rng(np.random.SeedSequence([self.seed % 2**64, n, 0]))
 
     def _init_kwargs(self) -> dict[str, Any]:
         """Constructor arguments sufficient to rebuild a fresh instance."""
@@ -341,30 +321,22 @@ class BaseModel(ABC):
     # ── Serialization ────────────────────────────────────────────────
 
     def to_dict(self) -> dict[str, Any]:
-        """Serialize to a JSON-compatible dict.
-
-        A model with ``_store_prepared`` includes its prepared data (see
-        :meth:`prepare`), computing it first if needed.
-        """
+        """Serialize to a JSON-compatible dict."""
         data = {
-            "format_version": FORMAT_VERSION if self.policy_version == 1 else POLICY_FORMAT_VERSION,
+            "format_version": FORMAT_VERSION,
             "class": type(self).__name__,
             "init": self._init_kwargs(),
             "state": self._get_state(),
             "rng_state": serialize_rng_state(self._rng),
             "trained_at": self.metadata.trained_at.isoformat(),
             "n_training_samples": self.metadata.n_training_samples,
-            "policy_version": self.policy_version,
         }
-        if self._store_prepared:
-            self.prepare()
-            data["prepared"] = copy.deepcopy(self._prepared)
         return data
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Self:
         """Rebuild a model serialized by :meth:`to_dict`."""
-        if data.get("format_version") not in (FORMAT_VERSION, POLICY_FORMAT_VERSION):
+        if data.get("format_version") != FORMAT_VERSION:
             msg = f"Unsupported model format version {data.get('format_version')!r}"
             raise ValueError(msg)
         if data.get("class") != cls.__name__:
@@ -377,11 +349,6 @@ class BaseModel(ABC):
             trained_at=datetime.fromisoformat(data["trained_at"]),
             n_training_samples=data["n_training_samples"],
         )
-        # Blobs written before policy versions were recorded have policy 1.
-        instance.stored_policy_version = int(data.get("policy_version", 1))
-        if cls._store_prepared and data.get("prepared") is not None:
-            instance._prepared = copy.deepcopy(data["prepared"])
-            instance._prepared_n = instance.metadata.n_training_samples
         return instance
 
 
@@ -414,16 +381,12 @@ class ContextFreeModel(BaseModel):
     """A model whose assignment probabilities do not depend on covariates.
 
     The probability vector is a function of the model version alone, so it
-    is computed once per version by :meth:`prepare` — in the background,
-    when the version is built — stored with it, and every assignment under
-    the version reads the same vector.  Subclasses implement
+    is computed once per version by :meth:`prepare` and stored in the
+    version's blob (``"probs"``); every assignment under the version reads
+    the same vector, whichever process loads it.  Subclasses implement
     :meth:`_version_probs`, drawing any Monte Carlo samples from
-    :meth:`version_rng`.  A subclass that overrides ``compute_treatment_probs``
-    (for example to add an exploration floor) should start from ``super()``
-    so requests keep reading the precomputed vector.
+    :meth:`version_rng`.
     """
-
-    _store_prepared = True
 
     @abstractmethod
     def _version_probs(self) -> dict[str, float]:
@@ -436,6 +399,17 @@ class ContextFreeModel(BaseModel):
         """The version's precomputed probabilities (computed now if not yet prepared)."""
         self.prepare()
         return dict(self._prepared)
+
+    def to_dict(self) -> dict[str, Any]:
+        self.prepare()
+        return {**super().to_dict(), "probs": dict(self._prepared)}
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        instance = super().from_dict(data)
+        instance._prepared = dict(data["probs"])
+        instance._prepared_n = instance.metadata.n_training_samples
+        return instance
 
 
 class StaticModel(BaseModel):

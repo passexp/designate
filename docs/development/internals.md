@@ -238,12 +238,13 @@ A stored model is the UTF-8 JSON of `BaseModel.to_dict()`
 
 | Key | Content |
 |-----|---------|
-| `format_version` | `2`; any other value is rejected |
+| `format_version` | `3`; any other value is rejected |
 | `class` | Class name, resolved through the model registry |
 | `init` | Constructor arguments: `treatment_labels`, `seed`, every hyperparameter, and `D` for covariate models |
 | `state` | The model's `_get_state()` |
 | `rng_state` | The numpy `Generator` state |
 | `trained_at`, `n_training_samples` | `ModelMetadata` |
+| `probs` | `ContextFreeModel` only: the version's probability vector |
 
 Models with non-JSON state (`JoblibMixin`) store a base64 joblib payload
 inside `state`, so there is one format. See
@@ -343,11 +344,7 @@ Source files:
 
 - `load_model(version=None)` — reads the version's row (the latest if
   `None`; `RuntimeError` if there are none, `KeyError` for an unknown
-  version), deserializes its blob, prepares it and swaps it in. It raises
-  `RuntimeError` for a blob whose `policy_version` differs from the model
-  class's (a version stored by a release with a different assignment
-  policy), rather than serve it under another policy with the same version
-  id. For an
+  version), deserializes its blob, prepares it and swaps it in. For an
   `AssignmentTimeModel`, it first passes the assigned participants beyond the
   model's `metadata.n_training_samples` (in `created_at` order) to
   `model.absorb`, so a version built before a retrain finished or before a
@@ -433,12 +430,10 @@ without covariates) gives a vector of NaN.
 ### MonitorService
 
 `MonitorService(config, db).check_thresholds()` returns a `MonitorAction`.
-It applies `due_update(updates, total=..., untrained=..., latest=...,
-baseline=...)`, a pure function the replay engine also uses. Each count is
-a zero-argument callable (a database query for the monitor), called only
-when the rule reaches it; `update_kind(action, model_class)` gives the kind of version that
-`ModelUpdateService` then records (`full` for an incremental update of a
-model that is not an `IncrementalModel`, none for a `StaticModel`). The rule:
+It applies `due_update`, a pure function of the counts that replay also
+uses (each count is a callable, queried only when the rule needs it), and
+`update_kind` gives the kind of version `ModelUpdateService` records for the
+action. The rule:
 
 1. `NONE` for a `StaticModel`.
 2. With `updates.final_update_at`: `NONE` if the latest version's

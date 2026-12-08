@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from typing import cast
 
-from .base import ContextFreeModel, ModelParams, StaticModel, validate_probabilities
+from designate.types import Covariates
+
+from .base import ModelParams, StaticModel, validate_probabilities
 
 
 class FixedProbabilityParams(ModelParams):
@@ -18,7 +20,7 @@ class FixedProbabilityParams(ModelParams):
     treatment_probs: dict[str, float] | None = None
 
 
-class FixedProbabilityModel(ContextFreeModel, StaticModel):
+class FixedProbabilityModel(StaticModel):
     """Assign treatments with fixed probabilities (A/B tests, infrastructure checks)."""
 
     Params = FixedProbabilityParams
@@ -40,5 +42,5 @@ class FixedProbabilityModel(ContextFreeModel, StaticModel):
         validate_probabilities(probs)
         self.treatment_probs = {t: float(probs[t]) for t in self.treatment_labels}
 
-    def _version_probs(self) -> dict[str, float]:
+    def compute_treatment_probs(self, processed_covariates: Covariates) -> dict[str, float]:
         return dict(self.treatment_probs)
