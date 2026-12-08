@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.14' and sys_platform == 'win32'",
@@ -703,7 +703,7 @@ wheels = [
 
 [[package]]
 name = "designate-analysis"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "analysis" }
 dependencies = [
     { name = "cloudpickle" },
@@ -733,7 +733,7 @@ provides-extras = ["plotting"]
 
 [[package]]
 name = "designate-core"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "designate" }
 dependencies = [
     { name = "numpy" },
@@ -771,7 +771,7 @@ provides-extras = ["postgres", "dolt", "yaml", "joblib"]
 
 [[package]]
 name = "designate-runner"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "runner" }
 dependencies = [
     { name = "designate-core", extra = ["postgres", "yaml"] },

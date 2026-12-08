@@ -1,6 +1,6 @@
 [project]
 name = "designate-core"
-version = "0.1.0"
+version = "0.2.0"
 description = "Adaptive experimental design platform — orchestration, models, and configuration"
 authors = [{ name = "Drew Dimmery", email = "pypi@ddimmery.com" }]
 license = "Apache-2.0"
