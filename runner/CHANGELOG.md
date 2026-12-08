@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-08
+
 ### Added
 
 - Optional API-key authentication. Set `RUNNER_API_KEYS_FILE` to a file of
@@ -21,9 +23,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `docker-compose.yml` mounts `runner/secrets/` read-only at
   `/run/secrets/designate`.
 
+### Changed
+
+- Requires `designate-core>=0.2`, so a deployed runner assigns as `designate-analysis` 0.2 replays.
+
 ## [0.1.0] - 2026-12-03
 
 First release on PyPI.
 
-[Unreleased]: https://github.com/passexp/designate/compare/designate-runner-v0.1.0...HEAD
+[Unreleased]: https://github.com/passexp/designate/compare/designate-runner-v0.2.0...HEAD
+[0.2.0]: https://github.com/passexp/designate/compare/designate-runner-v0.1.0...designate-runner-v0.2.0
 [0.1.0]: https://github.com/passexp/designate/releases/tag/designate-runner-v0.1.0
