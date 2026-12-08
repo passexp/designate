@@ -626,7 +626,10 @@ learned state only through them, or reset `metadata` itself when it does.
 `ContextFreeModel` is this pattern for probabilities that do not depend on
 covariates: its `_compute_prepared` is `_version_probs()`, it stores the
 vector (`_store_prepared = True`), and its `compute_treatment_probs` returns
-it, so every participant under a version logs the same vector. Linear Thompson
+it, so every participant under a version logs the same vector. A subclass can
+override `compute_treatment_probs` (for example to add an exploration floor);
+start from `super().compute_treatment_probs(...)` so requests keep reading the
+precomputed vector instead of recomputing it. Linear Thompson
 Sampling shows the contextual case: it prepares its posterior weight draws
 (not stored), and a request scores the covariates against them.
 
@@ -653,7 +656,8 @@ Sampling shows the contextual case: it prepares its posterior weight draws
   "state": {"n": {"control": 0, "treatment": 0}, "mean": {"control": 0.0, "treatment": 0.0}},
   "rng_state": {"bit_generator": "PCG64", "state": {"...": "..."}, "has_uint32": 0, "uinteger": 0},
   "trained_at": "2026-09-29T12:00:00+00:00",
-  "n_training_samples": 0
+  "n_training_samples": 0,
+  "policy_version": 1
 }
 ```
 
@@ -663,7 +667,14 @@ and a mismatched `class`, calls `cls(**init)` (which runs `_reset`), then
 `_set_state(state)`, restores the RNG and the metadata. A model with
 `_store_prepared` also writes `"prepared"` (its precomputed data, computed
 first if needed), and `from_dict` restores it; without that key it is
-recomputed on first use. A stored model version
+recomputed on first use.
+
+`policy_version` is the class attribute `policy_version` (default 1). Bump it
+when a release changes how the same learned state maps to assignment
+probabilities: `AssignmentService.load_model` refuses a version whose blob
+records another policy (a blob without the key has policy 1), so a running
+experiment is never served under a new policy with an old version id.
+`from_dict` itself still loads such blobs, for analysis. A stored model version
 is the UTF-8 JSON of this dict (`serialize_model`); `deserialize_model`
 dispatches on `class` through the registry.
 

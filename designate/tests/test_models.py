@@ -418,15 +418,16 @@ class TestContextFreeModels:
             assert m.compute_treatment_probs(X0) == prior.compute_treatment_probs(X0)
 
 
-def test_context_free_model_rejects_a_probability_override():
-    class Mixin:
+def test_context_free_override_can_build_on_the_prepared_vector():
+    class Floored(ThompsonSamplingModel):
         def compute_treatment_probs(self, processed_covariates):
-            return {"A": 1.0}
+            probs = {t: max(p, 0.1) for t, p in super().compute_treatment_probs(X0).items()}
+            total = sum(probs.values())
+            return {t: p / total for t, p in probs.items()}
 
-    with pytest.raises(TypeError, match="_version_probs"):
-
-        class Bad(Mixin, FixedProbabilityModel):
-            pass
+    m = Floored(["A", "B"], seed=0, n_mc=1000)
+    m.train([_obs("A", 1)] * 50)
+    assert min(m.compute_treatment_probs(X0).values()) >= 0.09
 
 
 class TestPrepareInvalidation:

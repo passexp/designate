@@ -57,6 +57,7 @@ class LinearThompsonSamplingModel(CovariateModel, IncrementalModel):
     """
 
     Params = LinearThompsonSamplingParams
+    policy_version = 2  # per-version posterior draws (0.1.0 drew per request)
 
     @property
     def params(self) -> LinearThompsonSamplingParams:

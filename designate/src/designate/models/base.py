@@ -114,6 +114,14 @@ class BaseModel(ABC):
 
     Params: ClassVar[type[ModelParams]] = ModelParams
     result_type: ClassVar[type[AssignmentResult]] = DiscreteAssignment
+    policy_version: ClassVar[int] = 1
+    """Version of the model's assignment policy, stored with each model version.
+
+    Bump it when a release changes how the same learned state maps to
+    assignment probabilities; the assignment service then refuses to serve a
+    version stored under the old policy (see :attr:`stored_policy_version`)
+    instead of serving it with a different policy under the same version id.
+    """
     uses_assignment_index: ClassVar[bool] = False
     """``True`` if assignments follow a prespecified schedule: the service then
     passes each participant's position within the model version to
@@ -135,6 +143,7 @@ class BaseModel(ABC):
         self._rng = np.random.default_rng(self.seed % 2**64)
         self._prepared: Any = None
         self._prepared_n = -1
+        self.stored_policy_version = self.policy_version
         self.metadata = ModelMetadata()
         self.last_assignment_probs: dict[str, float] | None = None
         self._reset()
@@ -339,6 +348,7 @@ class BaseModel(ABC):
             "rng_state": serialize_rng_state(self._rng),
             "trained_at": self.metadata.trained_at.isoformat(),
             "n_training_samples": self.metadata.n_training_samples,
+            "policy_version": self.policy_version,
         }
         if self._store_prepared:
             self.prepare()
@@ -361,6 +371,8 @@ class BaseModel(ABC):
             trained_at=datetime.fromisoformat(data["trained_at"]),
             n_training_samples=data["n_training_samples"],
         )
+        # Blobs written before policy versions were recorded have policy 1.
+        instance.stored_policy_version = int(data.get("policy_version", 1))
         if cls._store_prepared and data.get("prepared") is not None:
             instance._prepared = data["prepared"]
             instance._prepared_n = instance.metadata.n_training_samples
@@ -400,19 +412,12 @@ class ContextFreeModel(BaseModel):
     when the version is built — stored with it, and every assignment under
     the version reads the same vector.  Subclasses implement
     :meth:`_version_probs`, drawing any Monte Carlo samples from
-    :meth:`version_rng`; ``compute_treatment_probs`` must not be overridden.
+    :meth:`version_rng`.  A subclass that overrides ``compute_treatment_probs``
+    (for example to add an exploration floor) should start from ``super()``
+    so requests keep reading the precomputed vector.
     """
 
     _store_prepared = True
-
-    def __init_subclass__(cls, **kwargs: Any) -> None:
-        super().__init_subclass__(**kwargs)
-        if cls.compute_treatment_probs is not ContextFreeModel.compute_treatment_probs:
-            msg = (
-                f"{cls.__name__} overrides compute_treatment_probs; a ContextFreeModel "
-                "implements _version_probs instead"
-            )
-            raise TypeError(msg)
 
     @abstractmethod
     def _version_probs(self) -> dict[str, float]:

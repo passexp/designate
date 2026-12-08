@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import enum
+from collections.abc import Callable
 
 from designate.config.schema import ExperimentConfig, UpdatesConfig
 from designate.db.base import DatabaseBackend, Predicate, VersionKind
@@ -26,15 +27,17 @@ class MonitorAction(enum.Enum):
 def due_update(
     updates: UpdatesConfig,
     *,
-    total: int,
-    untrained: int,
-    latest: int | None,
-    baseline: int,
+    total: Callable[[], int],
+    untrained: Callable[[], int],
+    latest: Callable[[], int | None],
+    baseline: Callable[[], int],
 ) -> MonitorAction:
     """The update the ``updates`` thresholds call for (the rule :class:`MonitorService` applies).
 
     A pure function of the unit counts, so the replay engine applies the
-    same rule to simulated data.
+    same rule to simulated data.  Each count is a zero-argument callable,
+    called only when the rule needs it (each is a database query for the
+    monitor).
 
     Args:
         updates: The experiment's update thresholds.
@@ -45,14 +48,16 @@ def due_update(
             (0 if none).
     """
     final = updates.final_update_at
+    n = total()
     if final is not None:
-        if latest is not None and latest >= final:
+        last = latest()
+        if last is not None and last >= final:
             return MonitorAction.NONE
-        if total >= final:
+        if n >= final:
             return MonitorAction.INCREMENTAL_UPDATE
-    if total - baseline >= updates.retrain_every:
+    if n - baseline() >= updates.retrain_every:
         return MonitorAction.FULL_RETRAIN
-    if untrained >= updates.incremental_every:
+    if untrained() >= updates.incremental_every:
         return MonitorAction.INCREMENTAL_UPDATE
     return MonitorAction.NONE
 
@@ -105,12 +110,14 @@ class MonitorService:
         """Return the update that is due, if any (see :func:`due_update`)."""
         if self._static:
             return MonitorAction.NONE
-        latest = self._db.latest_version()
-        baseline = self._db.latest_version(kinds=[VersionKind.FULL, VersionKind.INITIAL])
         return due_update(
             self._updates,
-            total=self._count(),
-            untrained=self._count(untrained=True),
-            latest=latest.n_responses if latest else None,
-            baseline=baseline.n_responses if baseline else 0,
+            total=self._count,
+            untrained=lambda: self._count(untrained=True),
+            latest=lambda: self._n_responses(),
+            baseline=lambda: self._n_responses([VersionKind.FULL, VersionKind.INITIAL]) or 0,
         )
+
+    def _n_responses(self, kinds: list[VersionKind] | None = None) -> int | None:
+        version = self._db.latest_version(kinds=kinds)
+        return version.n_responses if version else None

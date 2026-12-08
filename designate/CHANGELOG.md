@@ -32,6 +32,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and participant can be assigned a different treatment than in 0.1.0 under Thompson Sampling,
   Double Thompson Sampling and Linear Thompson Sampling, and `replicate` reports mismatches for
   their data logged by 0.1.0.
+- The assignment service refuses to serve a Thompson Sampling, Double Thompson Sampling or Linear
+  Thompson Sampling version stored by 0.1.0, so an upgraded experiment never assigns under the new
+  policy with a version id from the old one. Finish those experiments with 0.1.x. Model blobs record
+  a `policy_version` (see the custom-models guide); `deserialize_model` still loads old blobs for
+  analysis, and other models are unaffected.
 - `designate-core` declares its direct dependency on `scipy`.
 
 ## [0.1.0] - 2026-12-03

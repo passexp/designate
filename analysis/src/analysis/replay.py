@@ -142,7 +142,7 @@ class Schedule:
             )
             raise ValueError(msg)
         kinds = [VersionKind.INITIAL]
-        n_responses = [0]  # per version, as in model_versions.n_responses
+        latest = baseline = 0  # n_responses of the latest / latest full or initial version
         assigned_with: list[int | None] = []
         trained_by: list[int | None] = [None] * len(data)
         untrained: list[int] = []
@@ -155,23 +155,20 @@ class Schedule:
                 continue
             total += 1
             untrained.append(i)
-            baseline = max(
-                n
-                for n, k in zip(n_responses, kinds, strict=True)
-                if k is not VersionKind.INCREMENTAL
-            )
             action = due_update(
                 config.updates,
-                total=total,
-                untrained=len(untrained),
-                latest=n_responses[-1],
-                baseline=baseline,
+                total=lambda n=total: n,
+                untrained=lambda: len(untrained),
+                latest=lambda n=latest: n,
+                baseline=lambda n=baseline: n,
             )
             kind = update_kind(action, model_cls)
             if kind is None:
                 continue
             kinds.append(kind)
-            n_responses.append(total)
+            latest = total
+            if kind is VersionKind.FULL:
+                baseline = total
             for j in untrained:
                 trained_by[j] = len(kinds) - 1
             untrained.clear()

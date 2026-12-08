@@ -343,7 +343,11 @@ Source files:
 
 - `load_model(version=None)` — reads the version's row (the latest if
   `None`; `RuntimeError` if there are none, `KeyError` for an unknown
-  version), deserializes its blob and swaps it in. For an
+  version), deserializes its blob, prepares it and swaps it in. It raises
+  `RuntimeError` for a blob whose `policy_version` differs from the model
+  class's (a version stored by a release with a different assignment
+  policy), rather than serve it under another policy with the same version
+  id. For an
   `AssignmentTimeModel`, it first passes the assigned participants beyond the
   model's `metadata.n_training_samples` (in `created_at` order) to
   `model.absorb`, so a version built before a retrain finished or before a
@@ -428,9 +432,10 @@ without covariates) gives a vector of NaN.
 ### MonitorService
 
 `MonitorService(config, db).check_thresholds()` returns a `MonitorAction`.
-It counts units in the database and applies `due_update(updates, total=...,
-untrained=..., latest=..., baseline=...)`, a pure function the replay engine
-also uses; `update_kind(action, model_class)` gives the kind of version that
+It applies `due_update(updates, total=..., untrained=..., latest=...,
+baseline=...)`, a pure function the replay engine also uses. Each count is
+a zero-argument callable (a database query for the monitor), called only
+when the rule reaches it; `update_kind(action, model_class)` gives the kind of version that
 `ModelUpdateService` then records (`full` for an incremental update of a
 model that is not an `IncrementalModel`, none for a `StaticModel`). The rule:
 

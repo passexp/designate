@@ -43,6 +43,7 @@ class DoubleThompsonSamplingModel(ContextFreeModel, IncrementalModel):
     """
 
     Params = DoubleThompsonSamplingParams
+    policy_version = 2  # per-version Monte Carlo (0.1.0 drew per request)
 
     @property
     def params(self) -> DoubleThompsonSamplingParams:

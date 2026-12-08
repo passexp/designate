@@ -149,6 +149,22 @@ class TestPreparedVersions:
         stored = json.loads(storage.load_model(v1))
         assert stored["prepared"] == _latest_model(db, storage).compute_treatment_probs([])
 
+    def test_refuses_a_version_stored_under_another_policy(self, ts_config, db, storage):
+        v0 = _seed_model(ts_config, db, storage)
+        legacy = json.loads(storage.load_model(v0))
+        del legacy["policy_version"]  # as written by 0.1.0
+        storage.save_model(v0, json.dumps(legacy).encode())
+        with pytest.raises(RuntimeError, match="assignment policy 1"):
+            AssignmentService(ts_config, db, storage).load_model()
+
+    def test_unchanged_policies_load_blobs_without_a_policy_version(self, db, storage):
+        config = _config(ModelType.TSALLIS_INF)
+        v0 = _seed_model(config, db, storage)
+        legacy = json.loads(storage.load_model(v0))
+        del legacy["policy_version"]
+        storage.save_model(v0, json.dumps(legacy).encode())
+        AssignmentService(config, db, storage).load_model()
+
     def test_requests_read_the_loaded_vector(self, ts_config, db, storage, monkeypatch):
         _seed_model(ts_config, db, storage)
         svc = AssignmentService(ts_config, db, storage)
@@ -484,7 +500,11 @@ class TestDueUpdate:
     ) -> MonitorAction:
         updates = UpdatesConfig(incremental_every=5, retrain_every=20, final_update_at=final)
         return due_update(
-            updates, total=total, untrained=untrained, latest=latest, baseline=baseline
+            updates,
+            total=lambda: total,
+            untrained=lambda: untrained,
+            latest=lambda: latest,
+            baseline=lambda: baseline,
         )
 
     def test_thresholds(self):
@@ -497,6 +517,17 @@ class TestDueUpdate:
         due = self._due(final=7, total=7, untrained=2, latest=5)
         assert due is MonitorAction.INCREMENTAL_UPDATE
         assert self._due(final=7, total=40, untrained=33, latest=7) is MonitorAction.NONE
+
+    def test_counts_only_what_the_rule_needs(self):
+        updates = UpdatesConfig(incremental_every=5, retrain_every=20, final_update_at=7)
+        due = due_update(
+            updates,
+            total=lambda: 40,
+            untrained=lambda: pytest.fail("untrained counted"),
+            latest=lambda: 7,
+            baseline=lambda: pytest.fail("baseline looked up"),
+        )
+        assert due is MonitorAction.NONE
 
     def test_update_kind(self):
         inc, full = MonitorAction.INCREMENTAL_UPDATE, MonitorAction.FULL_RETRAIN
