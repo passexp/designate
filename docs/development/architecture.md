@@ -92,7 +92,7 @@ stateDiagram-v2
 
 The database is the authority for which versions exist; storage holds blobs by
 version name only. Models and the feature graph serialize to JSON (model
-`format_version` 2, onorm format `"2"`).
+`format_version` 3, onorm format `"2"`).
 
 ## Model Types
 

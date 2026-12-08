@@ -11,7 +11,7 @@ from pydantic import Field, model_validator
 
 from designate.types import Covariates, DiscreteAssignment, Observation
 
-from .base import ModelMetadata
+from .base import EVALUATION_STREAM, FINALIST_STREAM, ModelMetadata
 from .bt_set_disagreement import (
     BTBatchAssignment,
     BTSetDisagreementModel,
@@ -176,7 +176,7 @@ class PairwiseRankThenEvaluateModel(PairBatchModel):
         )
         s, c = self.params.selected_count, self.params.challenger_count
         self.frozen_ranking = tuple(int(i) for i in np.argsort(-theta, kind="stable"))
-        rng = np.random.default_rng(np.random.SeedSequence([self.seed % 2**64, 2]))
+        rng = np.random.default_rng(np.random.SeedSequence([self.seed % 2**64, FINALIST_STREAM]))
         finalists = np.asarray(self.frozen_ranking[:s], dtype=int)
         challengers = np.asarray(self.frozen_ranking[s : s + c], dtype=int)
         self._finalist_order = tuple(int(i) for i in rng.permutation(finalists))
@@ -187,7 +187,9 @@ class PairwiseRankThenEvaluateModel(PairBatchModel):
         s = self.params.selected_count
         internal = tuple(_pair_id(a, b) for a, b in combinations(self.frozen_ranking[:s], 2))
         block, position = divmod(assignment_index, s)
-        rng = np.random.default_rng(np.random.SeedSequence([self.seed % 2**64, 3, block]))
+        rng = np.random.default_rng(
+            np.random.SeedSequence([self.seed % 2**64, EVALUATION_STREAM, block])
+        )
         shift = int(rng.permutation(s)[position])
         crossing = tuple(
             _pair_id(finalist, self._challenger_order[(index + shift) % s])

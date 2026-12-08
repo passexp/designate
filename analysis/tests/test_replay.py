@@ -187,6 +187,54 @@ def test_replay_pairwise_model_uses_pair_labels():
     assert result.assignment_counts.sum() == 5 * 3
 
 
+def _run_barrier_production(config: ExperimentConfig, n: int = 60):
+    """Serve *n* participants as the runner does in ``response_barrier`` mode."""
+    db, storage = SQLiteBackend(":memory:"), MemoryStorage()
+    rng = np.random.default_rng(1)
+    updater = ModelUpdateService(config, db, storage)
+    updater.ensure_initial_model()
+    monitor = MonitorService(config, db)
+    svc = AssignmentService(config, db, storage)
+    svc.load_model()
+    for i in range(n):
+        pid = f"p{i}"
+        result = svc.assign(pid, {"x": float(rng.normal()), "c": "uv"[i % 2]})
+        if i % 4 == 3:  # some participants never respond
+            continue
+        svc.record_response(pid, _response(result, rng))
+        action = monitor.check_thresholds()
+        if action is not MonitorAction.NONE:
+            update = (
+                updater.train
+                if action is MonitorAction.FULL_RETRAIN
+                else updater.incremental_update
+            )
+            update(svc.preprocessor_state())
+            svc.load_model()
+    return db, storage
+
+
+BARRIER_UPDATES = {
+    "thresholds": UpdatesConfig(incremental_every=4, retrain_every=13),
+    "final_update": UpdatesConfig(incremental_every=4, retrain_every=13, final_update_at=30),
+    "final_off_cadence": UpdatesConfig(incremental_every=7, retrain_every=100, final_update_at=10),
+}
+
+
+@pytest.mark.parametrize("updates", list(BARRIER_UPDATES))
+@pytest.mark.parametrize("name", ["fixed", "thompson", "dts", "bwd", "tsallis", "linear_ts"])
+def test_schedule_from_updates_is_the_barrier_schedule(name, updates):
+    config = CONFIGS[name].model_copy(update={"updates": BARRIER_UPDATES[updates]})
+    db, storage = _run_barrier_production(config)
+    data = load_participants(db)
+    logged = Schedule.from_db(db, data)
+    assert Schedule.from_updates(config, data) == logged
+    seed = experiment_seed(db, storage)
+    assert seed is not None
+    report = replicate(config, data, Schedule.from_updates(config, data), seed=seed)
+    assert report.ok, (report.treatment_mismatches, report.probability_mismatches)
+
+
 class TestSyntheticData:
     def test_schedule_from_updates_follows_the_thresholds(self):
         config = CONFIGS["thompson"]  # incremental_every=5, retrain_every=40
@@ -198,6 +246,19 @@ class TestSyntheticData:
         assert kinds.count(VersionKind.INCREMENTAL) == 9
         assert schedule.assigned_with[:5] == [0] * 5
         assert schedule.trained_by[:5] == [1] * 5
+
+    def test_schedule_from_updates_stops_after_final_update(self):
+        config = CONFIGS["thompson"].model_copy(
+            update={
+                "updates": UpdatesConfig(incremental_every=5, retrain_every=40, final_update_at=12)
+            }
+        )
+        data = ParticipantData.from_covariates([{"x": 0.0, "c": "u"}] * 50, responses=[1.0] * 50)
+        schedule = Schedule.from_updates(config, data)
+        # incremental at 5 and 10, the final update at 12, then none
+        assert schedule.kinds == [VersionKind.INITIAL] + [VersionKind.INCREMENTAL] * 3
+        assert schedule.trained_by[10:12] == [3, 3]
+        assert schedule.trained_by[12:] == [None] * 38
 
     def test_static_model_never_updates(self):
         config = CONFIGS["fixed"]

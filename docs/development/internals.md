@@ -238,12 +238,13 @@ A stored model is the UTF-8 JSON of `BaseModel.to_dict()`
 
 | Key | Content |
 |-----|---------|
-| `format_version` | `2`; any other value is rejected |
+| `format_version` | `3`; any other value is rejected |
 | `class` | Class name, resolved through the model registry |
 | `init` | Constructor arguments: `treatment_labels`, `seed`, every hyperparameter, and `D` for covariate models |
 | `state` | The model's `_get_state()` |
 | `rng_state` | The numpy `Generator` state |
 | `trained_at`, `n_training_samples` | `ModelMetadata` |
+| `probs` | `ContextFreeModel` only: the version's probability vector |
 
 Models with non-JSON state (`JoblibMixin`) store a base64 joblib payload
 inside `state`, so there is one format. See
@@ -343,7 +344,7 @@ Source files:
 
 - `load_model(version=None)` — reads the version's row (the latest if
   `None`; `RuntimeError` if there are none, `KeyError` for an unknown
-  version), deserializes its blob and swaps it in. For an
+  version), deserializes its blob, prepares it and swaps it in. For an
   `AssignmentTimeModel`, it first passes the assigned participants beyond the
   model's `metadata.n_training_samples` (in `created_at` order) to
   `model.absorb`, so a version built before a retrain finished or before a
@@ -409,6 +410,14 @@ Version strings are `v` + the UTC creation time as `%Y%m%dT%H%M%S%f`
   `created_at` order (`RuntimeError` if there are none), and the result is
   recorded as kind `incremental` with `n_responses` = previous + new.
 
+The model of every kind of version comes from `build_version(config, kind,
+observations, previous=..., seed=...)` (`designate.services`): the prior for
+`initial`, `rebuild` over every unit for `full`, and the previous version as
+loaded from its blob with `fold` over the new units for `incremental`.
+`incremental_update` picks the kind with `update_kind`, as replay does. The
+replay engine builds its versions with the same function, then stores and
+reloads each one as production does.
+
 Errors propagate to the caller; nothing falls back silently.
 
 Observations are built from stored rows: `covariates` from `processed_data`
@@ -420,7 +429,11 @@ without covariates) gives a vector of NaN.
 
 ### MonitorService
 
-`MonitorService(config, db).check_thresholds()` returns a `MonitorAction`:
+`MonitorService(config, db).check_thresholds()` returns a `MonitorAction`.
+It applies `due_update`, a pure function of the counts that replay also
+uses (each count is a callable, queried only when the rule needs it), and
+`update_kind` gives the kind of version `ModelUpdateService` records for the
+action. The rule:
 
 1. `NONE` for a `StaticModel`.
 2. With `updates.final_update_at`: `NONE` if the latest version's

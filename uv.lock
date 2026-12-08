@@ -739,6 +739,7 @@ dependencies = [
     { name = "numpy" },
     { name = "onorm" },
     { name = "pydantic" },
+    { name = "scipy" },
 ]
 
 [package.optional-dependencies]
@@ -764,6 +765,7 @@ requires-dist = [
     { name = "psycopg", extras = ["binary"], marker = "extra == 'postgres'", specifier = ">=3.1.12" },
     { name = "pydantic", specifier = ">=2.5" },
     { name = "pyyaml", marker = "extra == 'yaml'", specifier = ">=6.0.1" },
+    { name = "scipy", specifier = ">=1.16.2" },
 ]
 provides-extras = ["postgres", "dolt", "yaml", "joblib"]
 

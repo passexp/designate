@@ -38,9 +38,7 @@ from designate.db.base import DatabaseBackend, VersionKind
 from designate.models import (
     AssignmentTimeModel,
     BaseModel,
-    IncrementalModel,
     ObservationStreamModel,
-    StaticModel,
     build_model,
     deserialize_model,
     get_model_class,
@@ -49,7 +47,8 @@ from designate.models import (
 )
 from designate.models.base import ASSIGNMENT_METHOD_KEY, UNIFORM_FALLBACK
 from designate.preprocessing import Preprocessor, features_to_array
-from designate.services.model_update import fold, rebuild
+from designate.services.model_update import build_version
+from designate.services.monitor import due_update, update_kind
 from designate.types import Observation, PairAssignment
 
 from analysis.data import ParticipantData
@@ -120,8 +119,15 @@ class Schedule:
 
     @classmethod
     def from_updates(cls, config: ExperimentConfig, data: ParticipantData) -> Schedule:
-        """The schedule the config's ``updates`` rule gives if every response
-        arrives right after its assignment (for data without a logged schedule).
+        """The schedule production follows in ``response_barrier`` mode if every
+        response arrives right after its assignment (for data without a
+        logged schedule).
+
+        After each response the thresholds are checked with production's
+        rule (:func:`designate.services.due_update`, including
+        ``updates.final_update_at``) and the due update is made as
+        :class:`~designate.services.ModelUpdateService` makes it
+        (:func:`designate.services.update_kind`).
 
         Raises:
             ValueError: For an observation-stream model, whose outcomes only
@@ -134,34 +140,41 @@ class Schedule:
                 "treatments; use Schedule.from_db"
             )
             raise ValueError(msg)
-        every, retrain = config.updates.incremental_every, config.updates.retrain_every
         kinds = [VersionKind.INITIAL]
+        latest = baseline = 0  # n_responses of the latest / latest full or initial version
         assigned_with: list[int | None] = []
         trained_by: list[int | None] = [None] * len(data)
         untrained: list[int] = []
-        responses = at_last_full = 0
-
-        def commit(kind: VersionKind) -> None:
-            kinds.append(kind)
-            for i in untrained:
-                trained_by[i] = len(kinds) - 1
-            untrained.clear()
+        total = 0
 
         for i, response in enumerate(data.responses):
             assigned_with.append(len(kinds) - 1)
-            if response is None or issubclass(model_cls, StaticModel):
+            if response is None:
                 continue
-            responses += 1
+            total += 1
             untrained.append(i)
-            if responses - at_last_full >= retrain:
-                commit(VersionKind.FULL)
-                at_last_full = responses
-            elif len(untrained) >= every:
-                incremental = issubclass(model_cls, IncrementalModel)
-                commit(VersionKind.INCREMENTAL if incremental else VersionKind.FULL)
-                if not incremental:
-                    at_last_full = responses
+            action = due_update(
+                config.updates,
+                total=_const(total),
+                untrained=_const(len(untrained)),
+                latest=_const(latest),
+                baseline=_const(baseline),
+            )
+            kind = update_kind(action, model_cls)
+            if kind is None:
+                continue
+            kinds.append(kind)
+            latest = total
+            if kind is VersionKind.FULL:
+                baseline = total
+            for j in untrained:
+                trained_by[j] = len(kinds) - 1
+            untrained.clear()
         return cls(kinds=kinds, assigned_with=assigned_with, trained_by=trained_by)
+
+
+def _const(value: int) -> Callable[[], int]:
+    return lambda: value
 
 
 # ── Results ──────────────────────────────────────────────────────────
@@ -251,8 +264,8 @@ def _group(versions: list[int | None]) -> dict[int, list[int]]:
     return groups
 
 
-def _copy(model: BaseModel) -> BaseModel:
-    """A copy exactly as production reloads it (through the stored blob)."""
+def _stored(model: BaseModel) -> BaseModel:
+    """The model as production serves it: stored with its version, then reloaded."""
     return deserialize_model(serialize_model(model))
 
 
@@ -332,14 +345,22 @@ class _Run:
         )
 
     def version(
-        self, k: int, kind: VersionKind, model: BaseModel, trained: dict[int, list[int]]
+        self, k: int, kind: VersionKind, previous: BaseModel, trained: dict[int, list[int]]
     ) -> BaseModel:
-        """The model of version *k*, built from the previous one as production did.
+        """The model of version *k*, built from the previous one as production builds it.
 
         *trained* maps a version index to the participants whose responses
         it used first, in assignment order — for an observation-stream
         model, to the stored observations it used first, in recorded order.
+        Like production, the version is built with
+        :func:`designate.services.build_version`, stored and reloaded; the
+        reloaded model assigns and is the base of the next incremental
+        version.
         """
+        if kind is VersionKind.INCREMENTAL and k == 0:
+            msg = "Version 0 is incremental but there is no model to update"
+            raise ValueError(msg)
+        observations: list[Observation] = []
         if kind is VersionKind.FULL:
             used = sorted(i for j, rows in trained.items() if j <= k for i in rows)
             unit = (
@@ -347,16 +368,11 @@ class _Run:
                 if isinstance(self.prior, ObservationStreamModel)
                 else self.observation
             )
-            return rebuild(self.config, [unit(i) for i in used], seed=self.seed)
-        if kind is VersionKind.INCREMENTAL:
-            if k == 0 or not isinstance(model, IncrementalModel):
-                msg = f"Version {k} is incremental but there is no incremental model to update"
-                raise ValueError(msg)
-            model = _copy(model)
-            assert isinstance(model, IncrementalModel)
-            fold(model, [self.observation(i) for i in trained.get(k, [])])
-            return model
-        return self.prior if k == 0 else build_model(self.config, seed=self.seed)
+            observations = [unit(i) for i in used]
+        elif kind is VersionKind.INCREMENTAL:
+            observations = [self.observation(i) for i in trained.get(k, [])]
+        model = build_version(self.config, kind, observations, previous=previous, seed=self.seed)
+        return _stored(model)
 
     def result(self) -> ReplicationResult:
         return ReplicationResult(self.probs, self.assignments, self.labels)

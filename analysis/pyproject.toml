@@ -14,7 +14,7 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "designate-core[postgres,yaml]>=0.1",
+    "designate-core[postgres,yaml]>=0.2",
     "onorm>=0.4",
     "pandas>=2.1.1",
     "numpy>=1.26",

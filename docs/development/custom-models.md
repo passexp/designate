@@ -36,6 +36,12 @@ reads the covariate vector and needs its dimension: the constructor then takes
 a keyword-only `D`, stored as `self.D`, which `build_model` fills in from the
 feature graph's output width.
 
+Add the `ContextFreeModel` mixin (also before the base type) when the
+assignment probabilities do not depend on covariates, as for Thompson
+Sampling: implement `_version_probs() → dict[str, float]` instead of
+`compute_treatment_probs`. The vector is then computed once per model
+version and read by every request; see [Per-version precomputation](#per-version-precomputation).
+
 A model that is neither a `StaticModel`, an `AssignmentTimeModel` nor an
 `OutcomeModel` makes `ModelUpdateService.train` raise `TypeError`. The replay
 engine (`analysis.replay`) rebuilds versions with the same functions as the
@@ -596,11 +602,38 @@ hold for a custom model.
 [Internals](internals.md#update-flow) for how versions and `trained_version`
 are recorded.
 
+## Per-version precomputation
+
+Assignment requests are latency-sensitive; model updates run in the
+background. Work that depends only on the learned state, such as Monte Carlo
+estimates over a posterior, belongs in `_compute_prepared()`, not in
+`compute_treatment_probs`:
+
+- `prepare()` calls `_compute_prepared()` and keeps the result in
+  `self._prepared` until `metadata.n_training_samples` changes or `metadata`
+  is replaced (as `train`, `replay`, `partial_fit` and `absorb` do).
+  `AssignmentService.load_model` calls it before swapping a version in; call
+  it at the top of `compute_treatment_probs` too, for the `Experiment` API and
+  replay.
+- Draw any randomness there from `version_rng()`, a generator keyed by
+  `(seed, metadata.n_training_samples)`, never from `self._rng`, so every
+  process that builds or loads a version, including replay, gets the same
+  result. A model that needs a seeded generator for another purpose should
+  key it as `SeedSequence([seed, tag, ...])` with a tag not used in
+  `designate.models.base` (`VERSION_STREAM` and the others), so the streams
+  never coincide.
+
+`ContextFreeModel` is this pattern for probabilities that do not depend on
+covariates: implement `_version_probs()`, and the vector is computed once per
+version, stored in the version's blob (`"probs"`) and returned to every
+request. Linear Thompson Sampling shows the contextual case: it prepares its
+posterior weight draws, and a request scores the covariates against them.
+
 ## Mutation Contracts
 
 | Method | Contract |
 |--------|----------|
-| `compute_treatment_probs` | **Pure query.** Must not change learned state. Advancing `self._rng` (Monte Carlo estimates) is allowed. `AssignmentService.predict`, `Experiment.predict` and the replay engine call it without assigning. |
+| `compute_treatment_probs` | **Pure query.** Must not change learned state. Advancing `self._rng` (Monte Carlo estimates) is allowed, but work that depends only on the version belongs in `prepare` (see [Per-version precomputation](#per-version-precomputation)). `AssignmentService.predict`, `Experiment.predict` and the replay engine call it without assigning. |
 | `assign_treatment` | Mutates only in an `AssignmentTimeModel`. Other base types use the default, which changes only `last_assignment_probs`. Services call it through `assign(x, key=...)`, which swaps in the keyed generator for the call. |
 | `partial_fit` / `_update` | Mutates learned state (`IncrementalModel`). |
 | `train` / `replay` | Reset to the prior, then rebuild; the result must not depend on state from before the call. |
@@ -613,7 +646,7 @@ are recorded.
 
 ```json
 {
-  "format_version": 2,
+  "format_version": 3,
   "class": "RunningMeans",
   "init": {"treatment_labels": ["control", "treatment"], "seed": 7, "epsilon": 0.2, "prior_mean": 0.0},
   "state": {"n": {"control": 0, "treatment": 0}, "mean": {"control": 0.0, "treatment": 0.0}},
@@ -626,7 +659,8 @@ are recorded.
 `init` holds the constructor arguments (labels, seed, every `Params` field and,
 for a `CovariateModel`, `D`). `from_dict` rejects any other `format_version`
 and a mismatched `class`, calls `cls(**init)` (which runs `_reset`), then
-`_set_state(state)`, restores the RNG and the metadata. A stored model version
+`_set_state(state)`, restores the RNG and the metadata. A `ContextFreeModel`
+also writes and restores its probability vector (`"probs"`). A stored model version
 is the UTF-8 JSON of this dict (`serialize_model`); `deserialize_model`
 dispatches on `class` through the registry.
 

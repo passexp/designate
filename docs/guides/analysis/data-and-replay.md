@@ -206,9 +206,13 @@ e = [p[t] for p, t in zip(probs, participants.treatments)]   # factual propensit
 For BWD these values are exact. `compute_treatment_probs` reads each walker's pre-update state, and
 only walkers on the assignment path advance, so the recorded probability is the true conditional
 assignment probability rather than an approximation. For Thompson Sampling, Linear Thompson
-Sampling and Double Thompson Sampling the vector is a Monte Carlo estimate (1000 draws for Thompson
-Sampling, `n_mc` for the others), so propensities are quantized to multiples of the inverse draw
-count; check for zero or near-zero values before inverting them. For Double Thompson Sampling the
+Sampling and Double Thompson Sampling the vector comes from `n_mc` Monte Carlo draws made once per
+model version, from a generator keyed by the experiment seed and the version's training data.
+The treatment is then drawn from that logged vector, so it is the exact assignment probability of
+the design as run. Its values are multiples of `1/n_mc`, and an arm with probability zero is never
+assigned. For Thompson Sampling and Double Thompson Sampling, every participant under a version
+logs the same vector; for Linear Thompson Sampling it also depends on the participant's covariates.
+Check for near-zero values before inverting them. For Double Thompson Sampling the
 keys are pair labels such as `"A,B"`, matching the stored treatment.
 
 !!! warning "Check positivity before weighting"
@@ -385,8 +389,10 @@ worker environment. The `statistic` callable must still be picklable when
 
 For data that was never served — a planned covariate stream, say — build `ParticipantData`
 with `from_covariates`. Nothing was logged, so replay fits a fresh preprocessor on the raw
-covariates, and `Schedule.from_updates(config, data)` applies the config's `updates` rule as if
-every response arrived right after its assignment:
+covariates, and `Schedule.from_updates(config, data)` gives the schedule production follows in
+`updates.mode: response_barrier` if every response arrived right after its assignment: after each
+response it checks the thresholds with the rule `MonitorService` applies (including
+`updates.final_update_at`) and makes the update `ModelUpdateService` would make:
 
 ```python
 from analysis.data import ParticipantData
@@ -405,6 +411,15 @@ How each base type is simulated follows production:
 - **Assignment-time models** (BWD) learn from every assignment, in order.
 - **Outcome models** are rebuilt at each full version from every response it used and
   updated at each incremental version with the responses it consumed, in assignment order.
+
+Each version is built with `designate.services.build_version`, the function
+`ModelUpdateService` uses, then serialized and reloaded as production stores and loads it; the
+reloaded model assigns and is the base of the next incremental version.
+
+Replay builds every version of every replication, so the per-version work of a model (for
+example Thompson Sampling's `n_mc` posterior draws per arm) is paid once per version per
+replication. With frequent versions and many replications, a smaller `n_mc` makes replay much
+faster; for `replicate`, `n_mc` must be the value production used.
 
 ## Visualization Example
 

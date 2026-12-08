@@ -30,6 +30,7 @@ from designate.models import (
     serialize_model,
     validate_probabilities,
 )
+from designate.models.base import EVALUATION_STREAM, FINALIST_STREAM
 from designate.models.bwd_model import _Walker
 from designate.types import AssignmentResult, DiscreteAssignment, Observation, PairAssignment
 
@@ -322,11 +323,137 @@ class TestThompsonSamplingModel:
         m.compute_treatment_probs(X0)
         assert m._get_state() == before
 
+    def test_probabilities_have_n_mc_resolution(self):
+        m = ThompsonSamplingModel(["A", "B"], seed=0, n_mc=400)
+        m.train([_obs("A", 1)] * 3 + [_obs("B", 1)] * 2)
+        probs = m.compute_treatment_probs(X0)
+        assert all(math.isclose(p * 400, round(p * 400)) for p in probs.values())
+
+
+# ── Per-version precomputation ──
+
+CONTEXT_FREE = [
+    (ThompsonSamplingModel, {"n_mc": 2000}, [_obs("A", 1), _obs("B", 0), _obs("A", 1)]),
+    (DoubleThompsonSamplingModel, {"n_mc": 200}, [_obs("A,B", "A"), _obs("B,C", "C")]),
+    (TsallisInfModel, {}, [_obs("A", 1, p=0.5), _obs("B", 0, p=0.25)]),
+]
+CONTEXT_FREE_IDS = ["thompson", "dts", "tsallis"]
+
+
+def _counting(model: Any) -> list[int]:
+    """Count calls to *model*'s ``_version_probs``."""
+    calls = [0]
+    compute = model._version_probs
+
+    def counted() -> dict[str, float]:
+        calls[0] += 1
+        return compute()
+
+    model._version_probs = counted
+    return calls
+
+
+@pytest.mark.parametrize(("cls", "kwargs", "obs"), CONTEXT_FREE, ids=CONTEXT_FREE_IDS)
+class TestContextFreeModels:
+    def _trained(self, cls, kwargs, obs):
+        m = cls(["A", "B", "C"], seed=7, **kwargs)
+        m.train(obs)
+        return m
+
+    def test_computed_once_and_logged_by_everyone(self, cls, kwargs, obs):
+        m = self._trained(cls, kwargs, obs)
+        calls = _counting(m)
+        logged = []
+        for i in range(10):
+            m.assign(np.array([float(i)]), key=f"p{i}")
+            logged.append(m.last_assignment_probs)
+        assert calls[0] == 1
+        assert all(p == logged[0] for p in logged)
+
+    def test_saved_with_the_version(self, cls, kwargs, obs):
+        m = self._trained(cls, kwargs, obs)
+        restored = cls.from_dict(json.loads(json.dumps(m.to_dict())))
+        calls = _counting(restored)
+        assert restored.compute_treatment_probs(X0) == m.compute_treatment_probs(X0)
+        assert calls[0] == 0
+
+    def test_depends_only_on_seed_and_training_data(self, cls, kwargs, obs):
+        full = self._trained(cls, kwargs, obs)
+        incremental = self._trained(cls, kwargs, obs[:1])
+        incremental.compute_treatment_probs(X0)  # prepared before the update
+        for o in obs[1:]:
+            incremental.partial_fit(o)
+        assert incremental.compute_treatment_probs(X0) == full.compute_treatment_probs(X0)
+
+    def test_new_data_invalidates(self, cls, kwargs, obs):
+        m = self._trained(cls, kwargs, obs)
+        calls = _counting(m)
+        m.prepare()
+        m.partial_fit(obs[0])
+        m.prepare()
+        m.train(obs[::-1])  # same sample count, new metadata
+        m.prepare()
+        assert calls[0] == 3
+
+
+def test_version_streams_do_not_coincide_with_other_purposes():
+    def first(*entropy: int) -> float:
+        return np.random.default_rng(np.random.SeedSequence(list(entropy))).random()
+
+    m = ThompsonSamplingModel(["A", "B"], seed=5)
+    for n in range(4):
+        m.metadata.n_training_samples = n
+        drawn = m.version_rng().random()
+        assert drawn not in {first(5, FINALIST_STREAM), first(5, EVALUATION_STREAM, n)}
+        assert drawn != first(5, n)  # the unkeyed layout that zero padding made collide
+
 
 # ── LinearThompsonSamplingModel ──
 
 
 class TestLinearThompsonSamplingModel:
+    def _trained(self, seed: int = 0) -> LinearThompsonSamplingModel:
+        m = LinearThompsonSamplingModel(["A", "B", "C"], D=2, seed=seed, n_mc=500)
+        rng = np.random.default_rng(4)
+        for _ in range(30):
+            x = rng.standard_normal(2)
+            m.partial_fit(_obs(str(rng.choice(["A", "B", "C"])), float(x[0] > 0), x=x))
+        return m
+
+    def test_posterior_draws_are_prepared_once(self):
+        m = self._trained()
+        m.prepare()
+        draws = m._prepared
+        assert draws.shape == (3, 500, 3)
+        for i in range(10):
+            m.assign(np.array([float(i), 1.0]), key=f"p{i}")
+        assert m._prepared is draws
+
+    def test_probs_depend_on_version_and_covariates_only(self):
+        a, b = self._trained(), self._trained()
+        x = np.array([0.3, -1.2])
+        assert a.compute_treatment_probs(x) == b.compute_treatment_probs(x)
+        a.assign(x, key="p1")
+        first = a.last_assignment_probs
+        a.assign(x, key="p2")
+        assert a.last_assignment_probs == first == b.compute_treatment_probs(x)
+
+    def test_draws_are_not_stored_but_regenerate_identically(self):
+        m = self._trained()
+        x = np.array([1.0, 0.5])
+        probs = m.compute_treatment_probs(x)
+        data = json.loads(json.dumps(m.to_dict()))
+        assert "prepared" not in data
+        assert LinearThompsonSamplingModel.from_dict(data).compute_treatment_probs(x) == probs
+
+    def test_update_invalidates_draws(self):
+        m = self._trained()
+        m.prepare()
+        draws = m._prepared
+        m.partial_fit(_obs("A", 1.0, x=[1.0, 1.0]))
+        m.prepare()
+        assert m._prepared is not draws
+
     def test_dimension_includes_intercept(self):
         assert LinearThompsonSamplingModel(["A", "B"], D=3)._B["A"].shape == (4, 4)
         m = LinearThompsonSamplingModel(["A", "B"], D=3, intercept=False)
