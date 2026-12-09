@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "docs/**"
+      - "docs_hooks/**"
       - "mkdocs.yml"
       - "CONTRIBUTING.md"
       - "onorm/src/**"

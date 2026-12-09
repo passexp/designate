@@ -58,6 +58,13 @@ uv sync --all-packages --all-extras --group docs
 uv run mkdocs build --strict
 ```
 
+Link between pages by source path — `../guides/deployment.md`,
+`power-user.ipynb` — in notebooks as well as Markdown pages, never by site URL
+(`../../guides/deployment/`). Source paths also work when the file is read on
+GitHub. MkDocs rewrites and checks them in Markdown pages, and
+`docs_hooks/notebook_links.py` does the same for notebooks, so a dead link or
+anchor fails the strict build.
+
 ## Testing
 
 The unit tests are the baseline for every change. Two larger suites sit above
