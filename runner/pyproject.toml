@@ -15,7 +15,7 @@ classifiers = [
 ]
 dependencies = [
     "designate-core[postgres,yaml]>=0.2",
-    "fastapi>=0.117",
+    "fastapi>=0.165.2",
     # Older pydantic generates a different OpenAPI schema than the pinned
     # contract in tests/openapi_contract.json.
     "pydantic>=2.11",
