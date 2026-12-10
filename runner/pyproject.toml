@@ -19,7 +19,7 @@ dependencies = [
     # Older pydantic generates a different OpenAPI schema than the pinned
     # contract in tests/openapi_contract.json.
     "pydantic>=2.11",
-    "uvicorn[standard]>=0.24",
+    "uvicorn[standard]>=0.55.0",
 ]
 
 [project.urls]
