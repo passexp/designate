@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM ghcr.io/astral-sh/uv:0.13.12-python3.12-trixie-slim AS builder
+FROM ghcr.io/astral-sh/uv:0.13.14-python3.12-trixie-slim AS builder
 
 WORKDIR /app
 
