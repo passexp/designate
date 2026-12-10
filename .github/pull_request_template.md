@@ -27,4 +27,5 @@ section if there is nothing to put in it.
 - [ ] User-facing changes are recorded under `## [Unreleased]` in each affected package's `CHANGELOG.md`
 - [ ] Docs updated if behavior or configuration changed
 - [ ] For changes to assignment, training, versioning, normalization, storage, the REST API, or deployment: integration and deployment tests run locally ([Testing](https://design-ate.dev/development/contributing/#testing))
+- [ ] For changes that add a dependency, change a version requirement, or use a newer API from a dependency: tests pass at the lowest supported versions ([Lowest Supported Versions](https://design-ate.dev/development/contributing/#lowest-supported-versions))
 - [ ] For changes with performance implications: benchmark table pasted below ([Performance](https://design-ate.dev/development/contributing/#performance))
