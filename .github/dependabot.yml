@@ -6,7 +6,7 @@ updates:
       interval: "monthly"
     # Only update uv.lock, never the requirements in pyproject.toml: the lower
     # bounds of the published packages are kept as low as they can go, and are
-    # verified by the lowest-versions workflow instead of raised to whatever
+    # verified by the dependency-versions workflow instead of raised to whatever
     # was locked last.
     versioning-strategy: "lockfile-only"
     # Workspace members are published on PyPI under the same names. Dependabot

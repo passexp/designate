@@ -143,8 +143,10 @@ environment, on the default Python (3.12), and leaves `uv.lock` untouched. If
 it fails, raise the bound of the dependency at fault to the oldest version
 that passes, and record the change in the package's `CHANGELOG.md`.
 
-The `lowest-versions` workflow runs the same check weekly and on manual
-dispatch, not on pull requests, and opens an issue when it fails.
+The `dependency-versions` workflow runs the same check weekly and on manual
+dispatch, not on pull requests, together with a run at the newest releases
+(`--resolution highest --upgrade`), which catches a breaking upstream release
+before the next monthly lockfile update. It opens an issue when either fails.
 
 ## Performance
 
