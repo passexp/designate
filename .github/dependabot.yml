@@ -3,7 +3,12 @@ updates:
   - package-ecosystem: "uv"
     directory: "/"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
+    # Only update uv.lock, never the requirements in pyproject.toml: the lower
+    # bounds of the published packages are kept as low as they can go, and are
+    # verified by the dependency-versions workflow instead of raised to whatever
+    # was locked last.
+    versioning-strategy: "lockfile-only"
     # Workspace members are published on PyPI under the same names. Dependabot
     # otherwise tries to "update" them from the registry
     # (dependabot/dependabot-core#14004).
@@ -34,7 +39,11 @@ updates:
   - package-ecosystem: "docker"
     directories: ["/runner", "/analysis"]
     schedule:
-      interval: "weekly"
+      interval: "monthly"
+    # Both Dockerfiles use the same base image; bump them in one PR.
+    groups:
+      base-images:
+        patterns: ["*"]
     # The Python version is chosen deliberately (see .python-version and the
     # CI test matrix), so don't let Dependabot move python:3.12-* to 3.13+.
     ignore:
@@ -45,4 +54,7 @@ updates:
   - package-ecosystem: "docker-compose"
     directories: ["/runner", "/deployment_tests"]
     schedule:
-      interval: "weekly"
+      interval: "monthly"
+    groups:
+      compose-images:
+        patterns: ["*"]

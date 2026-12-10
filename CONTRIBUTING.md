@@ -125,6 +125,29 @@ not on pull requests. Run them locally for any substantively important change,
 and always before submitting changes to `runner/`, `deployment_tests/`, or any
 deployment infrastructure (Dockerfiles, Compose files, CI workflows).
 
+### Lowest Supported Versions
+
+Each package's `pyproject.toml` declares lower bounds (`numpy>=1.26`,
+`fastapi>=0.117`, ...), and these are kept as low as they can go. CI and
+`uv.lock` only test the newest versions, and Dependabot only updates `uv.lock`
+(it never raises a bound), so check the bounds yourself whenever a change adds
+a dependency, changes a version requirement, or uses an API that is newer than
+a dependency's lower bound:
+
+```bash
+uv run --isolated --resolution lowest-direct --all-packages --all-extras pytest onorm/tests designate/tests runner/tests analysis/tests integration_tests
+```
+
+This installs every direct dependency at its lower bound into a temporary
+environment, on the default Python (3.12), and leaves `uv.lock` untouched. If
+it fails, raise the bound of the dependency at fault to the oldest version
+that passes, and record the change in the package's `CHANGELOG.md`.
+
+The `dependency-versions` workflow runs the same check weekly and on manual
+dispatch, not on pull requests, together with a run at the newest releases
+(`--resolution highest --upgrade`), which catches a breaking upstream release
+before the next monthly lockfile update. It opens an issue when either fails.
+
 ## Performance
 
 Assignment runs once per participant, in real time, so changes with performance

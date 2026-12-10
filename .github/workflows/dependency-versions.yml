@@ -1,0 +1,97 @@
+name: dependency-versions
+
+# Tests every package against the range of dependency versions it declares,
+# not just the versions in uv.lock:
+#
+# - lowest: direct dependencies at their lower bounds, so the minimum versions
+#   in each pyproject.toml stay true. Dependabot only updates uv.lock
+#   (versioning-strategy: lockfile-only), so these bounds are never raised
+#   automatically; when this fails, raise the offending bound by hand.
+# - highest: the newest releases, which is what a fresh install gets. uv.lock
+#   is only bumped monthly, so this catches a breaking upstream release before
+#   the next lockfile update does.
+#
+# Not run on pull requests: authors run the lowest check locally (see "Lowest
+# Supported Versions" in CONTRIBUTING.md). A scheduled failure opens an issue.
+
+on:
+  schedule:
+    # Mondays at 05:00 UTC
+    - cron: "0 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: lowest
+            # The oldest supported Python, where the oldest dependencies install.
+            python-version: "3.12"
+            # Direct dependencies at their lower bounds.
+            resolution: --resolution lowest-direct
+          - name: highest
+            # The newest supported Python, with the newest releases.
+            python-version: "3.13"
+            # --upgrade ignores the versions in uv.lock, which would otherwise
+            # be kept as preferences.
+            resolution: --resolution highest --upgrade
+    name: ${{ matrix.name }}
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: designate_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      # Exercises the psycopg versions against a real PostgreSQL server.
+      DESIGNATE_TEST_POSTGRES_URL: postgresql://postgres:postgres@localhost:5432/designate_test
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          python-version: ${{ matrix.python-version }}
+
+      # --isolated resolves into a temporary environment and leaves uv.lock
+      # untouched.
+      - name: Test at ${{ matrix.name }} dependency versions
+        run: >-
+          uv run --isolated ${{ matrix.resolution }} --all-packages --all-extras
+          pytest onorm/tests designate/tests runner/tests analysis/tests integration_tests
+
+      - name: Open or update an issue
+        if: failure() && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          VERSIONS: ${{ matrix.name }}
+        run: |
+          title="Tests fail at $VERSIONS dependency versions"
+          number=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number')
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body "Failed again: $RUN_URL"
+            exit 0
+          fi
+          if [ "$VERSIONS" = lowest ]; then
+            fix="A package's declared lower bound no longer works. Find the dependency at fault, raise its bound in the package's \`pyproject.toml\`, and record the change under \`## [Unreleased]\` in that package's \`CHANGELOG.md\` (see \"Lowest Supported Versions\" in \`CONTRIBUTING.md\`)."
+          else
+            fix="A newer release of a dependency breaks the tests, and a fresh install gets that release. Find the dependency at fault and fix the code, or, if that is not possible yet, add an upper bound in the package's \`pyproject.toml\` and record it under \`## [Unreleased]\` in that package's \`CHANGELOG.md\`."
+          fi
+          gh issue create --title "$title" --label "area: deps" --label "status: needs triage" --body "The scheduled dependency-versions workflow failed at the $VERSIONS versions: $RUN_URL
+
+          $fix"
