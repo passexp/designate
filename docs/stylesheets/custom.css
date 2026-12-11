@@ -617,36 +617,20 @@
   display: none;
 }
 
+/* One line under the banner; the header badge links here. */
 .md-typeset .dg-beta-note {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.3rem 1rem;
-  align-items: baseline;
-  margin: 0 0 2.4rem;
-  padding: 0.8rem 1rem;
-  border: 1px solid var(--dg-beta-rule);
-  border-left-width: 0.25rem;
-  border-radius: 0.2rem;
-  background-color: var(--dg-beta-paper);
+  max-width: 32rem;
+  margin: 0 0 2.2rem;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: var(--dg-ink-soft);
   scroll-margin-top: 6rem;
 }
 
-.md-typeset .dg-beta-note p {
-  margin: 0;
-  font-size: 0.8rem;
-  line-height: 1.55;
-  color: var(--dg-ink);
-  flex: 1 1 24rem;
-}
-
-.md-typeset .dg-beta-note .dg-beta-note__label {
-  flex: none;
-  font-family: var(--dg-heading-font);
-  font-weight: 700;
-  font-size: 0.65rem;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--dg-beta-ink);
+.md-typeset .dg-beta-note .dg-beta {
+  display: inline-block;
+  margin-right: 0.4rem;
+  vertical-align: 0.1em;
 }
 
 .dg-home__body {
