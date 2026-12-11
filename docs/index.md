@@ -1,14 +1,14 @@
 ---
+template: home.html
 hide:
   - navigation
+  - toc
 ---
 
-# Designate
+Designate assigns treatments in online experiments. Covariates are transformed and normalized as participants arrive, assignment adapts as outcomes come in, and every model version is stored so you can reconstruct what happened and when.
+{ .dg-lede }
 
-Designate assigns treatments in online experiments. Covariates are transformed and normalized as participants arrive, assignment adapts as outcomes come in, and every model version is stored so you can reconstruct what happened and when. The defaults produce a reasonable design; every layer can be configured when they don't fit.
-
-!!! info "Beta"
-    Designate works end-to-end and is running real experiments, but this release is for early adopters. The Python library needs nothing beyond Python. Deploying the web service means provisioning a server, running Docker, and administering PostgreSQL yourself. This will get easier over time; right now it rewards people who already know their way around a deployment.
+The defaults produce a reasonable design; every layer can be configured when they don't fit.
 
 === "Python"
 
@@ -40,49 +40,55 @@ Designate assigns treatments in online experiments. Covariates are transformed a
     ```
 
 That one call validated the covariates, updated the feature graph's running statistics, drew a treatment, and persisted the result. There is no separate batch step.
+{ .dg-aside }
 
-```bash
-pip install designate-core
-```
+<div class="dg-columns" markdown>
 
-**[Get started →](getting-started.md)**
+<div markdown>
 
-## Documentation
+## Learn
 
-<div class="grid cards" markdown>
+<div class="dg-list" markdown>
 
--   :material-play-circle-outline:{ .lg .middle } __Run an experiment__
-
-    ---
-
-    Install and assign your first participants, in Python or over HTTP.
-
-    [:octicons-arrow-right-24: Get Started](getting-started.md)
-
--   :material-notebook-outline:{ .lg .middle } __Examples__
-
-    ---
-
-    A notebook for each experiment type, executed against the current release when this site is built.
-
-    [:octicons-arrow-right-24: Examples](examples/index.md)
-
--   :material-rocket-launch:{ .lg .middle } __Deploy to production__
-
-    ---
-
-    Docker Compose, PostgreSQL, readiness checks, automatic model updates. The guide covers provisioning, DNS, and TLS, and assumes you have deployed something before.
-
-    [:octicons-arrow-right-24: Deployment](guides/deployment.md)
-
--   :material-chart-box-outline:{ .lg .middle } __Analyze results__
-
-    ---
-
-    Load participant data, estimate marginal assignment probabilities by replay, and query historical database states.
-
-    [:octicons-arrow-right-24: Analysis](guides/analysis/index.md)
+- [__Your first experiment__](getting-started.md)<br>Install and assign your first participants, in Python or over HTTP.
+- [__End-to-end example__](examples/end-to-end.ipynb)<br>A full experiment in one notebook, executed against this release.
+- [__All examples__](examples/index.md)<br>A notebook for each experiment type.
 
 </div>
 
-[Choosing a model](guides/models/index.md) · [Config schema](reference/config-schema.md) · [REST API](reference/rest-api.md) · [Custom models](development/custom-models.md) · [Contributing](development/contributing.md)
+</div>
+
+<div markdown>
+
+## Guides
+
+<div class="dg-list" markdown>
+
+- [__Deploy the web service__](guides/deployment.md)<br>Docker Compose, PostgreSQL, readiness checks, automatic model updates.
+- [__Analyze results__](guides/analysis/index.md)<br>Load participant data, replay assignment probabilities, query past states.
+- [__Configure an experiment__](guides/configuration.md)<br>Covariates, feature graphs and the config schema.
+
+</div>
+
+</div>
+
+</div>
+
+## Assignment models
+
+<div class="dg-models" markdown>
+
+| Model | Best for |
+|---|---|
+| [Fixed Probability](guides/models/fixed-probability.md) | Standard A/B tests with straightforward inference. |
+| [Balancing Walk Design](guides/models/bwd.md) | Covariate balance and better precision than pure randomization. |
+| [Thompson Sampling](guides/models/thompson-sampling.md) | Shift assignment toward better-performing arms as outcomes arrive. |
+| [Linear Thompson Sampling](guides/models/linear-thompson-sampling.md) | Personalised treatment from participant covariates. |
+| [Tsallis-INF](guides/models/tsallis-inf.md) | Non-stationary or adversarial environments. |
+| [Double Thompson Sampling](guides/models/double-thompson-sampling.md) | Pairwise preferences between arms. |
+| [BT Set-Disagreement](guides/models/bt-set-disagreement.md) | Ranking many items from batches of pairwise comparisons. |
+| [Pairwise Rank Then Evaluate](guides/models/pairwise-rank-then-evaluate.md) | Adaptive selection of a top set, then a balanced evaluation. |
+
+</div>
+
+[How to choose a model →](guides/models/index.md){ .dg-more }

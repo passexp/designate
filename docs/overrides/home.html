@@ -1,0 +1,44 @@
+{#-
+  Home page: the README banner, a beta notice, and a rail beside the page body.
+  The header wordmark stays hidden until the banner has scrolled away.
+-#}
+{% extends "main.html" %}
+
+{% block content %}
+  <div class="dg-home">
+    <h1 class="dg-home__banner">
+      <img class="dg-home__banner-light" src="{{ 'assets/banner-light.svg' | url }}" alt="Designate: scattered points condensing into the wordmark" width="1280" height="320">
+      <img class="dg-home__banner-dark" src="{{ 'assets/banner-dark.svg' | url }}" alt="" width="1280" height="320">
+    </h1>
+    <div class="dg-home__body">
+      <aside class="dg-rail">
+        <p class="dg-rail__role">Online experimental design</p>
+        <p class="dg-rail__tagline">Adaptive, covariate-balanced assignment for experiments that run while participants arrive.</p>
+        <p class="dg-rail__label">Install</p>
+        <pre class="dg-rail__install"><code>pip install designate-core</code></pre>
+        <ul class="dg-rail__links">
+          <li><a href="{{ config.repo_url }}">Source on GitHub</a></li>
+          <li><a href="https://pypi.org/project/designate-core/">Packages on PyPI</a></li>
+        </ul>
+      </aside>
+      <div class="dg-home__main">
+        <p class="dg-beta-note" id="beta">
+          <span class="dg-beta">Beta</span>
+          For early adopters. The Python library is ready to use; running the web service means administering Docker and PostgreSQL yourself.
+        </p>
+        {{ page.content }}
+      </div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      var banner = document.querySelector(".dg-home__banner");
+      var header = document.querySelector(".dg-header");
+      if (!banner || !header || !("IntersectionObserver" in window)) return;
+      header.classList.add("dg-header--wordmark-hidden");
+      new IntersectionObserver(function (entries) {
+        header.classList.toggle("dg-header--wordmark-hidden", entries[0].isIntersecting);
+      }, { rootMargin: "-" + header.offsetHeight + "px 0px 0px 0px" }).observe(banner);
+    })();
+  </script>
+{% endblock %}

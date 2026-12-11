@@ -1,175 +1,880 @@
-/* === Font family overrides for mkdocs-material === */
+/* ================================================================
+   Designate docs theme
+   Near-monochrome ink and paper taken from the README banner, one
+   cobalt accent for links and the current section, and an amber
+   reserved for the beta status.
+   ================================================================ */
+
 :root {
   --md-text-font: "Domitian", "Palatino Linotype", Palatino, serif;
   --md-code-font: "Monaspace Argon", "Fira Code", ui-monospace, monospace;
+  --dg-heading-font: "MgOpen Cosmetica", Optima, "Segoe UI", sans-serif;
+  --dg-wordmark-font: "Domitian", "Palatino Linotype", Palatino, serif;
 }
 
 /* ================================================================
-   Color Palette — Light mode
+   Palette — light
    ================================================================ */
 [data-md-color-scheme="default"] {
-  /* Primary: deep blue-slate (header, nav bar) */
-  --md-primary-fg-color:             #3d4f5f;
-  --md-primary-fg-color--light:      #5a7186;
-  --md-primary-fg-color--dark:       #2b3a47;
-  --md-primary-bg-color:             hsla(0, 0%, 100%, 1);
-  --md-primary-bg-color--light:      hsla(0, 0%, 100%, 0.7);
+  --dg-paper:        #fcfcfd;
+  --dg-paper-raised: #f2f4f5;
+  --dg-ink:          #172126;
+  --dg-ink-soft:     #33424c;
+  --dg-ink-muted:    #5a7186;
+  --dg-rule:         #e1e5e8;
+  --dg-rule-strong:  #c3ccd2;
+  --dg-accent:       #2251c4;
+  --dg-accent-hover: #183d96;
+  --dg-accent-wash:  rgba(34, 81, 196, 0.08);
+  --dg-beta-ink:     #7a4a00;
+  --dg-beta-paper:   #fff5dc;
+  --dg-beta-rule:    #e3bf6a;
 
-  /* Accent: scholarly blue (links, interactive elements) */
-  --md-accent-fg-color:              #4a6fa5;
-  --md-accent-fg-color--transparent: hsla(214, 38%, 47%, 0.1);
-  --md-accent-bg-color:              hsla(0, 0%, 100%, 1);
-  --md-accent-bg-color--light:       hsla(0, 0%, 100%, 0.7);
+  --md-primary-fg-color:             var(--dg-paper);
+  --md-primary-fg-color--light:      var(--dg-paper-raised);
+  --md-primary-fg-color--dark:       var(--dg-ink);
+  --md-primary-bg-color:             var(--dg-ink);
+  --md-primary-bg-color--light:      var(--dg-ink-muted);
 
-  /* Foreground: blue-tinted charcoal */
-  --md-default-fg-color:             hsla(200, 25%, 12%, 1);
-  --md-default-fg-color--light:      hsla(200, 25%, 12%, 0.62);
-  --md-default-fg-color--lighter:    hsla(200, 25%, 12%, 0.38);
-  --md-default-fg-color--lightest:   hsla(200, 25%, 14%, 0.07);
+  --md-accent-fg-color:              var(--dg-accent);
+  --md-accent-fg-color--transparent: var(--dg-accent-wash);
+  --md-accent-bg-color:              #ffffff;
+  --md-accent-bg-color--light:       rgba(255, 255, 255, 0.7);
 
-  /* Background: white */
-  --md-default-bg-color:             #ffffff;
-  --md-default-bg-color--light:      hsla(0, 0%, 100%, 0.7);
-  --md-default-bg-color--lighter:    hsla(0, 0%, 100%, 0.3);
-  --md-default-bg-color--lightest:   hsla(0, 0%, 100%, 0.12);
+  --md-default-fg-color:             var(--dg-ink);
+  --md-default-fg-color--light:      var(--dg-ink-muted);
+  --md-default-fg-color--lighter:    rgba(23, 33, 38, 0.38);
+  --md-default-fg-color--lightest:   rgba(23, 33, 38, 0.07);
+  --md-default-bg-color:             var(--dg-paper);
+  --md-default-bg-color--light:      rgba(252, 252, 253, 0.7);
+  --md-default-bg-color--lighter:    rgba(252, 252, 253, 0.3);
+  --md-default-bg-color--lightest:   rgba(252, 252, 253, 0.12);
 
-  /* Code */
-  --md-code-bg-color:                #f1f3f5;
-  --md-code-fg-color:                #2c3e4a;
-  --md-code-hl-color:                hsla(50, 80%, 65%, 0.5);
-  --md-code-hl-color--light:         hsla(50, 80%, 65%, 0.15);
+  --md-code-bg-color:                var(--dg-paper-raised);
+  --md-code-fg-color:                var(--dg-ink);
+  --md-code-hl-color:                rgba(34, 81, 196, 0.16);
+  --md-code-hl-color--light:         rgba(34, 81, 196, 0.07);
+  --md-code-hl-keyword-color:        #2251c4;
+  --md-code-hl-string-color:         #2f6b46;
+  --md-code-hl-number-color:         #8a4b0f;
+  --md-code-hl-comment-color:        var(--dg-ink-muted);
+  --md-code-hl-function-color:       #6a3fa0;
+  --md-code-hl-name-color:           var(--dg-ink);
+  --md-code-hl-operator-color:       var(--dg-ink-soft);
+  --md-code-hl-punctuation-color:    var(--dg-ink-soft);
+  --md-code-hl-constant-color:       #8a4b0f;
+  --md-code-hl-special-color:        #a03a5a;
+  --md-code-hl-generic-color:        var(--dg-ink-muted);
+  --md-code-hl-variable-color:       var(--dg-ink);
 
-  /* Links */
-  --md-typeset-a-color:              #4a6fa5;
+  --md-typeset-a-color:              var(--dg-accent);
 
-  /* Footer: dark slate */
-  --md-footer-fg-color:              hsla(0, 0%, 100%, 1);
-  --md-footer-fg-color--light:       hsla(0, 0%, 100%, 0.7);
-  --md-footer-fg-color--lighter:     hsla(0, 0%, 100%, 0.3);
-  --md-footer-bg-color:              #2b3a47;
-  --md-footer-bg-color--dark:        #1e2b35;
+  --md-footer-fg-color:              var(--dg-ink);
+  --md-footer-fg-color--light:       var(--dg-ink-muted);
+  --md-footer-fg-color--lighter:     var(--dg-ink-muted);
+  --md-footer-bg-color:              var(--dg-paper-raised);
+  --md-footer-bg-color--dark:        var(--dg-paper-raised);
 }
 
 /* ================================================================
-   Color Palette — Dark mode
+   Palette — dark
    ================================================================ */
 [data-md-color-scheme="slate"] {
-  /* Primary: dark header blending with background */
-  --md-primary-fg-color:             #2a3544;
-  --md-primary-fg-color--light:      #4a6275;
-  --md-primary-fg-color--dark:       #1e2835;
-  --md-primary-bg-color:             hsla(200, 15%, 92%, 1);
-  --md-primary-bg-color--light:      hsla(200, 15%, 92%, 0.7);
+  --dg-paper:        #121619;
+  --dg-paper-raised: #1a2025;
+  --dg-ink:          #d4d8db;
+  --dg-ink-soft:     #b5bcc2;
+  --dg-ink-muted:    #9aa3ab;
+  --dg-rule:         #283036;
+  --dg-rule-strong:  #3a444c;
+  --dg-accent:       #8eaeff;
+  --dg-accent-hover: #b3c8ff;
+  --dg-accent-wash:  rgba(142, 174, 255, 0.1);
+  --dg-beta-ink:     #f2c46b;
+  --dg-beta-paper:   #2a2214;
+  --dg-beta-rule:    #6b5320;
 
-  /* Accent: lifted scholarly blue */
-  --md-accent-fg-color:              #7b9ec9;
-  --md-accent-fg-color--transparent: hsla(214, 40%, 63%, 0.1);
-  --md-accent-bg-color:              hsla(0, 0%, 100%, 1);
-  --md-accent-bg-color--light:       hsla(0, 0%, 100%, 0.7);
+  --md-hue: 205;
+  --md-primary-fg-color:             var(--dg-paper);
+  --md-primary-fg-color--light:      var(--dg-paper-raised);
+  --md-primary-fg-color--dark:       var(--dg-ink);
+  --md-primary-bg-color:             var(--dg-ink);
+  --md-primary-bg-color--light:      var(--dg-ink-muted);
 
-  /* Foreground: soft warm white */
-  --md-default-fg-color:             hsla(200, 15%, 95%, 0.87);
-  --md-default-fg-color--light:      hsla(200, 15%, 95%, 0.54);
-  --md-default-fg-color--lighter:    hsla(200, 15%, 95%, 0.32);
-  --md-default-fg-color--lightest:   hsla(200, 15%, 95%, 0.07);
+  --md-accent-fg-color:              var(--dg-accent);
+  --md-accent-fg-color--transparent: var(--dg-accent-wash);
+  --md-accent-bg-color:              var(--dg-paper);
+  --md-accent-bg-color--light:       rgba(18, 22, 25, 0.7);
 
-  /* Background: deep blue-slate */
-  --md-default-bg-color:             #1c2530;
-  --md-default-bg-color--light:      hsla(215, 22%, 15%, 0.7);
-  --md-default-bg-color--lighter:    hsla(215, 22%, 15%, 0.3);
-  --md-default-bg-color--lightest:   hsla(215, 22%, 15%, 0.12);
+  --md-default-fg-color:             var(--dg-ink);
+  --md-default-fg-color--light:      var(--dg-ink-muted);
+  --md-default-fg-color--lighter:    rgba(212, 216, 219, 0.38);
+  --md-default-fg-color--lightest:   rgba(212, 216, 219, 0.08);
+  --md-default-bg-color:             var(--dg-paper);
+  --md-default-bg-color--light:      rgba(18, 22, 25, 0.7);
+  --md-default-bg-color--lighter:    rgba(18, 22, 25, 0.3);
+  --md-default-bg-color--lightest:   rgba(18, 22, 25, 0.12);
 
-  /* Code */
-  --md-code-bg-color:                #232e3a;
-  --md-code-fg-color:                #c8d5df;
-  --md-code-hl-color:                hsla(50, 55%, 50%, 0.3);
-  --md-code-hl-color--light:         hsla(50, 55%, 50%, 0.1);
+  --md-code-bg-color:                var(--dg-paper-raised);
+  --md-code-fg-color:                var(--dg-ink);
+  --md-code-hl-color:                rgba(142, 174, 255, 0.2);
+  --md-code-hl-color--light:         rgba(142, 174, 255, 0.08);
+  --md-code-hl-keyword-color:        #8eaeff;
+  --md-code-hl-string-color:         #9fd3a8;
+  --md-code-hl-number-color:         #e6b07a;
+  --md-code-hl-comment-color:        var(--dg-ink-muted);
+  --md-code-hl-function-color:       #c9a8f0;
+  --md-code-hl-name-color:           var(--dg-ink);
+  --md-code-hl-operator-color:       var(--dg-ink-soft);
+  --md-code-hl-punctuation-color:    var(--dg-ink-soft);
+  --md-code-hl-constant-color:       #e6b07a;
+  --md-code-hl-special-color:        #f0a0b8;
+  --md-code-hl-generic-color:        var(--dg-ink-muted);
+  --md-code-hl-variable-color:       var(--dg-ink);
 
-  /* Links */
-  --md-typeset-a-color:              #7b9ec9;
+  --md-typeset-a-color:              var(--dg-accent);
 
-  /* Footer: deepest slate */
-  --md-footer-fg-color:              hsla(0, 0%, 100%, 1);
-  --md-footer-fg-color--light:       hsla(0, 0%, 100%, 0.7);
-  --md-footer-fg-color--lighter:     hsla(0, 0%, 100%, 0.3);
-  --md-footer-bg-color:              #141c25;
-  --md-footer-bg-color--dark:        #0e141b;
+  --md-footer-fg-color:              var(--dg-ink);
+  --md-footer-fg-color--light:       var(--dg-ink-muted);
+  --md-footer-fg-color--lighter:     var(--dg-ink-muted);
+  --md-footer-bg-color:              var(--dg-paper-raised);
+  --md-footer-bg-color--dark:        var(--dg-paper-raised);
 }
 
-/* === Heading typography — MgOpen Cosmetica (Optima-based) === */
+/* ================================================================
+   Header
+   ================================================================ */
+.dg-header {
+  background-color: var(--dg-paper);
+  color: var(--dg-ink);
+  border-bottom: 1px solid var(--dg-rule);
+  box-shadow: none;
+}
+
+.dg-header__inner {
+  height: auto;
+  min-height: 3.4rem;
+  gap: 0 1.6rem;
+  padding: 0 0.8rem;
+}
+
+.dg-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex: none;
+}
+
+.dg-wordmark {
+  display: inline-flex;
+  align-items: baseline;
+  font-family: var(--dg-wordmark-font);
+  font-weight: 700;
+  font-size: 1.4rem;
+  line-height: 1;
+  letter-spacing: -0.015em;
+  color: var(--dg-ink);
+  transition: opacity 0.2s ease-out, transform 0.2s ease-out;
+}
+
+.dg-wordmark:hover,
+.dg-wordmark:focus-visible {
+  color: var(--dg-ink);
+}
+
+.dg-wordmark__dots {
+  font-size: 0.5em;
+  letter-spacing: 0.12em;
+  margin-right: 0.15em;
+  color: var(--dg-ink-muted);
+  opacity: 0.7;
+}
+
+.dg-wordmark__ate {
+  color: var(--dg-accent);
+}
+
+/* Home page: the banner carries the wordmark until it scrolls away. */
+.dg-header--wordmark-hidden .dg-wordmark {
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(0.3rem);
+}
+
+.dg-beta {
+  font-family: var(--dg-heading-font);
+  font-weight: 700;
+  font-size: 0.6rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  line-height: 1;
+  padding: 0.3rem 0.45rem 0.25rem;
+  border: 1px solid var(--dg-beta-rule);
+  border-radius: 0.2rem;
+  background-color: var(--dg-beta-paper);
+  color: var(--dg-beta-ink);
+}
+
+.dg-beta:hover,
+.dg-beta:focus-visible {
+  color: var(--dg-beta-ink);
+  border-color: var(--dg-beta-ink);
+}
+
+.dg-sections {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  gap: 0.2rem 1.3rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-family: var(--dg-heading-font);
+  font-size: 0.85rem;
+}
+
+.dg-sections__link {
+  display: inline-block;
+  padding: 0.35rem 0;
+  color: var(--dg-ink);
+  box-shadow: inset 0 -2px 0 transparent;
+  transition: color 0.15s ease-out, box-shadow 0.15s ease-out;
+}
+
+.dg-sections__link:hover,
+.dg-sections__link:focus-visible {
+  color: var(--dg-accent);
+}
+
+.dg-sections__link--active {
+  font-weight: 700;
+  box-shadow: inset 0 -2px 0 var(--dg-accent);
+}
+
+.dg-header__tools {
+  display: flex;
+  align-items: center;
+  gap: 0.2rem;
+  margin-left: auto;
+}
+
+.dg-header .md-header__button {
+  color: var(--dg-ink-muted);
+  margin: 0;
+}
+
+.dg-header .md-header__button:hover {
+  color: var(--dg-ink);
+  opacity: 1;
+}
+
+/* Search box: quiet field rather than Material's tinted bar. */
+.dg-header .md-search__form {
+  background-color: var(--dg-paper-raised);
+  border: 1px solid var(--dg-rule);
+  border-radius: 0.2rem;
+  box-shadow: none;
+}
+
+.dg-header .md-search__form:hover {
+  background-color: var(--dg-paper-raised);
+  border-color: var(--dg-rule-strong);
+}
+
+.dg-header .md-search__input {
+  font-family: var(--dg-heading-font);
+  font-size: 0.75rem;
+  color: var(--dg-ink);
+}
+
+.dg-header .md-search__input::placeholder,
+.dg-header .md-search__icon {
+  color: var(--dg-ink-muted);
+}
+
+/* Material's tab bar is replaced by the header's section links. */
+.md-tabs {
+  display: none;
+}
+
+/* Phones: wordmark centred above one line of section links. */
+@media screen and (max-width: 59.984375em) {
+  .dg-header__inner {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "drawer brand tools"
+      "sections sections sections";
+    align-items: center;
+    padding: 0.2rem 0.2rem 0;
+  }
+
+  .dg-header__drawer { grid-area: drawer; justify-self: start; }
+  .dg-brand { grid-area: brand; justify-self: center; }
+  .dg-header__tools { grid-area: tools; justify-self: end; margin-left: 0; }
+
+  .dg-header .dg-header__repo {
+    display: none;
+  }
+
+  .dg-header .md-header__button {
+    padding: 0.3rem;
+  }
+
+  .dg-sections {
+    grid-area: sections;
+    justify-content: center;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    gap: 1.1rem;
+    padding: 0 0.6rem 0.3rem;
+    font-size: 0.8rem;
+  }
+
+  .dg-sections::-webkit-scrollbar {
+    display: none;
+  }
+
+  .dg-sections li {
+    flex: none;
+  }
+
+  .dg-sections__link {
+    color: var(--dg-ink-muted);
+  }
+
+  .dg-sections__link--active {
+    color: var(--dg-ink);
+  }
+
+  .dg-wordmark {
+    font-size: 1.3rem;
+  }
+}
+
+/* ================================================================
+   Typography
+   ================================================================ */
+.md-typeset {
+  font-size: 0.85rem;
+  line-height: 1.65;
+}
+
 .md-typeset h1,
 .md-typeset h2,
 .md-typeset h3,
 .md-typeset h4,
 .md-typeset h5,
 .md-typeset h6 {
-  font-family: "MgOpen Cosmetica", Optima, "Segoe UI", sans-serif;
+  font-family: var(--dg-heading-font);
   font-weight: 700;
   letter-spacing: -0.01em;
-  /* mkdocs-material renders h1/h5/h6 in a muted grey by default */
-  color: var(--md-default-fg-color);
-}
-
-/* h5 is small-caps-ish by default in material; keep it a real heading */
-.md-typeset h5 {
-  text-transform: none;
+  color: var(--dg-ink);
 }
 
 .md-typeset h1 {
-  font-size: 2em;
-  margin-bottom: 0.6em;
+  font-size: 2.1em;
+  line-height: 1.15;
+  margin: 0 0 0.8em;
 }
 
+/* Rules above h2 make the outline of long pages easy to scan. */
 .md-typeset h2 {
-  margin-top: 1.8em;
+  font-size: 1.45em;
+  line-height: 1.25;
+  margin: 2.2em 0 0.7em;
+  padding-top: 0.9em;
+  border-top: 1px solid var(--dg-rule);
 }
 
-/* Site title and navigation use heading font */
-.md-header__topic,
-.md-tabs__link,
-.md-nav__link {
-  font-family: "MgOpen Cosmetica", Optima, "Segoe UI", sans-serif;
+.md-typeset h3 {
+  font-size: 1.15em;
+  margin: 1.8em 0 0.6em;
 }
 
-/* === Body typography === */
-.md-typeset {
-  line-height: 1.7;
-  font-size: 0.82rem;
+.md-typeset h4 {
+  font-size: 1em;
+  margin: 1.6em 0 0.5em;
 }
 
-/* === Content width — keep the serif measure readable (~75-85 chars) === */
+.md-typeset h5,
+.md-typeset h6 {
+  font-size: 0.8em;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--dg-ink-muted);
+}
+
+.md-typeset a {
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--dg-accent) 35%, transparent);
+  text-underline-offset: 0.18em;
+}
+
+.md-typeset a:hover {
+  color: var(--dg-accent-hover);
+  text-decoration-color: currentColor;
+}
+
+.md-typeset .headerlink {
+  text-decoration: none;
+}
+
+/* Keep the serif measure readable (about 75 characters). */
 .md-grid {
-  max-width: 64rem;
+  max-width: 68rem;
 }
 
-/* === Code blocks === */
-.md-typeset code {
-  font-size: 0.82em;
-  letter-spacing: -0.02em;
+.md-content__inner {
+  max-width: 40rem;
 }
 
-.md-typeset pre {
-  border-radius: 0.4rem;
-  border: 1px solid var(--md-default-fg-color--lightest);
+.md-main__inner:has(.md-sidebar--secondary[hidden]) .md-content__inner,
+.md-content__inner:has(.jupyter-wrapper) {
+  max-width: none;
 }
 
-/* === Blockquotes === */
 .md-typeset blockquote {
   font-style: italic;
-  border-left: 3px solid var(--md-accent-fg-color);
-  padding-left: 1.2em;
+  color: var(--dg-ink-soft);
+  border-left: 2px solid var(--dg-rule-strong);
+  padding-left: 1.1em;
 }
 
-/* === Admonition titles use heading font === */
+/* ================================================================
+   Code
+   ================================================================ */
+.md-typeset code {
+  font-size: 0.82em;
+  letter-spacing: -0.01em;
+  border-radius: 0.15rem;
+}
+
+.md-typeset pre > code {
+  border: 1px solid var(--dg-rule);
+  border-radius: 0.2rem;
+}
+
+/* Content tabs: small caps labels, cobalt underline on the open one. */
+.md-typeset .tabbed-labels > label {
+  font-family: var(--dg-heading-font);
+  font-weight: 700;
+  font-size: 0.65rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--dg-ink-muted);
+}
+
+.md-typeset .tabbed-labels > label:hover {
+  color: var(--dg-ink);
+}
+
+.md-typeset .tabbed-set > input:checked + label,
+.md-typeset .tabbed-set > input:nth-child(1):checked ~ .tabbed-labels > :nth-child(1),
+.md-typeset .tabbed-set > input:nth-child(2):checked ~ .tabbed-labels > :nth-child(2),
+.md-typeset .tabbed-set > input:nth-child(3):checked ~ .tabbed-labels > :nth-child(3) {
+  color: var(--dg-ink);
+}
+
+.md-typeset .tabbed-labels::before {
+  background-color: var(--dg-accent);
+}
+
+/* ================================================================
+   Admonitions, tables
+   ================================================================ */
 .md-typeset .admonition-title,
 .md-typeset details summary {
-  font-family: "MgOpen Cosmetica", Optima, "Segoe UI", sans-serif;
+  font-family: var(--dg-heading-font);
   font-weight: 700;
 }
 
-/* === Table headers use heading font === */
+.md-typeset table:not([class]) {
+  border: 1px solid var(--dg-rule);
+  box-shadow: none;
+}
+
 .md-typeset table:not([class]) th {
-  font-family: "MgOpen Cosmetica", Optima, "Segoe UI", sans-serif;
+  font-family: var(--dg-heading-font);
   font-weight: 700;
   letter-spacing: 0.01em;
+  background-color: var(--dg-paper-raised);
+}
+
+/* ================================================================
+   Sidebars
+   ================================================================ */
+.md-nav {
+  font-family: var(--dg-heading-font);
+  font-size: 0.72rem;
+}
+
+/* Section titles: small capitals, set apart from the pages they hold. */
+.md-nav--primary .md-nav__item--section > .md-nav__link {
+  font-weight: 700;
+  font-size: 0.62rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--dg-ink-muted);
+  margin-top: 1.4em;
+}
+
+.md-nav--primary .md-nav__item--section > .md-nav__link a {
+  color: inherit;
+}
+
+.md-nav--primary .md-nav__item--section > .md-nav > .md-nav__list {
+  border-left: 1px solid var(--dg-rule);
+  margin-left: 0.1rem;
+  padding-left: 0.3rem;
+}
+
+.md-nav--primary .md-nav__item .md-nav__item:not(.md-nav__item--section) .md-nav {
+  border-left: 1px solid var(--dg-rule);
+  margin-left: 0.6rem;
+}
+
+.md-nav__link {
+  color: var(--dg-ink-soft);
+}
+
+.md-nav__link--active,
+.md-nav__item .md-nav__link--active {
+  color: var(--dg-accent);
+  font-weight: 700;
+}
+
+.md-nav__link:hover,
+.md-nav__link:focus {
+  color: var(--dg-accent);
+}
+
+.md-nav--secondary .md-nav__title {
+  font-weight: 700;
+  font-size: 0.62rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--dg-ink-muted);
+  background: none;
+  box-shadow: none;
+}
+
+.md-nav--secondary > .md-nav__list {
+  border-left: 1px solid var(--dg-rule);
+  padding-left: 0.2rem;
+}
+
+/* Drawer on small screens: plain paper, not the primary colour. */
+.md-nav--primary .md-nav__title {
+  background-color: var(--dg-paper-raised);
+  color: var(--dg-ink);
+}
+
+.md-nav--primary .md-nav__title[for="__drawer"] {
+  font-family: var(--dg-wordmark-font);
+  font-weight: 700;
+}
+
+/* ================================================================
+   Footer
+   ================================================================ */
+.md-footer-meta {
+  background-color: var(--dg-paper-raised);
+  border-top: 1px solid var(--dg-rule);
+  font-family: var(--dg-heading-font);
+}
+
+.md-footer__inner {
+  font-family: var(--dg-heading-font);
+}
+
+/* ================================================================
+   Home page
+   ================================================================ */
+.dg-home {
+  margin: 0 auto;
+}
+
+/* The banner is a wide image whose wordmark fills only its right half:
+   at full page width that wordmark towers over the page. Cap it so the
+   lettering sits close to a large heading. */
+.md-typeset .dg-home__banner {
+  max-width: 32rem;
+  margin: 0 0 1rem;
+  padding: 0;
+  border: 0;
+}
+
+/* The SVG's own canvas has blank bands above and below its dots: crop them. */
+.dg-home__banner img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1280 / 280;
+  object-fit: cover;
+}
+
+/* Material's top spacing before the content, removed on the home page so
+   the banner sits just under the header. */
+.md-main__inner:has(.dg-home) {
+  margin-top: 1.2rem;
+}
+
+.md-content__inner:has(.dg-home) {
+  padding-top: 0;
+}
+
+.md-content__inner:has(.dg-home)::before {
+  display: none;
+}
+
+[data-md-color-scheme="default"] .dg-home__banner-dark,
+[data-md-color-scheme="slate"] .dg-home__banner-light {
+  display: none;
+}
+
+/* Top of the main column; the header badge links here. */
+.md-typeset .dg-beta-note {
+  margin: 0 0 1.2rem;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: var(--dg-ink-soft);
+  scroll-margin-top: 6rem;
+}
+
+.md-typeset .dg-beta-note .dg-beta {
+  display: inline-block;
+  margin-right: 0.4rem;
+  vertical-align: 0.1em;
+}
+
+.dg-home__body {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2rem 2.8rem;
+}
+
+.md-typeset .dg-rail {
+  flex: 1 1 13rem;
+  max-width: 15rem;
+  padding-right: 1.8rem;
+  border-right: 1px solid var(--dg-rule);
+  align-self: flex-start;
+}
+
+.md-typeset .dg-rail p {
+  margin: 0;
+}
+
+.md-typeset .dg-rail .dg-rail__role {
+  font-family: var(--dg-heading-font);
+  font-weight: 700;
+  font-size: 0.6rem;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+  color: var(--dg-accent);
+}
+
+.md-typeset .dg-rail .dg-rail__tagline {
+  margin-top: 0.4rem;
+  font-family: var(--dg-heading-font);
+  font-style: italic;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: var(--dg-ink-muted);
+}
+
+.md-typeset .dg-rail .dg-rail__label {
+  margin-top: 1.2rem;
+  font-family: var(--dg-heading-font);
+  font-weight: 700;
+  font-size: 0.6rem;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+  color: var(--dg-ink-muted);
+}
+
+.md-typeset .dg-rail__install {
+  margin: 0.3rem 0 0;
+}
+
+.md-typeset .dg-rail__install code {
+  padding: 0.5rem 0.6rem;
+  font-size: 0.7rem;
+}
+
+.md-typeset .dg-rail__links {
+  margin: 1.1rem 0 0;
+  padding: 0;
+  list-style: none;
+  font-family: var(--dg-heading-font);
+  font-size: 0.75rem;
+}
+
+.md-typeset .dg-rail__links li {
+  margin: 0 0 0.3rem;
+  list-style: none;
+}
+
+.dg-home__main {
+  flex: 999 1 26rem;
+  min-width: 0;
+  max-width: 37rem;
+}
+
+.md-typeset .dg-lede {
+  font-size: 1.25em;
+  line-height: 1.45;
+  margin-top: 0;
+}
+
+.md-typeset .dg-aside {
+  font-style: italic;
+  font-size: 0.9em;
+  color: var(--dg-ink-muted);
+}
+
+/* Home section headings: small capitals over a rule, as on ddimmery.com. */
+.dg-home__main h2 {
+  font-size: 0.65rem;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+  color: var(--dg-ink-muted);
+  border-top: 0;
+  padding: 0 0 0.4rem;
+  margin: 2.2rem 0 0.2rem;
+  border-bottom: 1px solid var(--dg-rule-strong);
+}
+
+.dg-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  gap: 0 2rem;
+}
+
+.md-typeset .dg-list ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.md-typeset .dg-list li {
+  margin: 0;
+  padding: 0.55rem 0;
+  border-bottom: 1px solid var(--dg-rule);
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: var(--dg-ink-muted);
+}
+
+.md-typeset .dg-list li:last-child {
+  border-bottom: 0;
+}
+
+.md-typeset .dg-list li a {
+  font-family: var(--dg-heading-font);
+  font-size: 0.9rem;
+  color: var(--dg-ink);
+  text-decoration: none;
+}
+
+.md-typeset .dg-list li a:hover {
+  color: var(--dg-accent);
+}
+
+.md-typeset .dg-models table:not([class]) {
+  display: table;
+  width: 100%;
+  border: 0;
+  font-size: 0.8rem;
+}
+
+.md-typeset .dg-models thead {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.md-typeset .dg-models table:not([class]) td {
+  padding: 0.55rem 0.8rem 0.55rem 0;
+  border-top: 0;
+  border-bottom: 1px solid var(--dg-rule);
+  vertical-align: baseline;
+  color: var(--dg-ink-soft);
+}
+
+.md-typeset .dg-models tr:hover {
+  background: none;
+  box-shadow: none;
+}
+
+.md-typeset .dg-models table:not([class]) td:first-child {
+  width: 40%;
+}
+
+.md-typeset .dg-models td:first-child a {
+  font-family: var(--dg-heading-font);
+  font-weight: 700;
+  color: var(--dg-ink);
+  text-decoration: none;
+}
+
+.md-typeset .dg-models td:first-child a:hover {
+  color: var(--dg-accent);
+}
+
+.md-typeset .dg-more {
+  display: inline-block;
+  margin-top: 0.6rem;
+  font-family: var(--dg-heading-font);
+  font-weight: 700;
+  font-size: 0.65rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  text-decoration: none;
+}
+
+@media screen and (max-width: 44.984375em) {
+  .md-typeset .dg-rail {
+    max-width: none;
+    padding: 0 0 1.4rem;
+    border-right: 0;
+    border-bottom: 1px solid var(--dg-rule);
+  }
+
+  .md-typeset .dg-models table:not([class]) td {
+    display: block;
+    width: auto;
+    padding: 0;
+    border-bottom: 0;
+  }
+
+  .md-typeset .dg-models table:not([class]) td:first-child {
+    width: auto;
+    padding-top: 0.55rem;
+  }
+
+  .md-typeset .dg-models table:not([class]) td:last-child {
+    padding-bottom: 0.55rem;
+    border-bottom: 1px solid var(--dg-rule);
+  }
+
+  .md-typeset .dg-lede {
+    font-size: 1.1em;
+  }
+}
+
+/* Home lists carry their own rules; drop Material's list indent. */
+[dir="ltr"] .md-typeset .dg-list ul,
+[dir="ltr"] .md-typeset .dg-list li,
+[dir="ltr"] .md-typeset .dg-rail__links,
+[dir="ltr"] .md-typeset .dg-rail__links li {
+  margin-left: 0;
+}
+
+.md-typeset .dg-models table:not([class]) {
+  margin-top: 0;
 }

@@ -1,0 +1,50 @@
+{#-
+  Site header: the banner's wordmark, the top-level sections, and search,
+  repository and palette controls. Replaces Material's header and tab bar.
+  On phones the wordmark is centred above one line of section links.
+-#}
+{% macro section_url(item) -%}
+  {%- if item.children -%}{{ section_url(item.children | first) }}{%- else -%}{{ item.url | url }}{%- endif -%}
+{%- endmacro %}
+<header class="md-header dg-header" data-md-component="header">
+  <nav class="md-header__inner md-grid dg-header__inner" aria-label="{{ lang.t('header') }}">
+    <label class="md-header__button md-icon dg-header__drawer" for="__drawer" title="Menu">
+      {% include ".icons/material/menu.svg" %}
+    </label>
+    <div class="dg-brand">
+    <a href="{{ nav.homepage.url | url }}" class="dg-wordmark" aria-label="{{ config.site_name }} home" data-md-component="logo">
+      <span class="dg-wordmark__dots" aria-hidden="true">·:·</span><span class="dg-wordmark__design">design</span><span class="dg-wordmark__ate">ate</span>
+    </a>
+    <a href="{{ nav.homepage.url | url }}#beta" class="dg-beta" title="Designate is in beta: read what that means">Beta</a>
+    </div>
+    <ul class="dg-sections">
+      {% for item in nav.items %}
+        {% if item.children %}
+          <li><a href="{{ section_url(item) }}" class="dg-sections__link{% if item.active %} dg-sections__link--active{% endif %}"{% if item.active %} aria-current="true"{% endif %}>{{ item.title }}</a></li>
+        {% endif %}
+      {% endfor %}
+    </ul>
+    <div class="dg-header__tools">
+      {% if "material/search" in config.plugins %}
+        {% set search = config.plugins["material/search"] | attr("config") %}
+        {% if search.enabled %}
+          <label class="md-header__button md-icon dg-header__search" for="__search" title="Search">
+            {% include ".icons/material/magnify.svg" %}
+          </label>
+          {% include "partials/search.html" %}
+        {% endif %}
+      {% endif %}
+      {% if config.repo_url %}
+        <a href="{{ config.repo_url }}" class="md-header__button md-icon dg-header__repo" title="Source on GitHub" aria-label="Source on GitHub">
+          {% include ".icons/fontawesome/brands/github.svg" %}
+        </a>
+      {% endif %}
+      {% if config.theme.palette and not config.theme.palette is mapping %}
+        {% include "partials/palette.html" %}
+      {% endif %}
+    </div>
+    {% if not config.theme.palette is mapping %}
+      {% include "partials/javascripts/palette.html" %}
+    {% endif %}
+  </nav>
+</header>
