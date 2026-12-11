@@ -601,15 +601,32 @@
    lettering sits close to a large heading. */
 .md-typeset .dg-home__banner {
   max-width: 32rem;
-  margin: 0.2rem 0 1rem;
+  margin: 0 0 1rem;
   padding: 0;
   border: 0;
 }
 
+/* The SVG's own canvas has blank bands above and below its dots: crop them. */
 .dg-home__banner img {
   display: block;
   width: 100%;
   height: auto;
+  aspect-ratio: 1280 / 280;
+  object-fit: cover;
+}
+
+/* Material's top spacing before the content, removed on the home page so
+   the banner sits just under the header. */
+.md-main__inner:has(.dg-home) {
+  margin-top: 1.2rem;
+}
+
+.md-content__inner:has(.dg-home) {
+  padding-top: 0;
+}
+
+.md-content__inner:has(.dg-home)::before {
+  display: none;
 }
 
 [data-md-color-scheme="default"] .dg-home__banner-dark,
