@@ -596,8 +596,12 @@
   margin: 0 auto;
 }
 
+/* The banner is a wide image whose wordmark fills only its right half:
+   at full page width that wordmark towers over the page. Cap it so the
+   lettering sits close to a large heading. */
 .md-typeset .dg-home__banner {
-  margin: 0.4rem 0 1.4rem;
+  max-width: 32rem;
+  margin: 0.2rem 0 1rem;
   padding: 0;
   border: 0;
 }
