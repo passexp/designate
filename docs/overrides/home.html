@@ -10,10 +10,6 @@
       <img class="dg-home__banner-light" src="{{ 'assets/banner-light.svg' | url }}" alt="Designate: scattered points condensing into the wordmark" width="1280" height="320">
       <img class="dg-home__banner-dark" src="{{ 'assets/banner-dark.svg' | url }}" alt="" width="1280" height="320">
     </h1>
-    <p class="dg-beta-note" id="beta">
-      <span class="dg-beta">Beta</span>
-      For early adopters. The Python library is ready to use; running the web service means administering Docker and PostgreSQL yourself.
-    </p>
     <div class="dg-home__body">
       <aside class="dg-rail">
         <p class="dg-rail__role">Online experimental design</p>
@@ -26,6 +22,10 @@
         </ul>
       </aside>
       <div class="dg-home__main">
+        <p class="dg-beta-note" id="beta">
+          <span class="dg-beta">Beta</span>
+          For early adopters. The Python library is ready to use; running the web service means administering Docker and PostgreSQL yourself.
+        </p>
         {{ page.content }}
       </div>
     </div>
