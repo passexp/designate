@@ -71,8 +71,9 @@ flowchart LR
     r3(["all responses"]) --> v4
 ```
 
-Models never change in place. When the criteria for a new model occurs (either a particular number
-of responses or a fixed amount of time), an update makes a new version and new assignments switch
+Models never change in place. When enough new responses have arrived (the counts are set in the
+config's [`updates`](../reference/config-schema.md#updates) block), or a retrain is requested
+explicitly, an update makes a new version and new assignments switch
 to it. An **incremental** update takes an existing model and updates it with the new data points,
 while a **full** retrain discards the existing model and retrains it on all data from scratch. See
 [Model Versions & Updates](model-versions.md).
