@@ -5,7 +5,7 @@ normalization library behind designate's feature graph. Every transform learns
 one observation at a time with constant memory, rejects non-finite input with
 `ValueError`, and serializes to JSON (`to_dict` / `to_json`, format version
 `"2"`, arrays stored as base64). See the
-[Normalization guide](../guides/normalization.md) for concepts and usage
+[Normalization guide](../understand/normalization.md) for concepts and usage
 patterns, and the [config schema](config-schema.md#steps) for how feature-graph
 steps map to these classes.
 

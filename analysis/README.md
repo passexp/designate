@@ -32,6 +32,6 @@ pip install designate-analysis[plotting]
 
 ## Documentation
 
-- [Analysis overview](https://design-ate.dev/guides/analysis/) — Overview, quick example, Docker setup
-- [Data extraction and replay](https://design-ate.dev/guides/analysis/data-and-replay/) — Database and storage connections, Monte Carlo replay
-- [Time-travel snapshots](https://design-ate.dev/guides/analysis/time-travel/) — Dolt-based experiment history
+- [Analysis overview](https://design-ate.dev/use/analysis/) — Overview, quick example, Docker setup
+- [Data extraction and replay](https://design-ate.dev/use/analysis/data-and-replay/) — Database and storage connections, Monte Carlo replay
+- [Time-travel snapshots](https://design-ate.dev/use/analysis/time-travel/) — Dolt-based experiment history

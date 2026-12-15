@@ -147,4 +147,4 @@ behaviour — Tsallis-INF retains a guarantee where Thompson Sampling has none.
 ## Further Reading
 
 - [Zimmert & Seldin (2021)](https://jmlr.org/papers/v22/19-753.html) — "Tsallis-INF: An Optimal Algorithm for Stochastic and Adversarial Bandits"
-- [Tsallis-INF Example Notebook](../../examples/tsallis-inf-assignment.ipynb) — Interactive walkthrough
+- [Tsallis-INF Example Notebook](../../use/examples/tsallis-inf-assignment.ipynb) — Interactive walkthrough

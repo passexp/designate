@@ -51,7 +51,7 @@ diagnostic only where a test calls something with a wrong type on purpose, with
 The site at [design-ate.dev](https://design-ate.dev) is built with MkDocs from
 `docs/`; this page is the repository's `CONTRIBUTING.md`, included into the
 site from the repository root, so edit it there. API pages use mkdocstrings
-and the example notebooks under `docs/examples/` are executed during the build:
+and the example notebooks under `docs/use/examples/` are executed during the build:
 
 ```bash
 uv sync --all-packages --all-extras --group docs

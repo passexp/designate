@@ -42,4 +42,4 @@ that connects to a running deployment: it loads real participant data, replays
 assignments, and queries historical database states. It is not rendered here
 because it needs a live database. It is mounted automatically into the
 JupyterLab environment described in
-[Deploying the Analysis Environment](../guides/deployment.md#deploying-the-analysis-environment).
+[Deploying the Analysis Environment](../deployment.md#deploying-the-analysis-environment).

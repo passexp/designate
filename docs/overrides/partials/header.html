@@ -1,6 +1,6 @@
 {#-
-  Site header: the banner's wordmark, the top-level sections, and search,
-  repository and palette controls. Replaces Material's header and tab bar.
+  Site header: the banner's wordmark with its beta mark, the top-level sections,
+  and search, repository and palette controls. Replaces Material's header and tab bar.
   On phones the wordmark is centred above one line of section links.
 -#}
 {% macro section_url(item) -%}
@@ -12,15 +12,14 @@
       {% include ".icons/material/menu.svg" %}
     </label>
     <div class="dg-brand">
-    <a href="{{ nav.homepage.url | url }}" class="dg-wordmark" aria-label="{{ config.site_name }} home" data-md-component="logo">
-      <span class="dg-wordmark__dots" aria-hidden="true">·:·</span><span class="dg-wordmark__design">design</span><span class="dg-wordmark__ate">ate</span>
+    <a href="{{ nav.homepage.url | url }}" class="dg-wordmark" aria-label="{{ config.site_name }} home (beta)" data-md-component="logo">
+      <span class="dg-wordmark__dots" aria-hidden="true">·:·</span><span class="dg-wordmark__design">design</span><span class="dg-wordmark__ate">ate</span><span class="dg-wordmark__beta" aria-hidden="true">beta</span>
     </a>
-    <a href="{{ nav.homepage.url | url }}#beta" class="dg-beta" title="Designate is in beta: read what that means">Beta</a>
     </div>
     <ul class="dg-sections">
       {% for item in nav.items %}
         {% if item.children %}
-          <li><a href="{{ section_url(item) }}" class="dg-sections__link{% if item.active %} dg-sections__link--active{% endif %}"{% if item.active %} aria-current="true"{% endif %}>{{ item.title }}</a></li>
+          <li><a href="{{ section_url(item) }}" class="dg-sections__link"{% if item.active %} aria-current="page"{% endif %}>{{ item.title }}</a></li>
         {% endif %}
       {% endfor %}
     </ul>

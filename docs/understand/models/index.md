@@ -1,19 +1,19 @@
-# Choosing a Model
+# Assignment Models
 
-Designate includes eight assignment models. Use this guide to pick the right one.
+An assignment model turns a participant's feature vector into a treatment. Designate includes eight; [Choose a Model](../../use/choose-model.md) helps you pick one. This page covers what they have in common: how each kind is updated, what estimators remain valid, and the assumptions they share.
 
-## Comparison
+## Model Types
 
-| Model | Base class | Mutates in | Adapts to outcomes? | Uses covariates? | Best for |
-|-------|-----------|-----------|:-------------------:|:----------------:|----------|
-| [Fixed Probability](fixed-probability.md) | `StaticModel` | — | No | No | Standard A/B tests, straightforward inference |
-| [Thompson Sampling](thompson-sampling.md) | `IncrementalModel` | `partial_fit` | Yes | No | Minimizing regret, quickly finding the best arm |
-| [Double Thompson Sampling](double-thompson-sampling.md) | `IncrementalModel` | `partial_fit` | Yes | No | Pairwise preferences between arms |
-| [BT Set-Disagreement](bt-set-disagreement.md) | `ObservationStreamModel` | `train` (rebuilt) | Yes | No | Ranking many items from batches of pairwise comparisons |
-| [Pairwise Rank Then Evaluate](pairwise-rank-then-evaluate.md) | `ObservationStreamModel` | `train` (rebuilt), then frozen | Selection stage only | No | Adaptive selection of a top set, then a balanced held-out evaluation |
-| [Balancing Walk Design](bwd.md) | `AssignmentTimeModel` | `assign_treatment` | No | Yes | Covariate balance and improved precision (clinical trials) |
-| [Linear Thompson Sampling](linear-thompson-sampling.md) | `IncrementalModel` | `partial_fit` | Yes | Yes | Personalised treatment based on participant covariates |
-| [Tsallis-INF](tsallis-inf.md) | `IncrementalModel` | `partial_fit` | Yes | No | Non-stationary or adversarial environments |
+| Model | Base class | Mutates in |
+| ------- | ----------- | ----------- |
+| [Fixed Probability](fixed-probability.md) | `StaticModel` | — |
+| [Thompson Sampling](thompson-sampling.md) | `IncrementalModel` | `partial_fit` |
+| [Double Thompson Sampling](double-thompson-sampling.md) | `IncrementalModel` | `partial_fit` |
+| [BT Set-Disagreement](bt-set-disagreement.md) | `ObservationStreamModel` | `train` (rebuilt) |
+| [Pairwise Rank Then Evaluate](pairwise-rank-then-evaluate.md) | `ObservationStreamModel` | `train` (rebuilt), then frozen |
+| [Balancing Walk Design](bwd.md) | `AssignmentTimeModel` | `assign_treatment` |
+| [Linear Thompson Sampling](linear-thompson-sampling.md) | `IncrementalModel` | `partial_fit` |
+| [Tsallis-INF](tsallis-inf.md) | `IncrementalModel` | `partial_fit` |
 
 The base class fixes how a model is rebuilt. A full retrain replays every assigned participant for an
 `AssignmentTimeModel` and every responded participant for an outcome model, both in assignment
@@ -29,34 +29,6 @@ changes.
     monitoring or inspection. See [Custom Models](../../development/custom-models.md) for the full
     contract.
 
-## How to Choose
-
-**"I want a simple, well-understood design with straightforward inference."**
-Use [Fixed Probability](fixed-probability.md). Every participant is assigned independently with fixed probabilities. Standard estimators (difference-in-means, OLS) are unbiased without adjustment. For higher precision, consider [BWD](bwd.md), which improves power through covariate balance.
-
-**"I want to minimize participant exposure to worse treatments."**
-Use [Thompson Sampling](thompson-sampling.md). The model shifts probability toward better-performing arms as outcomes arrive. Good when reducing assignment to inferior treatments matters more than simplicity of inference (see [inference considerations](#inference-considerations) below).
-
-**"Participants compare two alternatives side by side."**
-Use [Double Thompson Sampling](double-thompson-sampling.md). Each assignment is a pair of arms, and
-the response is the label of the preferred arm or `"tie"`. The model searches for the arm that beats
-the others in head-to-head comparisons.
-
-**"Participants judge a batch of comparisons, and I want to rank many items."**
-Use [BT Set-Disagreement](bt-set-disagreement.md). Each participant gets several pairs at once and
-outcomes can arrive one comparison at a time. When the ranking must be frozen and the top set then
-evaluated on a balanced, non-adaptive schedule, use
-[Pairwise Rank Then Evaluate](pairwise-rank-then-evaluate.md).
-
-**"I need balanced groups and better precision for treatment effect estimation."**
-Use [Balancing Walk Design](bwd.md). BWD actively maintains multivariate covariate balance, which improves the precision of treatment effect estimates compared to pure randomization — important when covariates vary in scale and you need comparable groups (e.g., clinical trials).
-
-**"I want personalised treatment — different participants should get different arms."**
-Use [Linear Thompson Sampling](linear-thompson-sampling.md). The model learns a linear reward function per arm from participant covariates, so it can assign different treatments to different covariate profiles while still exploring.
-
-**"The reward distribution might change over time, or I want worst-case guarantees."**
-Use [Tsallis-INF](tsallis-inf.md). It achieves optimal regret in both stochastic and adversarial settings. Good when external factors (competitors, seasonality, user behavior shifts) may alter outcomes mid-experiment.
-
 ## Inference Considerations
 
 The choice of assignment model affects what estimators are valid for treatment effect estimation.
@@ -70,7 +42,7 @@ under adaptive assignment. Valid inference requires inverse probability weighted
 IPW (AIPW) estimators built on the **factual** assignment probabilities — the probability vector in
 force when each participant was actually assigned, which Designate logs alongside every assignment.
 
-The [replay engine](../analysis/data-and-replay.md) is a *simulation* tool, not a source of
+The [replay engine](../../use/analysis/data-and-replay.md) is a *simulation* tool, not a source of
 propensities for IPW. It re-runs assignment under new draws and pairs counterfactual treatments with
 factual responses, which is not a valid basis for effect estimation. Use the logged propensities
 instead.
@@ -107,11 +79,3 @@ selectable as `model.type: name` in any config validated after the call, in the 
 
 **Need a model not listed here?** Designate's [mixin system](../../development/custom-models.md) lets you build custom models by composing serialization and exploration policy. For example, you can wrap an sklearn random forest with epsilon-greedy exploration in under 50 lines of code, or use `BootstrapTSMixin` to add Bootstrap Thompson Sampling ([Eckles & Kaptein, 2014](https://arxiv.org/abs/1410.4009)) to any model via Gamma(1,1) online reweighting.
 
-## Next Steps
-
-Once you've chosen a model:
-
-- [End-to-End Experiment](../../examples/end-to-end.ipynb) — Walk through a complete experiment lifecycle from design to analysis
-- [Experiment Configuration](../configuration.md) — See annotated YAML config examples for each model type
-- [Feature Graphs](../feature-graph.md) — Configure covariate preprocessing (especially important for BWD and Linear TS)
-- [Data Extraction & Replay](../analysis/data-and-replay.md) — Logged propensities, and what replay is and is not for

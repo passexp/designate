@@ -253,52 +253,11 @@ Both target $E[Y(a)]$ under consistency, positivity, and sequential ignorability
 history. Under adaptive assignment the classical variance formulas do not apply; use the
 adaptively-weighted constructions of Hadad et al. or Zhan et al. for confidence intervals.
 
-## What replay is for
-
-Replay re-runs the assignment process over the recorded participants, in the order they
-arrived. It reuses what production logged: each participant's model input
-(`processed_data`), the version that assigned them and the version that first learned from
-their response. Two things make this reproducible:
-
-- **Keyed randomness.** Every assignment draws from a generator keyed by
-  `(experiment seed, participant_id)`, so it depends only on the model version's state, the
-  covariates and the participant — not on restarts, reloads or which process served it. The
-  experiment seed is stored in every model blob (`experiment_seed(db, storage)`).
-- **The logged update schedule.** `Schedule.from_db` reads which responses each version
-  learned from (`trained_version`), so the simulation rebuilds every version exactly as the
-  update service did.
-
-Replay has two uses:
-
-- **Exact replication** (`replicate`): with the production seed, nothing differs from
-  production, so every simulated treatment and probability must equal the logged one. Use
-  it to audit an experiment.
-- **The randomization distribution under the sharp null** (`replay`): the same simulation
-  with other seeds. Responses are held fixed — each participant's logged response is reused
-  whatever treatment the simulation assigns, which is exactly the sharp null
-  $Y_i(a) = Y_i$ for all $a$. Evaluate a test statistic on each replication for
-  randomization inference, or read the marginal assignment probabilities of the design.
-
-!!! danger "Replay probabilities are not IPW propensities"
-
-    The marginal probabilities from `replay` average over counterfactual histories
-    generated under the sharp null. Adaptive-inference results (Hadad et al., Zhan et al.)
-    condition on the realized history; use the logged `assignment_probs` for weighting.
-
-Double Thompson Sampling logs the winner of the pair actually shown, which means nothing for a
-different pair, so it supports exact replication only: `replay` raises `ValueError` as soon as a
-simulated pair differs from the logged one for a participant whose response is learned from.
-The same holds for `bt_set_disagreement` and `pairwise_rank_then_evaluate`, whose outcomes are
-keyed by the pairs of the logged batch.
-
-For those two models, `Schedule.from_db` also reads which version first learned from each
-observation, and replication rebuilds every version from the observations in the order they
-were first recorded, as the update service does. `pairwise_rank_then_evaluate` participants
-get their position within the frozen version, so the evaluation schedule is reproduced. A
-participant registered through a [uniform fallback](../../reference/rest-api.md#uniform-fallback-assignments)
-was not assigned by any version and keeps its logged batch.
-
 ## Exact Replication
+
+Why replay reproduces production, and what it is and is not for, is explained under
+[Replay](../../understand/reproducibility.md#replay).
+
 
 ```python
 from analysis.data import connect_db, connect_storage, load_participants

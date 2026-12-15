@@ -97,5 +97,5 @@ defines its own response format, so the config must not have an `outcome` block.
 
 ## See also
 
-- [Ranking with Paired Comparisons](../../examples/pair-batch-ranking.ipynb) — Example notebook: a
+- [Ranking with Paired Comparisons](../../use/examples/pair-batch-ranking.ipynb) — Example notebook: a
   simulated study from the first batch to the held-out estimates

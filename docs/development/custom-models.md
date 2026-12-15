@@ -15,13 +15,13 @@ Source files:
 - `designate/src/designate/types.py` — `Observation`, assignment result types
 
 For choosing between the built-in models, see
-[Choosing a Model](../guides/models/index.md).
+[Choose a Model](../use/choose-model.md).
 
 ## Choose a Base Type
 
 Every model subclasses exactly one of these. The base type decides what
 `ModelUpdateService` feeds the model and what the [replay
-engine](../guides/analysis/data-and-replay.md) does with it.
+engine](../use/analysis/data-and-replay.md) does with it.
 
 | Base type | State changes | You implement | Full rebuild (`train`) | Incremental update |
 |-----------|---------------|---------------|------------------------|--------------------|
@@ -680,7 +680,7 @@ Built-in models are selectable without `register_model` and have an
 5. Add tests under `designate/tests/`: default and custom hyperparameters,
    valid probabilities, `train`/`replay`/`partial_fit` behaviour, and a
    `to_dict` → `from_dict` round trip that assigns identically.
-6. Add a page under `docs/guides/models/` and list it in `mkdocs.yml`.
+6. Add a page under `docs/understand/models/` and list it in `mkdocs.yml`.
 
 ## Design Constraints
 

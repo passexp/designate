@@ -55,7 +55,7 @@ covariates:
 Normalization and encoding are steps of the feature graph under `features`. Without a `features`
 block, numeric, integer, boolean and vector covariates pass through unchanged and categoricals are
 one-hot encoded (with `values`) or hashed to 32 columns (without). See
-[Feature Graphs](feature-graph.md) for the full syntax and [Normalization](normalization.md) for
+[Feature Graphs](../understand/feature-graph.md) for the full syntax and [Normalization](../understand/normalization.md) for
 choosing steps.
 
 ### Updates
@@ -285,7 +285,7 @@ the runner, `ValueError` from `Experiment.submit_outcome`), and nothing is store
 `outcome` block for this model: its responses are arm labels, not numbers.
 
 **When to use:** Participants can compare alternatives side by side but cannot score them on an
-absolute scale. See [Double Thompson Sampling](models/double-thompson-sampling.md).
+absolute scale. See [Double Thompson Sampling](../understand/models/double-thompson-sampling.md).
 
 ---
 

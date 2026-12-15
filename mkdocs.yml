@@ -5,36 +5,41 @@ repo_name: "designate"
 
 nav:
   - Home: index.md
-  - Learn:
-      - Get Started: getting-started.md
-      - Examples:
-          - examples/index.md
-          - End-to-End Experiment: examples/end-to-end.ipynb
-          - The Experiment API: examples/experiment-api.ipynb
-          - Covariate-Balanced Assignment: examples/bwd-assignment.ipynb
-          - Contextual Bandits: examples/linear-ts-assignment.ipynb
-          - Adversarial Bandits: examples/tsallis-inf-assignment.ipynb
-          - Ranking with Paired Comparisons: examples/pair-batch-ranking.ipynb
-          - Services & Backends: examples/power-user.ipynb
-  - Guides:
+  - Understand:
+      - How Designate Works: understand/index.md
+      - Feature Graphs: understand/feature-graph.md
+      - Normalization: understand/normalization.md
       - Assignment Models:
-          - guides/models/index.md
-          - Fixed Probability: guides/models/fixed-probability.md
-          - Thompson Sampling: guides/models/thompson-sampling.md
-          - Double Thompson Sampling: guides/models/double-thompson-sampling.md
-          - BT Set-Disagreement: guides/models/bt-set-disagreement.md
-          - Pairwise Rank Then Evaluate: guides/models/pairwise-rank-then-evaluate.md
-          - Balancing Walk Design: guides/models/bwd.md
-          - Linear Thompson Sampling: guides/models/linear-thompson-sampling.md
-          - Tsallis-INF: guides/models/tsallis-inf.md
-      - Feature Graphs: guides/feature-graph.md
-      - Normalization: guides/normalization.md
-      - Configuring Experiments: guides/configuration.md
-      - Deployment: guides/deployment.md
-      - Analysis:
-          - guides/analysis/index.md
-          - Data Extraction & Replay: guides/analysis/data-and-replay.md
-          - Time-Travel Snapshots: guides/analysis/time-travel.md
+          - understand/models/index.md
+          - Fixed Probability: understand/models/fixed-probability.md
+          - Thompson Sampling: understand/models/thompson-sampling.md
+          - Double Thompson Sampling: understand/models/double-thompson-sampling.md
+          - BT Set-Disagreement: understand/models/bt-set-disagreement.md
+          - Pairwise Rank Then Evaluate: understand/models/pairwise-rank-then-evaluate.md
+          - Balancing Walk Design: understand/models/bwd.md
+          - Linear Thompson Sampling: understand/models/linear-thompson-sampling.md
+          - Tsallis-INF: understand/models/tsallis-inf.md
+      - Model Versions & Updates: understand/model-versions.md
+      - Reproducibility: understand/reproducibility.md
+  - Use:
+      - Get Started: use/getting-started.md
+      - Examples:
+          - use/examples/index.md
+          - End-to-End Experiment: use/examples/end-to-end.ipynb
+          - The Experiment API: use/examples/experiment-api.ipynb
+          - Covariate-Balanced Assignment: use/examples/bwd-assignment.ipynb
+          - Contextual Bandits: use/examples/linear-ts-assignment.ipynb
+          - Adversarial Bandits: use/examples/tsallis-inf-assignment.ipynb
+          - Ranking with Paired Comparisons: use/examples/pair-batch-ranking.ipynb
+          - Services & Backends: use/examples/power-user.ipynb
+      - Choose a Normalization: use/choose-normalization.md
+      - Choose a Model: use/choose-model.md
+      - Configure an Experiment: use/configuration.md
+      - Deploy the Web Service: use/deployment.md
+      - Analyze the Data:
+          - use/analysis/index.md
+          - Data Extraction & Replay: use/analysis/data-and-replay.md
+          - Time-Travel Snapshots: use/analysis/time-travel.md
   - Reference:
       - Config Schema: reference/config-schema.md
       - Environment Variables: reference/environment-variables.md
@@ -105,6 +110,7 @@ markdown_extensions:
 
 hooks:
   - docs_hooks/notebook_links.py
+  - docs_hooks/package_versions.py
 
 plugins:
   - search
@@ -125,29 +131,29 @@ plugins:
             merge_init_into_class: true
   - redirects:
       redirect_maps:
-        quick-start/python.md: getting-started.md
-        quick-start/runner.md: getting-started.md
-        design/models/index.md: guides/models/index.md
-        design/models/fixed-probability.md: guides/models/fixed-probability.md
-        design/models/thompson-sampling.md: guides/models/thompson-sampling.md
-        design/models/double-thompson-sampling.md: guides/models/double-thompson-sampling.md
-        design/models/bwd.md: guides/models/bwd.md
-        design/models/linear-thompson-sampling.md: guides/models/linear-thompson-sampling.md
-        design/models/tsallis-inf.md: guides/models/tsallis-inf.md
-        design/normalization.md: guides/normalization.md
+        quick-start/python.md: use/getting-started.md
+        quick-start/runner.md: use/getting-started.md
+        design/models/index.md: understand/models/index.md
+        design/models/fixed-probability.md: understand/models/fixed-probability.md
+        design/models/thompson-sampling.md: understand/models/thompson-sampling.md
+        design/models/double-thompson-sampling.md: understand/models/double-thompson-sampling.md
+        design/models/bwd.md: understand/models/bwd.md
+        design/models/linear-thompson-sampling.md: understand/models/linear-thompson-sampling.md
+        design/models/tsallis-inf.md: understand/models/tsallis-inf.md
+        design/normalization.md: understand/normalization.md
         design/architecture.md: development/architecture.md
-        configure/experiments.md: guides/configuration.md
+        configure/experiments.md: use/configuration.md
         configure/config-schema.md: reference/config-schema.md
         configure/environment-variables.md: reference/environment-variables.md
-        operate/deployment.md: guides/deployment.md
+        operate/deployment.md: use/deployment.md
         operate/api-reference.md: reference/rest-api.md
-        analysis/index.md: guides/analysis/index.md
-        analysis/data.md: guides/analysis/data-and-replay.md
-        analysis/replay.md: guides/analysis/data-and-replay.md
-        analysis/snapshots.md: guides/analysis/time-travel.md
-        analysis/plots.md: guides/analysis/time-travel.md
-        analysis/environ.md: guides/analysis/index.md
-        analysis/deployment.md: guides/deployment.md
+        analysis/index.md: use/analysis/index.md
+        analysis/data.md: use/analysis/data-and-replay.md
+        analysis/replay.md: use/analysis/data-and-replay.md
+        analysis/snapshots.md: use/analysis/time-travel.md
+        analysis/plots.md: use/analysis/time-travel.md
+        analysis/environ.md: use/analysis/index.md
+        analysis/deployment.md: use/deployment.md
         develop/custom-models.md: development/custom-models.md
         develop/models.md: development/custom-models.md
         develop/contributing.md: development/contributing.md
@@ -155,3 +161,28 @@ plugins:
         develop/database.md: development/internals.md
         develop/storage.md: development/internals.md
         develop/services.md: development/internals.md
+        getting-started.md: use/getting-started.md
+        guides/feature-graph.md: understand/feature-graph.md
+        guides/normalization.md: understand/normalization.md
+        guides/configuration.md: use/configuration.md
+        guides/deployment.md: use/deployment.md
+        guides/models/index.md: understand/models/index.md
+        guides/models/fixed-probability.md: understand/models/fixed-probability.md
+        guides/models/thompson-sampling.md: understand/models/thompson-sampling.md
+        guides/models/double-thompson-sampling.md: understand/models/double-thompson-sampling.md
+        guides/models/bt-set-disagreement.md: understand/models/bt-set-disagreement.md
+        guides/models/pairwise-rank-then-evaluate.md: understand/models/pairwise-rank-then-evaluate.md
+        guides/models/bwd.md: understand/models/bwd.md
+        guides/models/linear-thompson-sampling.md: understand/models/linear-thompson-sampling.md
+        guides/models/tsallis-inf.md: understand/models/tsallis-inf.md
+        guides/analysis/index.md: use/analysis/index.md
+        guides/analysis/data-and-replay.md: use/analysis/data-and-replay.md
+        guides/analysis/time-travel.md: use/analysis/time-travel.md
+        examples/index.md: use/examples/index.md
+        examples/end-to-end.md: use/examples/end-to-end.ipynb
+        examples/experiment-api.md: use/examples/experiment-api.ipynb
+        examples/bwd-assignment.md: use/examples/bwd-assignment.ipynb
+        examples/linear-ts-assignment.md: use/examples/linear-ts-assignment.ipynb
+        examples/tsallis-inf-assignment.md: use/examples/tsallis-inf-assignment.ipynb
+        examples/pair-batch-ranking.md: use/examples/pair-batch-ranking.ipynb
+        examples/power-user.md: use/examples/power-user.ipynb

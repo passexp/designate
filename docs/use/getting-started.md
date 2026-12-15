@@ -3,7 +3,7 @@
 Designate runs in two ways: as a **Python library** (everything in-process, no server) or as a **web service** (the FastAPI runner, driven over HTTP). The experiment behaves the same either way; pick whichever fits.
 
 !!! info "What to expect"
-    Designate is in beta. The library path below needs nothing but Python. The web-service path assumes you are comfortable running services from a terminal, and [production deployment](guides/deployment.md) assumes Docker and server administration experience.
+    Designate is in beta. The library path below needs nothing but Python. The web-service path assumes you are comfortable running services from a terminal, and [production deployment](deployment.md) assumes Docker and server administration experience.
 
 ## Install
 
@@ -55,7 +55,7 @@ Designate runs in two ways: as a **Python library** (everything in-process, no s
     )
     ```
 
-    `ThompsonSampling()` is the default model; `outcome=BinaryOutcome()` makes every submitted outcome be checked as 0/1 (omit it to accept any finite number). In-memory SQLite and in-memory storage are used automatically. Covariates reach the model unnormalized unless you pass a feature graph with `features=` and `output=` (see [Feature Graphs](guides/feature-graph.md)); Thompson Sampling ignores covariates, so it needs none.
+    `ThompsonSampling()` is the default model; `outcome=BinaryOutcome()` makes every submitted outcome be checked as 0/1 (omit it to accept any finite number). In-memory SQLite and in-memory storage are used automatically. Covariates reach the model unnormalized unless you pass a feature graph with `features=` and `output=` (see [Feature Graphs](../understand/feature-graph.md)); Thompson Sampling ignores covariates, so it needs none.
 
     ### Assign a treatment
 
@@ -158,7 +158,7 @@ Designate runs in two ways: as a **Python library** (everything in-process, no s
     - **Two covariates**: `age` (numeric, required, between 18 and 100) and `country` (one of four
       values). Both are required because neither has a `default`.
     - **A feature graph**: `age` is z-scored online and `country` is one-hot encoded. See
-      [Feature Graphs](guides/feature-graph.md).
+      [Feature Graphs](../understand/feature-graph.md).
     - **Two treatment arms**: `control` and `treatment`, with equal probability. The model reads its
       arms from `treatments.labels`.
     - **Continuous outcome** on a 0–100 scale
@@ -232,7 +232,7 @@ Designate runs in two ways: as a **Python library** (everything in-process, no s
         curl http://localhost:8000/assign-treatment/user-002
         ```
 
-        This is useful when assignment is expensive. See the [REST API reference](reference/rest-api.md) for details.
+        This is useful when assignment is expensive. See the [REST API reference](../reference/rest-api.md) for details.
 
     ### Record a response
 
@@ -255,7 +255,7 @@ Designate runs in two ways: as a **Python library** (everything in-process, no s
 
 - [End-to-End Experiment](examples/end-to-end.ipynb) — the full lifecycle: assign, collect outcomes, retrain, analyze
 - [Examples](examples/index.md) — runnable notebooks organized by task
-- [Choosing a Model](guides/models/index.md) — compare the six assignment models
-- [Configuring Experiments](guides/configuration.md) — annotated config examples
-- [Deployment](guides/deployment.md) — Docker, PostgreSQL, and production setup
-- [REST API Reference](reference/rest-api.md) — full endpoint documentation
+- [Choose a Model](choose-model.md) — compare the eight assignment models
+- [Configuring Experiments](configuration.md) — annotated config examples
+- [Deployment](deployment.md) — Docker, PostgreSQL, and production setup
+- [REST API Reference](../reference/rest-api.md) — full endpoint documentation

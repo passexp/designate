@@ -10,6 +10,7 @@ on:
       - "CONTRIBUTING.md"
       - "onorm/src/**"
       - "pyproject.toml"
+      - "*/pyproject.toml"
   workflow_dispatch:
 
 permissions:

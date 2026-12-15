@@ -35,7 +35,7 @@ from designate import (
 
 
 def _make_experiment(seed: int = 0) -> Experiment:
-    """Realistic shape: pricing experiment from docs/examples/end-to-end.ipynb.
+    """Realistic shape: pricing experiment from docs/use/examples/end-to-end.ipynb.
 
     3 treatments, 4 mixed-type covariates, ThompsonSampling, in-memory DB +
     storage (the Experiment defaults).

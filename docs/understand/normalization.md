@@ -4,46 +4,26 @@ Designate normalizes covariates with [onorm](../reference/onorm-api.md), an onli
 library whose transforms update one observation at a time in constant memory. Normalization is
 configured as steps of a [feature graph](feature-graph.md) under `features:`, not on the covariates
 themselves. The feature graph page describes the syntax, the validation rules, feature naming and
-the default graph; this page helps you choose steps.
+the default graph; [Choose a Normalization](../use/choose-normalization.md) helps you pick steps.
 
 Nothing is normalized by default. Without a `features` block, numeric covariates reach the model on
 their raw scales.
 
-## Choosing a Step
+## Steps
 
-| Step | Algorithm | Use when |
-|------|-----------|----------|
-| `standard` | Welford's online mean and variance, $z = (x - \mu)/\sigma$ | General-purpose z-scoring of an unbounded numeric |
-| `minmax` | Running minimum and maximum, $z = (x - x_{\min})/(x_{\max} - x_{\min})$ | Bounded variables; outputs lie in [0, 1] |
-| `winsorize` | Clip at running quantiles from a TDigest | Variables with outliers; set `clip_q`, e.g. `[0.01, 0.99]` |
-| `quantile` | Running marginal CDF from a TDigest | Heavy-tailed or skewed variables; uniform or normal marginals |
-| `whiten` | Running mean and covariance, inverse Cholesky with shrinkage | Correlated features that a covariate-dependent model should see as independent |
+Each numeric step is an online algorithm over one or more inputs:
+
+| Step | Algorithm |
+| ------ | ----------- |
+| `standard` | Welford's online mean and variance, $z = (x - \mu)/\sigma$ |
+| `minmax` | Running minimum and maximum, $z = (x - x_{\min})/(x_{\max} - x_{\min})$ |
+| `winsorize` | Clip at running quantiles from a TDigest |
+| `quantile` | Running marginal CDF from a TDigest |
+| `whiten` | Running mean and covariance, inverse Cholesky with shrinkage |
 
 Steps chain within a node, so `[{winsorize: {clip_q: [0.01, 0.99]}}, standard]` clips outliers
-and then z-scores the clipped values. Parameters for every step are listed under
-[Nodes and Steps](feature-graph.md#nodes-and-steps).
-
-Categorical covariates are encoded, not normalized: `onehot` and `ordinal` for closed vocabularies,
-`hash` for open ones. Booleans enter as 0/1 and vectors as given; either can feed a numeric step
-like any other input.
-
-## Normalization and Covariate-Dependent Models
-
-[BWD](models/bwd.md) and [Linear Thompson Sampling](models/linear-thompson-sampling.md) use the
-covariate vector directly. A covariate on a large scale (income in the tens of thousands) dominates
-one on a small scale (a 0–10 severity score), so normalize numeric inputs for these models. A
-`whiten` node over all features also removes the correlation between them.
-
-```yaml
-features:
-  age_z:    {inputs: [age],      steps: [standard]}
-  income_w: {inputs: [income],   steps: [{winsorize: {clip_q: [0.01, 0.99]}}, standard]}
-  sev_mm:   {inputs: [severity], steps: [minmax]}
-output: [age_z, income_w, sev_mm]
-```
-
-The Thompson Sampling, Tsallis-INF, Double Thompson Sampling and Fixed Probability models ignore
-covariates, so normalization does not change their assignments.
+and then z-scores the clipped values. Categorical covariates are encoded, not normalized: `onehot`
+and `ordinal` for closed vocabularies, `hash` for open ones.
 
 ## State
 
@@ -86,5 +66,6 @@ Simulation studies of normalizer behavior live in
 
 ## Further Reading
 
+- [Choose a Normalization](../use/choose-normalization.md) — which steps to use for which covariates
 - [Feature Graphs](feature-graph.md) — building the graph, validation, feature names
 - [onorm API Reference](../reference/onorm-api.md) — every transform, generated from docstrings

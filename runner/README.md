@@ -50,6 +50,6 @@ served at `/openapi.json`.
 ## Documentation
 
 - [REST API reference](https://design-ate.dev/reference/rest-api/) — Request and response bodies, status codes
-- [Deployment guide](https://design-ate.dev/guides/deployment/) — Docker setup and infrastructure
+- [Deployment guide](https://design-ate.dev/use/deployment/) — Docker setup and infrastructure
 - [Config schema reference](https://design-ate.dev/reference/config-schema/) — Covariates, feature graph, models, updates
 - [Environment variables](https://design-ate.dev/reference/environment-variables/) — Runtime configuration and defaults

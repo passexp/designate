@@ -34,7 +34,7 @@ fields are validated, so an unauthenticated request with an invalid body gets
 `401`, not `422`; a body that is not JSON at all is rejected with `422`
 `invalid_request` first.
 `/docs`, `/redoc` and `/openapi.json` never need a key. See
-[API keys](../guides/deployment.md#api-keys).
+[API keys](../use/deployment.md#api-keys).
 
 ## Errors
 
@@ -84,7 +84,7 @@ return:
 | Field | Type | Description |
 |-------|------|-------------|
 | `participant_id` | string | As submitted |
-| `treatment` | string | The stored assignment label: an arm label, `"A,B"` for models that assign pairs (`double_thompson_sampling`), or a JSON batch payload for `bt_set_disagreement` and `pairwise_rank_then_evaluate` (see [BT Set-Disagreement](../guides/models/bt-set-disagreement.md)) |
+| `treatment` | string | The stored assignment label: an arm label, `"A,B"` for models that assign pairs (`double_thompson_sampling`), or a JSON batch payload for `bt_set_disagreement` and `pairwise_rank_then_evaluate` (see [BT Set-Disagreement](../understand/models/bt-set-disagreement.md)) |
 | `model_version` | string or null | The version stored with the participant's assignment (for a participant assigned earlier, the version that assigned them); `null` for a [uniform fallback](#uniform-fallback-assignments) |
 
 Model versions have the form `vYYYYMMDDTHHMMSSffffff` (UTC).
