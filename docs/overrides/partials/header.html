@@ -1,6 +1,8 @@
 {#-
-  Site header: the banner's wordmark with its beta mark, the top-level sections,
-  and search, repository and palette controls. Replaces Material's header and tab bar.
+  Site header: the wordmark with its beta mark, the top-level sections, and
+  search, repository and palette controls. Replaces Material's header and tab bar.
+  The wordmark is the README banner cut for small sizes: the near end of its
+  dot trail condensing into the lettering, in a light and a dark drawing.
   On phones the wordmark is centred above one line of section links.
 -#}
 {% macro section_url(item) -%}
@@ -13,7 +15,9 @@
     </label>
     <div class="dg-brand">
     <a href="{{ nav.homepage.url | url }}" class="dg-wordmark" aria-label="{{ config.site_name }} home (beta)" data-md-component="logo">
-      <span class="dg-wordmark__dots" aria-hidden="true">·:·</span><span class="dg-wordmark__design">design</span><span class="dg-wordmark__ate">ate</span><span class="dg-wordmark__beta" aria-hidden="true">beta</span>
+      <img class="dg-wordmark__art dg-wordmark__art--light" src="{{ 'assets/wordmark-light.svg' | url }}" alt="" width="896" height="168">
+      <img class="dg-wordmark__art dg-wordmark__art--dark" src="{{ 'assets/wordmark-dark.svg' | url }}" alt="" width="896" height="168">
+      <span class="dg-wordmark__beta" aria-hidden="true">beta</span>
     </a>
     </div>
     <ul class="dg-sections">
