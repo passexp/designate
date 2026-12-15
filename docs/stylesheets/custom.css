@@ -190,75 +190,49 @@
   padding: 0.55rem 0.8rem;
 }
 
+/* The brand is the one part of the row that gives way: where Material's menu
+   button joins the section links and the search field, the wordmark shrinks
+   rather than pushing the row past the viewport. */
 .dg-brand {
   display: flex;
   align-items: center;
-  gap: 0.6rem;
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
+/* The wordmark is the README banner cut for small sizes: the near end of its
+   dot trail condensing into the lettering. With its beta mark it is as wide
+   as the home page's rail, which starts under it. */
 .dg-wordmark {
-  display: inline-flex;
-  align-items: baseline;
-  font-family: var(--dg-wordmark-font);
-  font-weight: 700;
-  font-size: 1.4rem;
-  line-height: 1;
-  letter-spacing: -0.015em;
-  color: var(--dg-ink);
-  transition: opacity 0.2s ease-out, transform 0.2s ease-out;
+  display: flex;
+  align-items: flex-start;
+  min-width: 0;
 }
 
-.dg-wordmark:hover,
-.dg-wordmark:focus-visible {
-  color: var(--dg-ink);
+.dg-wordmark__art {
+  display: block;
+  flex: 0 1 12.8rem;
+  min-width: 0;
+  width: 12.8rem;
+  height: auto;
 }
 
-.dg-wordmark__dots {
-  font-size: 0.5em;
-  letter-spacing: 0.12em;
-  margin-right: 0.15em;
-  color: var(--dg-ink-muted);
-  opacity: 0.7;
+[data-md-color-scheme="default"] .dg-wordmark__art--dark,
+[data-md-color-scheme="slate"] .dg-wordmark__art--light {
+  display: none;
 }
 
-.dg-wordmark__ate {
-  color: var(--dg-accent);
-}
-
-/* Home page: the banner carries the wordmark until it scrolls away. */
-.dg-header--wordmark-hidden .dg-wordmark {
-  opacity: 0;
-  visibility: hidden;
-  transform: translateY(0.3rem);
-}
-
-/* The beta mark rides on the wordmark, as on the home banner, so the status
-   shows in exactly one place: here, or on the banner while it is in view. */
+/* The beta mark rides on the wordmark, level with the top of its lettering. */
 .dg-wordmark__beta {
-  align-self: flex-start;
-  margin-left: 0.3em;
+  flex: none;
+  margin: 0.35rem 0 0 0.3rem;
   padding: 0.25em 0.4em 0.2em;
   font-family: var(--dg-heading-font);
   font-weight: 700;
-  font-size: 0.32em;
+  font-size: 0.45rem;
   letter-spacing: 0.1em;
   text-transform: uppercase;
   line-height: 1;
-  border: 1px solid var(--dg-beta-rule);
-  border-radius: 0.2rem;
-  background-color: var(--dg-beta-paper);
-  color: var(--dg-beta-ink);
-}
-
-.dg-beta {
-  font-family: var(--dg-heading-font);
-  font-weight: 700;
-  font-size: 0.6rem;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  line-height: 1;
-  padding: 0.3rem 0.45rem 0.25rem;
   border: 1px solid var(--dg-beta-rule);
   border-radius: 0.2rem;
   background-color: var(--dg-beta-paper);
@@ -387,11 +361,12 @@
       "drawer brand tools"
       "sections sections sections";
     align-items: center;
+    column-gap: 0.4rem;
     padding: 0.2rem 0.2rem 0;
   }
 
   .dg-header__drawer { grid-area: drawer; justify-self: start; }
-  .dg-brand { grid-area: brand; justify-self: center; }
+  .dg-brand { grid-area: brand; justify-self: center; max-width: 100%; padding: 0 0.2rem; }
   .dg-header__tools { grid-area: tools; justify-self: end; margin-left: 0; }
 
   .dg-header .dg-header__repo {
@@ -422,8 +397,13 @@
     flex: none;
   }
 
-  .dg-wordmark {
-    font-size: 1.3rem;
+  .dg-wordmark__art {
+    flex-basis: 9rem;
+    width: 9rem;
+  }
+
+  .dg-wordmark__beta {
+    margin-top: 0.15rem;
   }
 }
 
@@ -724,30 +704,23 @@
   margin: 0 auto;
 }
 
-/* The banner is a wide image whose wordmark fills only its right half:
-   at full page width that wordmark towers over the page. Cap it so the
-   lettering sits close to a large heading. */
-.md-typeset .dg-home__banner {
-  position: relative;
-  max-width: 32rem;
-  margin: 0 0 1rem;
+/* The header's wordmark is the page's visible title; the heading itself is
+   kept for screen readers and the document outline. */
+.md-typeset .dg-home__title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
   padding: 0;
-  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
-/* The SVG's own canvas has blank bands above and below its dots: crop them. */
-.dg-home__banner img {
-  display: block;
-  width: 100%;
-  height: auto;
-  aspect-ratio: 1280 / 280;
-  object-fit: cover;
-}
-
-/* Material's top spacing before the content, removed on the home page so
-   the banner sits just under the header. */
+/* Material's top spacing before the content, replaced on the home page so
+   the rail and the lede start together just under the header. */
 .md-main__inner:has(.dg-home) {
-  margin-top: 1.2rem;
+  margin-top: 1.7rem;
 }
 
 .md-content__inner:has(.dg-home) {
@@ -756,20 +729,6 @@
 
 .md-content__inner:has(.dg-home)::before {
   display: none;
-}
-
-[data-md-color-scheme="default"] .dg-home__banner-dark,
-[data-md-color-scheme="slate"] .dg-home__banner-light {
-  display: none;
-}
-
-/* The beta mark on the banner, set under the end of its wordmark. The
-   wordmark ends 95% of the way across the image and its baseline sits at 63%
-   of the cropped height, so the mark tracks the lettering at every width. */
-.md-typeset .dg-home__beta {
-  position: absolute;
-  right: 4.9%;
-  top: 67%;
 }
 
 .dg-home__body {
