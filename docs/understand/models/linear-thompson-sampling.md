@@ -163,4 +163,4 @@ Linear Thompson Sampling is the right choice when you believe the optimal treatm
   Thompson Sampling's, these probabilities come from `n_mc` Monte Carlo draws, so they are quantized
   to multiples of `1/n_mc`. An arm at zero is never assigned, but small values give large weights —
   check the minimum before inverting. See
-  [Logged assignments and factual propensities](../analysis/data-and-replay.md#logged-assignments-and-factual-propensities).
+  [Logged assignments and factual propensities](../../use/analysis/data-and-replay.md#logged-assignments-and-factual-propensities).

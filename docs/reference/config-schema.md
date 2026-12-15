@@ -12,8 +12,8 @@ Every block rejects keys it does not define, so a misspelled or removed key
 validation. The feature graph and the model hyperparameters are checked when
 the config is loaded, not at the first assignment.
 
-For annotated walkthroughs, see [Configuring Experiments](../guides/configuration.md)
-and [Normalization](../guides/normalization.md).
+For annotated walkthroughs, see [Configuring Experiments](../use/configuration.md)
+and [Normalization](../understand/normalization.md).
 
 ## Overview
 
@@ -322,11 +322,11 @@ the response to be the winning label or `"tie"`. `bt_set_disagreement` and
 `pairwise_rank_then_evaluate` rank the treatment labels as items: each
 participant gets a batch of pairs, and each pair's outcome is an
 independently keyed observation (see
-[BT Set-Disagreement](../guides/models/bt-set-disagreement.md)); they need at
+[BT Set-Disagreement](../understand/models/bt-set-disagreement.md)); they need at
 least three labels, reject an `outcome` block and reserve the covariate name
 `assignment_method`. `pairwise_rank_then_evaluate` also requires
 `updates.final_update_at` to equal its `transition_after_observations`. See
-[Choosing a Model](../guides/models/index.md) for what each model does.
+[Choose a Model](../use/choose-model.md) for what each model does.
 
 ```yaml
 model:

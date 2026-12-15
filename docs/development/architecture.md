@@ -162,6 +162,6 @@ Details are in [Internals](internals.md).
 
 ## Next Steps
 
-- [Choosing a Model](../guides/models/index.md)
+- [Choose a Model](../use/choose-model.md)
 - [Custom Models](custom-models.md)
-- [Deployment](../guides/deployment.md)
+- [Deployment](../use/deployment.md)

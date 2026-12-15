@@ -52,7 +52,7 @@ departures:
   [`ddimmery/balancer-package`](https://github.com/ddimmery/balancer-package) instead pads the tree
   to a power of two by duplicating leaves. With duplicated leaves, a recorded label does not say
   which path the walk took, so a model rebuilt from the assignment history (a full retrain, restart
-  catch-up, or [exact replication](../analysis/data-and-replay.md#exact-replication)) could diverge
+  catch-up, or [exact replication](../../use/analysis/data-and-replay.md#exact-replication)) could diverge
   from the live one. With one leaf per arm, the label identifies every walker it moved (see
   [Stored tree state](#stored-tree-state)).
 
@@ -72,7 +72,7 @@ $\Pr(A_i \mid \mathcal{H}_{i-1}, X_i)$.
 Thompson Sampling and Linear Thompson Sampling log Monte Carlo propensities instead: the
 distribution each treatment was drawn from, estimated once per model version from `n_mc` posterior
 draws and therefore quantized to `1/n_mc`. See
-[Logged assignments and factual propensities](../analysis/data-and-replay.md#logged-assignments-and-factual-propensities).
+[Logged assignments and factual propensities](../../use/analysis/data-and-replay.md#logged-assignments-and-factual-propensities).
 
 ## Configuration
 

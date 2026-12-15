@@ -5,18 +5,7 @@ historical database states using Dolt's `AS OF` syntax. This enables debugging
 and auditing based on the **actual state** of the database at each commit — not
 imputed from participant timestamps.
 
-## Why Time-Travel Matters
-
-Standard analysis tools reconstruct experiment timelines from participant
-timestamps: "these 50 participants were assigned before model version X, these
-30 after." Timestamps alone do not show the exact database state at each
-model boundary — which responses had arrived, which had been used by a version
-(`trained_version`), and what each row held at that moment.
-
-With a `dolt://` database, every new model version is followed by a Dolt commit
-that captures the **exact database state** at that point.
-When you query `participants AS OF <commit>`, you get precisely the rows that
-existed when that commit was created — no interpolation, no guesswork.
+Why this matters is explained under [Time Travel](../../understand/reproducibility.md#time-travel).
 
 ## Setup
 

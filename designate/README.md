@@ -24,6 +24,6 @@ exp.submit_outcome("user-001", 1)
 exp.train()
 ```
 
-Documentation: <https://design-ate.dev/> — [Getting Started](https://design-ate.dev/getting-started/),
+Documentation: <https://design-ate.dev/> — [Getting Started](https://design-ate.dev/use/getting-started/),
 [Config schema](https://design-ate.dev/reference/config-schema/),
 [Custom models](https://design-ate.dev/development/custom-models/).

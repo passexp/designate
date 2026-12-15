@@ -80,7 +80,7 @@ no simulation. Consequently:
   whole version. Raise `n_mc` if rare pairs matter, or update more often.
 
 Check the minimum logged propensity before inverting weights — see
-[Logged assignments and factual propensities](../analysis/data-and-replay.md#logged-assignments-and-factual-propensities).
+[Logged assignments and factual propensities](../../use/analysis/data-and-replay.md#logged-assignments-and-factual-propensities).
 
 DTS ignores covariates.
 
@@ -147,7 +147,7 @@ The seed is set with `model.seed` in a config, or `seed=` in the Python API.
   [Assignments and Responses](#assignments-and-responses).
 - **Inference.** DTS is outcome-adaptive, so naive win rates are biased. The logged pair
   probabilities are the factual propensities and can be used for inverse probability weighting.
-  See [Logged assignments and factual propensities](../analysis/data-and-replay.md#logged-assignments-and-factual-propensities).
+  See [Logged assignments and factual propensities](../../use/analysis/data-and-replay.md#logged-assignments-and-factual-propensities).
 
 ## Differences from Wu & Liu (2016)
 

@@ -68,9 +68,10 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the full setup, testing and pull requ
 
 Full documentation lives at **[design-ate.dev](https://design-ate.dev)**:
 
-- [Get Started](https://design-ate.dev/getting-started/) — From zero to a running experiment
-- [Examples](https://design-ate.dev/examples/) — Runnable notebooks for every experiment type
-- [Guides](https://design-ate.dev/guides/models/) — Assignment models, normalization, configuration, deployment, analysis
+- [Get Started](https://design-ate.dev/use/getting-started/) — From zero to a running experiment
+- [Examples](https://design-ate.dev/use/examples/) — Runnable notebooks for every experiment type
+- [Understand](https://design-ate.dev/understand/) — How Designate works: feature graphs, normalization, assignment models, versioning
+- [Use](https://design-ate.dev/use/getting-started/) — Choosing a model and normalization, configuration, deployment, analysis
 - [Reference](https://design-ate.dev/reference/config-schema/) — Config schema, environment variables, REST API, onorm API
 
 ## License

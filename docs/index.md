@@ -50,9 +50,9 @@ That one call validated the covariates, updated the feature graph's running stat
 
 <div class="dg-list" markdown>
 
-- [__Your first experiment__](getting-started.md)<br>Install and assign your first participants, in Python or over HTTP.
-- [__End-to-end example__](examples/end-to-end.ipynb)<br>A full experiment in one notebook, executed against this release.
-- [__All examples__](examples/index.md)<br>A notebook for each experiment type.
+- [__Your first experiment__](use/getting-started.md)<br>Install and assign your first participants, in Python or over HTTP.
+- [__End-to-end example__](use/examples/end-to-end.ipynb)<br>A full experiment in one notebook, executed against this release.
+- [__All examples__](use/examples/index.md)<br>A notebook for each experiment type.
 
 </div>
 
@@ -64,9 +64,9 @@ That one call validated the covariates, updated the feature graph's running stat
 
 <div class="dg-list" markdown>
 
-- [__Deploy the web service__](guides/deployment.md)<br>Docker Compose, PostgreSQL, readiness checks, automatic model updates.
-- [__Analyze results__](guides/analysis/index.md)<br>Load participant data, replay assignment probabilities, query past states.
-- [__Configure an experiment__](guides/configuration.md)<br>Covariates, feature graphs and the config schema.
+- [__Deploy the web service__](use/deployment.md)<br>Docker Compose, PostgreSQL, readiness checks, automatic model updates.
+- [__Analyze results__](use/analysis/index.md)<br>Load participant data, replay assignment probabilities, query past states.
+- [__Configure an experiment__](use/configuration.md)<br>Covariates, feature graphs and the config schema.
 
 </div>
 
@@ -80,15 +80,15 @@ That one call validated the covariates, updated the feature graph's running stat
 
 | Model | Best for |
 |---|---|
-| [Fixed Probability](guides/models/fixed-probability.md) | Standard A/B tests with straightforward inference. |
-| [Balancing Walk Design](guides/models/bwd.md) | Covariate balance and better precision than pure randomization. |
-| [Thompson Sampling](guides/models/thompson-sampling.md) | Shift assignment toward better-performing arms as outcomes arrive. |
-| [Linear Thompson Sampling](guides/models/linear-thompson-sampling.md) | Personalised treatment from participant covariates. |
-| [Tsallis-INF](guides/models/tsallis-inf.md) | Non-stationary or adversarial environments. |
-| [Double Thompson Sampling](guides/models/double-thompson-sampling.md) | Pairwise preferences between arms. |
-| [BT Set-Disagreement](guides/models/bt-set-disagreement.md) | Ranking many items from batches of pairwise comparisons. |
-| [Pairwise Rank Then Evaluate](guides/models/pairwise-rank-then-evaluate.md) | Adaptive selection of a top set, then a balanced evaluation. |
+| [Fixed Probability](understand/models/fixed-probability.md) | Standard A/B tests with straightforward inference. |
+| [Balancing Walk Design](understand/models/bwd.md) | Covariate balance and better precision than pure randomization. |
+| [Thompson Sampling](understand/models/thompson-sampling.md) | Shift assignment toward better-performing arms as outcomes arrive. |
+| [Linear Thompson Sampling](understand/models/linear-thompson-sampling.md) | Personalised treatment from participant covariates. |
+| [Tsallis-INF](understand/models/tsallis-inf.md) | Non-stationary or adversarial environments. |
+| [Double Thompson Sampling](understand/models/double-thompson-sampling.md) | Pairwise preferences between arms. |
+| [BT Set-Disagreement](understand/models/bt-set-disagreement.md) | Ranking many items from batches of pairwise comparisons. |
+| [Pairwise Rank Then Evaluate](understand/models/pairwise-rank-then-evaluate.md) | Adaptive selection of a top set, then a balanced evaluation. |
 
 </div>
 
-[How to choose a model →](guides/models/index.md){ .dg-more }
+[How to choose a model →](understand/models/index.md){ .dg-more }

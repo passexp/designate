@@ -194,7 +194,7 @@ Because timestamps are integer columns, DoltgreSQL's second-precision
 installs `libpq5`, using psycopg's pure-Python implementation.
 
 The analysis package builds on these methods; see
-[Time-Travel Snapshots](../guides/analysis/time-travel.md).
+[Time-Travel Snapshots](../use/analysis/time-travel.md).
 
 ## Storage
 

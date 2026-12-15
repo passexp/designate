@@ -115,7 +115,7 @@ Give exact origins: scheme and host (and port), no path. Empty entries and
 surrounding whitespace are ignored. Unset, cross-origin requests are not
 allowed. `GET` and `POST` with `Content-Type` and `X-API-Key` headers are
 permitted and `X-Request-ID` is exposed. Do not use `*` for a public deployment
-(see the [deployment guide](../guides/deployment.md)).
+(see the [deployment guide](../use/deployment.md)).
 The variable is read when the application module is imported.
 
 ### `RUNNER_API_KEYS_FILE`
@@ -135,7 +135,7 @@ The file is read at startup and then re-read every
 `SECRETS_RELOAD_INTERVAL` seconds in the background, so keys can be added
 and removed without a restart. A reload that finds the file unreadable or
 invalid keeps the current keys and logs an error. See
-[API keys](../guides/deployment.md#api-keys).
+[API keys](../use/deployment.md#api-keys).
 
 ### `SECRETS_RELOAD_INTERVAL`
 

@@ -58,5 +58,5 @@ selection.
 
 ## See also
 
-- [Ranking with Paired Comparisons](../../examples/pair-batch-ranking.ipynb) — Example notebook: both
+- [Ranking with Paired Comparisons](../../use/examples/pair-batch-ranking.ipynb) — Example notebook: both
   stages on simulated data, with the balanced schedule and an exact replication
