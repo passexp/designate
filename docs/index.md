@@ -8,7 +8,10 @@ hide:
 Designate assigns treatments in online experiments. Covariates are transformed and normalized as participants arrive, assignment adapts as outcomes come in, and every model version is stored so you can reconstruct what happened and when.
 { .dg-lede }
 
-The defaults produce a reasonable design; every layer can be configured when they don't fit.
+Our aim is to make these complicated methodological choices simple, so you get a reasonable design
+without too much work, while still giving you sophisticated options when the defaults don't fit.
+Designate is in beta and aimed at early adopters: [talk to us on Discord](https://discord.gg/jYH2EBMc5U)
+if you want to use it.
 
 === "Python"
 
@@ -39,14 +42,29 @@ The defaults produce a reasonable design; every layer can be configured when the
       -d '{"participant_id": "user-001", "response": 73.5}'
     ```
 
-That one call validated the covariates, updated the feature graph's running statistics, drew a treatment, and persisted the result. There is no separate batch step.
+The API is deliberately simple. For a deep dive into the architecture underneath it, see
+[How Designate Works](understand/index.md).
 { .dg-aside }
 
 <div class="dg-columns" markdown>
 
 <div markdown>
 
-## Learn
+## Understand
+
+<div class="dg-list" markdown>
+
+- [__How Designate works__](understand/index.md)<br>The components, the abstractions, and how a participant flows through them.
+- [__Assignment models__](understand/models/index.md)<br>How each kind of model learns, and what it means for inference.
+- [__Reproducibility__](understand/reproducibility.md)<br>Model versions, logged propensities and exact replay.
+
+</div>
+
+</div>
+
+<div markdown>
+
+## Use
 
 <div class="dg-list" markdown>
 
@@ -58,37 +76,17 @@ That one call validated the covariates, updated the feature graph's running stat
 
 </div>
 
-<div markdown>
+</div>
 
-## Guides
+## What do you want to do?
 
-<div class="dg-list" markdown>
+<div class="dg-list dg-tasks" markdown>
 
+- [__Choose a normalization__](use/choose-normalization.md)<br>Which feature-graph steps suit your covariates.
+- [__Choose a model__](use/choose-model.md)<br>Fixed probabilities, covariate balance, bandits or pairwise ranking.
+- [__Configure an experiment__](use/configuration.md)<br>Covariates, treatments, outcome and update schedule in one YAML file.
 - [__Deploy the web service__](use/deployment.md)<br>Docker Compose, PostgreSQL, readiness checks, automatic model updates.
-- [__Analyze results__](use/analysis/index.md)<br>Load participant data, replay assignment probabilities, query past states.
-- [__Configure an experiment__](use/configuration.md)<br>Covariates, feature graphs and the config schema.
+- [__Analyze the data__](use/analysis/index.md)<br>Load participant data, use logged propensities, replay the design.
+- [__Write a custom model__](development/custom-models.md)<br>Implement the model contract and register it for your configs.
 
 </div>
-
-</div>
-
-</div>
-
-## Assignment models
-
-<div class="dg-models" markdown>
-
-| Model | Best for |
-|---|---|
-| [Fixed Probability](understand/models/fixed-probability.md) | Standard A/B tests with straightforward inference. |
-| [Balancing Walk Design](understand/models/bwd.md) | Covariate balance and better precision than pure randomization. |
-| [Thompson Sampling](understand/models/thompson-sampling.md) | Shift assignment toward better-performing arms as outcomes arrive. |
-| [Linear Thompson Sampling](understand/models/linear-thompson-sampling.md) | Personalised treatment from participant covariates. |
-| [Tsallis-INF](understand/models/tsallis-inf.md) | Non-stationary or adversarial environments. |
-| [Double Thompson Sampling](understand/models/double-thompson-sampling.md) | Pairwise preferences between arms. |
-| [BT Set-Disagreement](understand/models/bt-set-disagreement.md) | Ranking many items from batches of pairwise comparisons. |
-| [Pairwise Rank Then Evaluate](understand/models/pairwise-rank-then-evaluate.md) | Adaptive selection of a top set, then a balanced evaluation. |
-
-</div>
-
-[How to choose a model →](understand/models/index.md){ .dg-more }

@@ -110,6 +110,7 @@ markdown_extensions:
 
 hooks:
   - docs_hooks/notebook_links.py
+  - docs_hooks/package_versions.py
 
 plugins:
   - search

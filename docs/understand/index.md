@@ -8,27 +8,19 @@ pieces fit together. Each section links to a page with more detail.
 ## The Big Picture
 
 ```mermaid
-flowchart LR
+flowchart TB
     client(["Your app or survey"])
     subgraph core["designate-core"]
         direction LR
-        pre["Covariate schema<br/>validate + encode"]
-        fg["Feature graph<br/>(onorm)<br/>transform + learn"]
-        model["Assignment model<br/>choose a treatment"]
-        pre --> fg --> model
+        pre["Covariate schema<br/>validate + encode"] --> fg["Feature graph (onorm)<br/>transform + learn"] --> model["Assignment model<br/>choose a treatment"]
     end
-    db[("Database<br/>participants, versions")]
-    store[("Model storage<br/>one blob per version")]
-    analysis["designate-analysis<br/>load, replicate, replay"]
-
-    client -->|"covariates"| pre
-    model -->|"treatment"| client
-    model --> db
-    client -->|"outcome"| db
-    db -->|"untrained responses"| update["Model update"]
-    update --> store
-    update --> db
-    db --> analysis
+    client -->|covariates| pre
+    model -->|treatment| client
+    client -->|outcome| db
+    model --> db[("Database<br/>participants, versions")]
+    db <-->|untrained responses| update["Model update"]
+    update --> store[("Model storage<br/>one blob per version")]
+    db --> analysis["designate-analysis<br/>load, replicate, replay"]
     store --> analysis
 ```
 
@@ -110,12 +102,10 @@ algorithms. To pick steps, see [Choose a Normalization](../use/choose-normalizat
 
 ```mermaid
 flowchart LR
-    v1["v1 · initial"] --> v2["v2 · incremental"] --> v3["v3 · incremental"] --> v4["v4 · full"]
-    a1(["assignments"]) -.- v1
-    a2(["assignments"]) -.- v2
-    a3(["assignments"]) -.- v3
-    r1["responses used first by v2"] --> v2
-    r2["responses used first by v3"] --> v3
+    v1["v1 · initial<br/>the prior"] --> v2["v2 · incremental"] --> v3["v3 · incremental"] --> v4["v4 · full"]
+    r1(["new responses"]) --> v2
+    r2(["new responses"]) --> v3
+    r3(["all responses"]) --> v4
 ```
 
 Models never change in place. When enough new responses have arrived, an update makes a new
@@ -126,27 +116,26 @@ version that learned from it (`trained_version`), so nothing is counted twice. S
 
 ## Two Ways to Run It
 
+**In Python**, `Experiment()` runs everything in-process. Use it to design and simulate, or to embed
+assignment in your own service. You call `train()` yourself.
+
 ```mermaid
-flowchart TB
-    subgraph py["In Python"]
-        direction LR
-        nb["Notebook or script"] --> exp["Experiment()"]
-        exp --> mem[("In-memory SQLite<br/>+ storage, by default")]
-    end
-    subgraph web["As a web service"]
-        direction LR
-        app["Your app"] -->|HTTP| runner["designate-runner<br/>(FastAPI)"]
-        runner --> pg[("PostgreSQL or<br/>DoltgreSQL")]
-        runner --> files[("Model storage")]
-        pg --> lab["designate-analysis<br/>(JupyterLab)"]
-    end
+flowchart LR
+    nb["Notebook or script"] --> exp["Experiment()"] --> mem[("In-memory SQLite<br/>and storage, by default")]
 ```
 
-- **Python.** `Experiment()` runs everything in-process. Use it to design and simulate, or to embed
-  assignment in your own service. You call `train()` yourself.
-- **Web service.** The runner exposes the same operations over HTTP, persists to PostgreSQL or
-  DoltgreSQL, and updates the model in the background on the schedule in your config. With
-  DoltgreSQL, every model version is also a database commit you can query later.
+**As a web service**, the runner exposes the same operations over HTTP, persists to PostgreSQL or
+DoltgreSQL, and updates the model in the background on the schedule in your config. With
+DoltgreSQL, every model version is also a database commit you can query later.
+
+```mermaid
+flowchart LR
+    app["Your app"] -->|HTTP| runner["designate-runner<br/>(FastAPI)"]
+    runner --> pg[("PostgreSQL or<br/>DoltgreSQL")]
+    runner --> files[("Model storage")]
+    pg --> lab["designate-analysis<br/>(JupyterLab)"]
+    files --> lab
+```
 
 Both use the same services underneath, so an experiment behaves identically in either.
 
