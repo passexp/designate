@@ -8,20 +8,12 @@ pieces fit together. Each section links to a page with more detail.
 ## The Big Picture
 
 ```mermaid
-flowchart TB
-    client(["Your app or survey"])
-    subgraph core["designate-core"]
-        direction LR
-        pre["Covariate schema<br/>validate + encode"] --> fg["Feature graph (onorm)<br/>transform + learn"] --> model["Assignment model<br/>choose a treatment"]
-    end
-    client -->|covariates| pre
-    model -->|treatment| client
-    client -->|outcome| db
-    model --> db[("Database<br/>participants, versions")]
-    db <-->|untrained responses| update["Model update"]
-    update --> store[("Model storage<br/>one blob per version")]
-    db --> analysis["designate-analysis<br/>load, replicate, replay"]
-    store --> analysis
+flowchart LR
+    app(["Your app<br/>or survey"]) <-->|"HTTP"| runner["designate-runner<br/>web service"]
+    runner --> core["designate-core<br/>assignment, models,<br/>versions, storage"]
+    core --> onorm["onorm<br/>online feature<br/>transforms"]
+    core --> rec[("Experiment<br/>record")]
+    rec --> analysis["designate-analysis<br/>audit, replay,<br/>inference"]
 ```
 
 Designate is four Python packages:
@@ -35,51 +27,65 @@ Designate is four Python packages:
 
 ## The Core Abstractions
 
-These are the ideas worth keeping in mind when you reason about an experiment.
-
 | Concept | What it is | More |
 |---------|------------|------|
-| **Experiment** | One config: covariates, features, treatments, outcome, model and update schedule. | [Configure an Experiment](../use/configuration.md) |
-| **Participant** | One unit of assignment, named by your `participant_id`. Assigned once; their treatment can be looked up again. | [REST API](../reference/rest-api.md) |
-| **Covariates** | What you send about a participant. The schema only validates and encodes them; it never learns. | [Feature Graphs](feature-graph.md#covariates) |
-| **Feature graph** | A graph of online transforms that turns covariates into the model's input vector, updating its statistics with every participant. | [Feature Graphs](feature-graph.md), [Normalization](normalization.md) |
-| **Treatments** | The arms you assign: labels, or pairs of labels for pairwise designs. | [Config Schema](../reference/config-schema.md#treatments) |
-| **Assignment model** | The design: maps a feature vector to treatment probabilities and draws a treatment. | [Assignment Models](models/index.md) |
-| **Outcome** | The response you submit later. Adaptive models learn from it. | [Config Schema](../reference/config-schema.md#outcome) |
-| **Model version** | A saved snapshot of the model and feature-graph state. Every assignment records the version that made it. | [Model Versions & Updates](model-versions.md) |
+| **Experiment** | One config: covariates, feature graph, treatments, outcome, assignment model and update schedule, plus the experiment seed. | [Configure an Experiment](../use/configuration.md) |
+| **Participant** | One unit of assignment, identified by a client-supplied `participant_id`. Assigned exactly once. The record holds the covariates, the model input, the treatment, the assignment probabilities, the assigning version and, once submitted, the outcome. | [REST API](../reference/rest-api.md) |
+| **Covariates** | The raw attributes submitted with an assignment request. The covariate schema validates and encodes them and holds no learned state. | [Feature Graphs](feature-graph.md#covariates) |
+| **Feature graph** | A directed acyclic graph of online transforms that turns encoded covariates into the model's input vector. Its state is the running statistics of each transform. | [Feature Graphs](feature-graph.md), [Normalization](normalization.md) |
+| **Treatments** | The arms that can be assigned: labels, or pairs of labels for pairwise designs. | [Config Schema](../reference/config-schema.md#treatments) |
+| **Assignment model** | The design. Maps a feature vector to a probability for each treatment and draws one. Its state is its learned parameters, serialized to JSON. | [Assignment Models](models/index.md) |
+| **Outcome** | The response recorded for a participant after assignment, with a server timestamp. Adaptive models learn from outcomes. | [Config Schema](../reference/config-schema.md#outcome) |
+| **Model version** | An immutable snapshot of the assignment model and feature-graph state. Every assignment records the version that made it; every outcome records the first version that learned from it. | [Model Versions & Updates](model-versions.md) |
 
-## Life of an Assignment
+## Assigning and Learning
+
+Designate runs two loops. Assignment happens live, one participant at a time, against the
+currently active model version. Learning happens separately: outcomes accumulate in the database,
+and an update trains a new version from them, which then replaces the active one.
 
 ```mermaid
-sequenceDiagram
-    autonumber
-    participant C as Client
-    participant S as Designate
-    participant G as Feature graph
-    participant M as Model
-    participant D as Database
-    C->>S: assign(participant, covariates)
-    S->>S: validate + encode against the covariate schema
-    S->>G: encoded covariates
-    G->>G: update running statistics
-    G->>M: feature vector
-    M->>M: compute probabilities, draw a treatment
-    S->>D: covariates, features, treatment, probabilities, version
-    S-->>C: treatment
-    Note over C,D: later
-    C->>S: submit outcome
-    S->>D: response, with server timestamp
+flowchart LR
+    cov(["covariates"]) --> fg["Feature graph"] --> active["Active model<br/>version"] --> trt(["treatment"])
+    trt -. "logged" .-> db
+    out(["outcome"]) --> db[("Database")] --> upd["Model update<br/>(background)"] --> new["New version"]
+    new -->|"becomes active"| active
 ```
 
-Everything in one assignment happens in a single call: there is no separate batch step. The server
-sets every timestamp, so clients cannot back-date a record. The probabilities stored with each
-assignment are exactly the ones the treatment was drawn from, which is what valid inference for
-adaptive designs needs.
+An assignment never reads past participants from the database: everything it needs is in the
+active version and the feature graph. The probabilities logged with each assignment are exactly
+the ones its treatment was drawn from, which is what valid inference for adaptive designs needs.
+
+## How the Model Learns
+
+A **model version** is a snapshot of everything the assignment process has learned: the assignment
+model's parameters and the running statistics of every feature-graph node. Each version is named by
+the server time at which it was recorded, stored as a JSON blob in model storage, and registered by
+a row in the database. Versions are never modified or deleted.
+
+```mermaid
+flowchart LR
+    v1["v1 · initial<br/>the prior"] --> v2["v2 · incremental"] --> v3["v3 · incremental"] --> v4["v4 · full"]
+    r1(["new responses"]) --> v2
+    r2(["new responses"]) --> v3
+    r3(["all responses"]) --> v4
+```
+
+Models never change in place. When the criteria for a new model occurs (either a particular number
+of responses or a fixed amount of time), an update makes a new version and new assignments switch
+to it. An **incremental** update takes an existing model and updates it with the new data points,
+while a **full** retrain discards the existing model and retrains it on all data from scratch. See
+[Model Versions & Updates](model-versions.md).
+
+Two links tie the data to the versions. Each participant records the version that assigned them
+(`model_version`), and each response records the first version that learned from it
+(`trained_version`). An incremental update consumes exactly the responses that no version has
+learned from yet, so nothing is counted twice or skipped.
 
 ## From Covariates to Features
 
-The feature graph is where covariates are cleaned, scaled and combined. Each node takes covariates
-or other nodes as input and applies a chain of steps:
+The feature graph defines a directed acyclic graph defining all feature transformations that should
+be performed. Each node can take raw feature data or the result from an earlier transformation.
 
 ```mermaid
 flowchart LR
@@ -93,26 +99,11 @@ flowchart LR
     x --> out[/"model input"/]
 ```
 
-Every node learns online, from one participant at a time, and keeps only running statistics
-(moments, quantile sketches, a covariance matrix). Its state is saved with each model version.
-[Feature Graphs](feature-graph.md) covers the syntax and [Normalization](normalization.md) the
-algorithms. To pick steps, see [Choose a Normalization](../use/choose-normalization.md).
-
-## How the Model Learns
-
-```mermaid
-flowchart LR
-    v1["v1 · initial<br/>the prior"] --> v2["v2 · incremental"] --> v3["v3 · incremental"] --> v4["v4 · full"]
-    r1(["new responses"]) --> v2
-    r2(["new responses"]) --> v3
-    r3(["all responses"]) --> v4
-```
-
-Models never change in place. When enough new responses have arrived, an update makes a new
-version and assignments switch to it. An **incremental** update adds exactly the responses no
-version has used yet; a **full** retrain rebuilds from all of them. Each response records the first
-version that learned from it (`trained_version`), so nothing is counted twice. See
-[Model Versions & Updates](model-versions.md).
+Every node corresponds to a transformation which is learned online, one participant at a time.
+Transformations keep only running statistics (specific to the transformation). State for each
+transformation is saved as part of the model versioning system. [Feature Graphs](feature-graph.md)
+covers the syntax and [Normalization](normalization.md) the algorithms. To pick steps, see
+[Choose a Normalization](../use/choose-normalization.md).
 
 ## Two Ways to Run It
 
@@ -139,12 +130,21 @@ flowchart LR
 
 Both use the same services underneath, so an experiment behaves identically in either.
 
-## Why You Can Trust the Record
+## Reproducibility
 
-Three records make an experiment reconstructible after the fact: the logged assignment
-probabilities, the stored model versions, and assignment randomness keyed by experiment seed and
-participant. Together they let the analysis package replay an experiment and check that every
-treatment and probability is reproduced exactly. See [Reproducibility](reproducibility.md).
+Every element of an experiment is logged with the time it occurred: each assignment (with its
+covariates, model input, probabilities, treatment and assigning version), each outcome, and each
+model version (with which responses it learned from). The server sets every timestamp, so the log
+records the true order of events and clients cannot back-date anything.
+
+Randomness is part of that record too. Each assignment draws from a random number generator keyed
+by the experiment seed and the participant, so a draw depends only on logged data, never on which
+process served the request or when it restarted.
+
+Together, these make the whole experiment deterministically replayable: re-running the logged
+events in order rebuilds every model version and reproduces every probability and treatment
+exactly. The analysis package uses this to audit an experiment, and replays it under other seeds
+for randomization inference. See [Reproducibility](reproducibility.md).
 
 ## Going Deeper
 
