@@ -131,48 +131,48 @@ class AsyncOrchestrator:
     # ── Public API ─────────────────────────────────────────────────────
 
     async def submit_and_assign(
-        self, participant_id: str, covariates: dict[str, Any]
+        self, participant_id: str, raw_features: dict[str, Any]
     ) -> AssignmentResult:
         """Assign a treatment (in the thread pool) and return it.
 
         Raises:
-            ValueError: If the covariates fail validation.
+            ValueError: If the raw features fail validation.
             RuntimeError: If no model is loaded.
         """
         pending = self._pending.get(participant_id)
         if pending is not None:
             return await asyncio.shield(pending)
-        return await self._assign(participant_id, covariates)
+        return await self._assign(participant_id, raw_features)
 
     def _gate(self) -> contextlib.AbstractAsyncContextManager[Any]:
         """The update lock in response-barrier mode; otherwise no lock."""
         return self._lock if self._barrier else contextlib.nullcontext()
 
-    async def _assign(self, participant_id: str, covariates: dict[str, Any]) -> AssignmentResult:
+    async def _assign(self, participant_id: str, raw_features: dict[str, Any]) -> AssignmentResult:
         loop = asyncio.get_running_loop()
         async with self._gate():
             with self.metrics.time_assignment():
                 result = await loop.run_in_executor(
-                    self._pool, self._assignment.assign, participant_id, covariates
+                    self._pool, self._assignment.assign, participant_id, raw_features
                 )
         self._failed.pop(participant_id, None)
         self.metrics.set_model_version(self.model_version)
         return result
 
-    def submit_in_background(self, participant_id: str, covariates: dict[str, Any]) -> bool:
-        """Validate the covariates and start assigning *participant_id* without waiting.
+    def submit_in_background(self, participant_id: str, raw_features: dict[str, Any]) -> bool:
+        """Validate the raw features and start assigning *participant_id* without waiting.
 
         Returns ``False`` if an assignment for that participant is already
         in flight (no second one is started).
 
         Raises:
-            ValueError: If the covariates fail validation (nothing is started).
+            ValueError: If the raw features fail validation (nothing is started).
         """
         if participant_id in self._pending:
             return False
-        self._assignment.validate(covariates)
+        self._assignment.validate(raw_features)
         self._failed.pop(participant_id, None)
-        task = asyncio.create_task(self._assign(participant_id, covariates))
+        task = asyncio.create_task(self._assign(participant_id, raw_features))
         self._pending[participant_id] = task
 
         def done(t: asyncio.Task[AssignmentResult]) -> None:

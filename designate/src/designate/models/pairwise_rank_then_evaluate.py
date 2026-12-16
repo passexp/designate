@@ -9,7 +9,7 @@ from typing import Any, Self, cast
 import numpy as np
 from pydantic import Field, model_validator
 
-from designate.types import Covariates, DiscreteAssignment, Observation
+from designate.types import DiscreteAssignment, Features, Observation
 
 from .base import EVALUATION_STREAM, FINALIST_STREAM, ModelMetadata
 from .bt_set_disagreement import (
@@ -122,9 +122,9 @@ class PairwiseRankThenEvaluateModel(PairBatchModel):
         if len(outcomes) >= cutoff:
             self._freeze_ranking()
 
-    def compute_treatment_probs(self, processed_covariates: Covariates) -> dict[str, float]:
+    def compute_treatment_probs(self, features: Features) -> dict[str, float]:
         if self.phase == SELECTION:
-            return self.selection.compute_treatment_probs(processed_covariates)
+            return self.selection.compute_treatment_probs(features)
         s = self.params.selected_count
         probabilities = dict.fromkeys(self.pair_ids, 0.0)
         finalists = self.frozen_ranking[:s]
@@ -136,25 +136,23 @@ class PairwiseRankThenEvaluateModel(PairBatchModel):
                 probabilities[_pair_id(finalist, challenger)] = 1 / (s * self.params.batch_size)
         return probabilities
 
-    def assign_treatment(self, covariates: Covariates) -> DiscreteAssignment:
+    def assign_treatment(self, features: Features) -> DiscreteAssignment:
         if self.phase == EVALUATION:
             msg = "Evaluation assignment requires the participant's assignment index"
             raise RuntimeError(msg)
-        self.last_assignment_probs = self.compute_treatment_probs(covariates)
+        self.last_assignment_probs = self.compute_treatment_probs(features)
         return DiscreteAssignment(self._sample_batch(self.selection.probabilities, self._rng))
 
-    def assign_treatment_at(
-        self, covariates: Covariates, assignment_index: int
-    ) -> DiscreteAssignment:
+    def assign_treatment_at(self, features: Features, assignment_index: int) -> DiscreteAssignment:
         if assignment_index < 0:
             msg = f"assignment_index must be non-negative, got {assignment_index}"
             raise ValueError(msg)
         if self.phase == SELECTION:
-            return self.assign_treatment(covariates)
+            return self.assign_treatment(features)
         s = self.params.selected_count
         pair_ids = self._evaluation_pair_ids(assignment_index)
         internal = s * (s - 1) // 2
-        self.last_assignment_probs = self.compute_treatment_probs(covariates)
+        self.last_assignment_probs = self.compute_treatment_probs(features)
         return DiscreteAssignment(
             encode_batch_assignment(
                 BTBatchAssignment(

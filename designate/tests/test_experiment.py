@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import pytest
-from designate.models import CovariateModel
+from designate.models import FeatureModel
 from designate.types import PairAssignment
 
 from designate import (
@@ -16,24 +16,30 @@ from designate import (
     DiscreteTreatments,
     DoubleThompsonSampling,
     Experiment,
-    Feature,
     FixedProbability,
     LinearThompsonSampling,
     Numeric,
+    OpenCategorical,
     ThompsonSampling,
+    Transform,
     TsallisInf,
     Vector,
 )
 
-# ── Covariate constructors ──
+# ── Raw feature constructors ──
 
 
-class TestCovariateConstructors:
+class TestRawFeatureConstructors:
     def test_constructors_are_the_config_schema(self):
-        from designate.config.schema import CategoricalCovariate, NumericCovariate
+        from designate.config.schema import (
+            CategoricalFeature,
+            NumericFeature,
+            OpenCategoricalFeature,
+        )
 
-        assert Numeric is NumericCovariate
-        assert Categorical is CategoricalCovariate
+        assert Numeric is NumericFeature
+        assert Categorical is CategoricalFeature
+        assert OpenCategorical is OpenCategoricalFeature
 
     def test_numeric(self):
         n = Numeric(min=0, max=100, default=5.0)
@@ -42,7 +48,9 @@ class TestCovariateConstructors:
     def test_categorical_values(self):
         c = Categorical(values=("A", "B", "C"))
         assert c.values == ["A", "B", "C"]
-        assert Categorical().values is None
+        with pytest.raises(ValueError, match="values"):
+            Categorical.model_validate({})
+        assert OpenCategorical().encode("c", "Berlin").shape == (1,)
 
     def test_vector(self):
         assert Vector(dim=3).width == 3
@@ -93,7 +101,7 @@ class TestExperimentThompsonSampling:
     def test_minimal_creation(self):
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("A", "B")),
-            covariates={"x": Numeric()},
+            raw_features={"x": Numeric()},
         )
         assert exp.model_version is not None
         assert exp.config.experiment.name == "experiment"
@@ -101,7 +109,7 @@ class TestExperimentThompsonSampling:
     def test_assign_returns_valid_treatment(self):
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("control", "treatment")),
-            covariates={"age": Numeric()},
+            raw_features={"age": Numeric()},
             seed=42,
         )
         result = exp.assign("p1", {"age": 30.0})
@@ -111,7 +119,7 @@ class TestExperimentThompsonSampling:
     def test_get_treatment_after_assign(self):
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("A", "B")),
-            covariates={"x": Numeric()},
+            raw_features={"x": Numeric()},
             seed=42,
         )
         assigned = exp.assign("p1", {"x": 1.0})
@@ -121,7 +129,7 @@ class TestExperimentThompsonSampling:
     def test_get_treatment_unknown_raises(self):
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("A", "B")),
-            covariates={"x": Numeric()},
+            raw_features={"x": Numeric()},
         )
         with pytest.raises(KeyError, match="not been assigned"):
             exp.get_treatment("nonexistent")
@@ -129,7 +137,7 @@ class TestExperimentThompsonSampling:
     def test_submit_outcome(self):
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("A", "B")),
-            covariates={"x": Numeric()},
+            raw_features={"x": Numeric()},
             seed=42,
         )
         exp.assign("p1", {"x": 1.0})
@@ -138,7 +146,7 @@ class TestExperimentThompsonSampling:
     def test_submit_outcome_unknown_raises(self):
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("A", "B")),
-            covariates={"x": Numeric()},
+            raw_features={"x": Numeric()},
         )
         with pytest.raises(KeyError, match="not been assigned"):
             exp.submit_outcome("nonexistent", 1)
@@ -146,7 +154,7 @@ class TestExperimentThompsonSampling:
     def test_train_and_reload(self):
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("A", "B")),
-            covariates={"x": Numeric()},
+            raw_features={"x": Numeric()},
             seed=42,
         )
         # Assign and submit outcomes
@@ -163,7 +171,7 @@ class TestExperimentThompsonSampling:
     def test_multiple_covariates(self):
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("A", "B")),
-            covariates={
+            raw_features={
                 "age": Numeric(min=18, max=80),
                 "income": Numeric(),
                 "group": Categorical(values=("X", "Y")),
@@ -178,7 +186,7 @@ class TestExperimentThompsonSampling:
     def test_custom_name(self):
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("A", "B")),
-            covariates={"x": Numeric()},
+            raw_features={"x": Numeric()},
             name="my-experiment",
         )
         assert exp.config.experiment.name == "my-experiment"
@@ -187,7 +195,7 @@ class TestExperimentThompsonSampling:
         """Any finite number is accepted unless an outcome type is given."""
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("A", "B")),
-            covariates={"x": Numeric()},
+            raw_features={"x": Numeric()},
         )
         assert exp.config.outcome is None
         exp.assign("u1", {"x": 1.0})
@@ -196,7 +204,7 @@ class TestExperimentThompsonSampling:
     def test_binary_outcome_is_enforced(self):
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("A", "B")),
-            covariates={"x": Numeric()},
+            raw_features={"x": Numeric()},
             outcome=BinaryOutcome(),
         )
         exp.assign("u1", {"x": 1.0})
@@ -206,7 +214,7 @@ class TestExperimentThompsonSampling:
     def test_double_thompson_sampling_end_to_end(self):
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("A", "B", "C")),
-            covariates={"x": Numeric()},
+            raw_features={"x": Numeric()},
             model=DoubleThompsonSampling(n_mc=50),
         )
         pair = exp.assign("u1", {"x": 1.0})
@@ -219,7 +227,7 @@ class TestExperimentThompsonSampling:
     def test_continuous_outcome(self):
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("A", "B")),
-            covariates={"x": Numeric()},
+            raw_features={"x": Numeric()},
             outcome=ContinuousOutcome(min=0, max=100),
         )
         assert exp.config.outcome is not None
@@ -230,7 +238,7 @@ class TestExperimentThompsonSampling:
     def test_duplicate_assign_returns_existing(self):
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("A", "B")),
-            covariates={"x": Numeric()},
+            raw_features={"x": Numeric()},
             seed=42,
         )
         first = exp.assign("p1", {"x": 1.0})
@@ -245,7 +253,7 @@ class TestExperimentBWD:
     def test_bwd_assign(self):
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("control", "treatment")),
-            covariates={"age": Numeric(), "income": Numeric()},
+            raw_features={"age": Numeric(), "income": Numeric()},
             model=BWD(),
             seed=42,
         )
@@ -256,20 +264,24 @@ class TestExperimentBWD:
     def test_bwd_dimension_is_the_feature_width(self):
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("A", "B")),
-            covariates={"x": Numeric(), "y": Numeric(), "cat": Categorical(values=("a", "b", "c"))},
+            raw_features={
+                "x": Numeric(),
+                "y": Numeric(),
+                "cat": Categorical(values=("a", "b", "c")),
+            },
             model=BWD(),
         )
         assert "D" not in exp.config.model.hyperparameters
         model = exp._assignment_svc.model
-        assert isinstance(model, CovariateModel)
+        assert isinstance(model, FeatureModel)
         assert model.D == len(exp._assignment_svc.feature_names) == 5
 
     @pytest.mark.parametrize("model", [BWD(), LinearThompsonSampling(n_mc=50)])
     def test_covariate_models_with_categorical_and_boolean(self, model):
-        """Regression: D used to count numeric covariates only, so assign() crashed."""
+        """Regression: D used to count numeric raw features only, so assign() crashed."""
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("A", "B")),
-            covariates={
+            raw_features={
                 "x": Numeric(),
                 "flag": Boolean(),
                 "cat": Categorical(values=("a", "b", "c")),
@@ -286,7 +298,7 @@ class TestExperimentBWD:
     def test_bwd_no_feature_names_in_hyperparams(self):
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("A", "B")),
-            covariates={"age": Numeric(), "income": Numeric()},
+            raw_features={"age": Numeric(), "income": Numeric()},
             model=BWD(),
         )
         assert "feature_names" not in exp.config.model.hyperparameters
@@ -299,7 +311,7 @@ class TestExperimentFixedProbability:
     def test_fixed_equal(self):
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("A", "B")),
-            covariates={"x": Numeric()},
+            raw_features={"x": Numeric()},
             model=FixedProbability(),
         )
         result = exp.assign("p1", {"x": 1.0})
@@ -309,7 +321,7 @@ class TestExperimentFixedProbability:
     def test_fixed_custom_probs(self):
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("A", "B")),
-            covariates={"x": Numeric()},
+            raw_features={"x": Numeric()},
             model=FixedProbability(treatment_probs={"A": 1.0, "B": 0.0}),
         )
         result = exp.assign("p1", {"x": 1.0})
@@ -323,14 +335,14 @@ class TestExperimentFixedProbability:
 class TestConfigGeneration:
     def test_covariates_are_stored_as_given(self):
         covs = {"x": Numeric(min=0, max=100), "cat": Categorical(values=("a", "b"))}
-        exp = Experiment(treatments=DiscreteTreatments(labels=("A", "B")), covariates=covs)
-        assert exp.config.covariates == covs
+        exp = Experiment(treatments=DiscreteTreatments(labels=("A", "B")), raw_features=covs)
+        assert exp.config.raw_features == covs
 
     def test_features_and_output(self):
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("A", "B")),
-            covariates={"x": Numeric(), "y": Numeric(), "flag": Boolean()},
-            features={"xy": Feature(inputs=["x", "y"], steps=["standard"])},
+            raw_features={"x": Numeric(), "y": Numeric(), "flag": Boolean()},
+            transforms={"xy": Transform(inputs=["x", "y"], steps=["standard"])},
             output=["xy", "flag"],
         )
         assert exp.config.output == ["xy", "flag"]
@@ -340,15 +352,15 @@ class TestConfigGeneration:
         with pytest.raises(ValueError, match="cycle"):
             Experiment(
                 treatments=DiscreteTreatments(labels=("A", "B")),
-                covariates={"x": Numeric()},
-                features={"a": Feature(inputs=["b"]), "b": Feature(inputs=["a"])},
+                raw_features={"x": Numeric()},
+                transforms={"a": Transform(inputs=["b"]), "b": Transform(inputs=["a"])},
                 output="a",
             )
 
     def test_seed_goes_to_model_config(self):
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("A", "B")),
-            covariates={"x": Numeric()},
+            raw_features={"x": Numeric()},
             seed=11,
         )
         assert exp.config.model.seed == 11
@@ -357,8 +369,8 @@ class TestConfigGeneration:
         """Regression: Experiment.train() used to reset the feature-graph statistics."""
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("A", "B")),
-            covariates={"x": Numeric()},
-            features={"s": Feature(inputs=["x"], steps=["standard"])},
+            raw_features={"x": Numeric()},
+            transforms={"s": Transform(inputs=["x"], steps=["standard"])},
             output="s",
             seed=0,
         )
@@ -377,7 +389,7 @@ class TestNotebookHelpers:
     def test_repr(self):
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("A", "B")),
-            covariates={"x": Numeric()},
+            raw_features={"x": Numeric()},
             name="demo",
             seed=42,
         )
@@ -391,14 +403,14 @@ class TestNotebookHelpers:
     def test_n_participants_zero(self):
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("A", "B")),
-            covariates={"x": Numeric()},
+            raw_features={"x": Numeric()},
         )
         assert exp.n_participants == 0
 
     def test_n_participants_after_assign(self):
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("A", "B")),
-            covariates={"x": Numeric()},
+            raw_features={"x": Numeric()},
             seed=42,
         )
         exp.assign("p1", {"x": 1.0})
@@ -408,7 +420,7 @@ class TestNotebookHelpers:
     def test_predict_returns_probs(self):
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("A", "B")),
-            covariates={"x": Numeric()},
+            raw_features={"x": Numeric()},
             seed=42,
         )
         probs = exp.predict({"x": 5.0})
@@ -418,7 +430,7 @@ class TestNotebookHelpers:
     def test_predict_does_not_create_participant(self):
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("A", "B")),
-            covariates={"x": Numeric()},
+            raw_features={"x": Numeric()},
             seed=42,
         )
         exp.predict({"x": 5.0})
@@ -427,7 +439,7 @@ class TestNotebookHelpers:
     def test_predict_fixed_probability(self):
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("A", "B")),
-            covariates={"x": Numeric()},
+            raw_features={"x": Numeric()},
             model=FixedProbability(treatment_probs={"A": 0.7, "B": 0.3}),
         )
         probs = exp.predict({"x": 1.0})
@@ -437,7 +449,7 @@ class TestNotebookHelpers:
     def test_predict_bwd(self):
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("A", "B")),
-            covariates={"x": Numeric(), "y": Numeric()},
+            raw_features={"x": Numeric(), "y": Numeric()},
             model=BWD(),
             seed=42,
         )
@@ -453,7 +465,7 @@ class TestAssignmentProbsPersistence:
     def test_assignment_probs_stored_thompson(self):
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("A", "B")),
-            covariates={"x": Numeric()},
+            raw_features={"x": Numeric()},
             seed=42,
         )
         exp.assign("p1", {"x": 1.0})
@@ -467,7 +479,7 @@ class TestAssignmentProbsPersistence:
     def test_assignment_probs_stored_bwd(self):
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("A", "B")),
-            covariates={"x": Numeric(), "y": Numeric()},
+            raw_features={"x": Numeric(), "y": Numeric()},
             model=BWD(),
             seed=42,
         )
@@ -486,7 +498,7 @@ class TestExperimentTsallisInf:
     def test_creation(self):
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("A", "B")),
-            covariates={"x": Numeric()},
+            raw_features={"x": Numeric()},
             model=TsallisInf(),
         )
         assert exp.model_version is not None
@@ -495,7 +507,7 @@ class TestExperimentTsallisInf:
     def test_assign_returns_valid_treatment(self):
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("control", "treatment")),
-            covariates={"age": Numeric()},
+            raw_features={"age": Numeric()},
             model=TsallisInf(),
             seed=42,
         )
@@ -506,7 +518,7 @@ class TestExperimentTsallisInf:
     def test_submit_outcome_and_train(self):
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("A", "B")),
-            covariates={"x": Numeric()},
+            raw_features={"x": Numeric()},
             model=TsallisInf(),
             seed=42,
         )
@@ -523,7 +535,7 @@ class TestExperimentTsallisInf:
     def test_predict_returns_probs(self):
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("A", "B")),
-            covariates={"x": Numeric()},
+            raw_features={"x": Numeric()},
             model=TsallisInf(),
             seed=42,
         )
@@ -534,7 +546,7 @@ class TestExperimentTsallisInf:
     def test_custom_outcome_mode(self):
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("A", "B")),
-            covariates={"x": Numeric()},
+            raw_features={"x": Numeric()},
             model=TsallisInf(outcome_mode="loss", outcome_min=0.0, outcome_max=10.0),
             seed=42,
         )
@@ -546,7 +558,7 @@ class TestExperimentTsallisInf:
 def test_experiment_without_covariates():
     """Regression: an empty covariate schema crashed at the first assignment."""
     exp = Experiment(
-        treatments=DiscreteTreatments(labels=["a", "b"]), covariates={}, model=ThompsonSampling()
+        treatments=DiscreteTreatments(labels=["a", "b"]), raw_features={}, model=ThompsonSampling()
     )
     assert exp.assign("u1", {}).to_label() in {"a", "b"}
     exp.submit_outcome("u1", 1)

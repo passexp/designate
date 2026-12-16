@@ -11,11 +11,11 @@ from designate.config.schema import (
     DiscreteTreatments,
     ExperimentConfig,
     ExperimentMetadata,
-    FeatureConfig,
     ModelConfig,
-    NumericCovariate,
+    NumericFeature,
     OutcomeConfig,
     OutcomeType,
+    TransformConfig,
     UpdatesConfig,
 )
 from designate.db.base import Predicate, VersionKind
@@ -41,7 +41,7 @@ from designate.types import DiscreteAssignment
 def _config(model_type: str = ModelType.FIXED_PROBABILITY, **model: Any) -> ExperimentConfig:
     return ExperimentConfig(
         experiment=ExperimentMetadata(name="test-experiment"),
-        covariates={"age": NumericCovariate()},
+        raw_features={"age": NumericFeature()},
         treatments=DiscreteTreatments(labels=["A", "B"]),
         model=ModelConfig(type=model_type, **model),
         updates=UpdatesConfig(incremental_every=3, retrain_every=10),
@@ -397,7 +397,7 @@ class TestExperimentSeed:
         assert _latest_model(db, storage).seed == seed
 
     def test_assignment_is_reproducible_from_version_and_participant(self, db, storage):
-        """The stored version, processed covariates and participant id determine
+        """The stored version, output features and participant id determine
         the logged treatment and probabilities (no dependence on process history)."""
         config = _config(ModelType.THOMPSON_SAMPLING)
         _seed_model(config, db, storage)
@@ -457,11 +457,11 @@ def norm_config() -> ExperimentConfig:
     """Standardize age and income together; income is optional with a default."""
     return ExperimentConfig(
         experiment=ExperimentMetadata(name="norm-experiment"),
-        covariates={
-            "age": NumericCovariate(),
-            "income": NumericCovariate(default=50_000.0),
+        raw_features={
+            "age": NumericFeature(),
+            "income": NumericFeature(default=50_000.0),
         },
-        features={"x": FeatureConfig(inputs=["age", "income"], steps=["standard"])},
+        transforms={"x": TransformConfig(inputs=["age", "income"], steps=["standard"])},
         output="x",
         treatments=DiscreteTreatments(labels=["A", "B"]),
         model=ModelConfig(type=ModelType.FIXED_PROBABILITY),
@@ -545,7 +545,7 @@ class TestAssignmentServicePreprocessing:
         _seed_model(norm_config, db, storage)
         svc = AssignmentService(norm_config, db, storage)
         svc.load_model()
-        with pytest.raises(ValueError, match="Missing required covariate: age"):
+        with pytest.raises(ValueError, match="Missing required raw feature: age"):
             svc.assign("p1", {"income": 1.0})
         assert db.get_participant("p1", ["treatment"]) is None
 

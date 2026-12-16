@@ -2,11 +2,13 @@
 
 An experiment config has three layers:
 
-* ``covariates`` — the *input schema*: each covariate's kind, validation and
-  default.  Nothing here transforms values.
-* ``features`` / ``output`` — the *feature graph*: a DAG of named nodes, each
-  concatenating its inputs (covariates or other nodes) and applying a list of
-  steps.  ``output`` names the node(s) whose values form the model input.
+* ``raw_features`` — the *input schema*: each raw feature's kind, validation
+  and default.  Nothing here transforms values; it only encodes each raw
+  feature into an input feature.
+* ``transforms`` / ``output`` — the *feature graph*: a DAG of named transform
+  nodes, each concatenating its inputs (raw features or other transforms) and
+  applying a list of steps.  ``output`` names the feature(s) that form the
+  output features passed to the assignment model.
 * ``treatments``, ``model``, ``outcome``, ``updates`` — what is assigned
   and how the model learns.
 """
@@ -25,13 +27,14 @@ from designate._hashing import stable_id
 # ── Enums ─────────────────────────────────────────────────────────────
 
 
-class CovariateType(StrEnum):
-    """Kind of a covariate."""
+class FeatureType(StrEnum):
+    """Kind of a raw feature."""
 
     NUMERIC = "numeric"
     INTEGER = "integer"
     BOOLEAN = "boolean"
     CATEGORICAL = "categorical"
+    OPEN_CATEGORICAL = "open_categorical"
     VECTOR = "vector"
 
 
@@ -59,7 +62,7 @@ class UpdateMode(StrEnum):
 
 
 class Step(StrEnum):
-    """Names of the transformation steps available in feature nodes."""
+    """Names of the transformation steps available in transform nodes."""
 
     STANDARD = "standard"
     MINMAX = "minmax"
@@ -71,13 +74,13 @@ class Step(StrEnum):
     HASH = "hash"
 
 
-# ── Covariates (input schema) ─────────────────────────────────────────
+# ── Raw features (input schema) ──────────────────────────────────────────
 
 
-class _Covariate(BaseModel):
-    """Fields shared by every covariate kind.
+class _RawFeature(BaseModel):
+    """Fields shared by every raw feature kind.
 
-    A covariate with a ``default`` is optional: the default is used when a
+    A raw feature with a ``default`` is optional: the default is used when a
     participant omits it.  Without a default it is required.
     """
 
@@ -87,7 +90,7 @@ class _Covariate(BaseModel):
 
     @property
     def width(self) -> int:
-        """Number of floats this covariate contributes to the feature graph."""
+        """Number of floats this raw feature contributes to the feature graph."""
         return 1
 
     def resolve(self, name: str, value: Any) -> Any:
@@ -95,17 +98,17 @@ class _Covariate(BaseModel):
         if value is None:
             default = getattr(self, "default", None)
             if default is None:
-                msg = f"Missing required covariate: {name}"
+                msg = f"Missing required raw feature: {name}"
                 raise ValueError(msg)
             return default
         return value
 
     def encode(self, name: str, value: Any) -> np.ndarray:
-        """Validate a raw value and encode it as a float vector of length ``width``."""
+        """Validate a raw value and encode it as an input feature of length ``width``."""
         raise NotImplementedError
 
 
-class _Bounded(_Covariate):
+class _Bounded(_RawFeature):
     min: float | None = None
     max: float | None = None
 
@@ -118,21 +121,21 @@ class _Bounded(_Covariate):
 
     def _check(self, name: str, value: float) -> float:
         if not np.isfinite(value):
-            msg = f"Covariate {name!r} value {value} is not finite"
+            msg = f"Raw feature {name!r} value {value} is not finite"
             raise ValueError(msg)
         if self.min is not None and value < self.min:
-            msg = f"Covariate {name!r} value {value} is below minimum {self.min}"
+            msg = f"Raw feature {name!r} value {value} is below minimum {self.min}"
             raise ValueError(msg)
         if self.max is not None and value > self.max:
-            msg = f"Covariate {name!r} value {value} is above maximum {self.max}"
+            msg = f"Raw feature {name!r} value {value} is above maximum {self.max}"
             raise ValueError(msg)
         return value
 
 
-class NumericCovariate(_Bounded):
-    """A real-valued covariate with optional bounds."""
+class NumericFeature(_Bounded):
+    """A real-valued raw feature with optional bounds."""
 
-    type: Literal[CovariateType.NUMERIC] = CovariateType.NUMERIC
+    type: Literal[FeatureType.NUMERIC] = FeatureType.NUMERIC
     default: float | None = None
 
     def encode(self, name: str, value: Any) -> np.ndarray:
@@ -140,15 +143,15 @@ class NumericCovariate(_Bounded):
         try:
             v = float(value)
         except (TypeError, ValueError) as exc:
-            msg = f"Cannot convert covariate {name!r} value {value!r} to float"
+            msg = f"Cannot convert raw feature {name!r} value {value!r} to float"
             raise ValueError(msg) from exc
         return np.array([self._check(name, v)])
 
 
-class IntegerCovariate(_Bounded):
-    """An integer-valued covariate with optional bounds."""
+class IntegerFeature(_Bounded):
+    """An integer-valued raw feature with optional bounds."""
 
-    type: Literal[CovariateType.INTEGER] = CovariateType.INTEGER
+    type: Literal[FeatureType.INTEGER] = FeatureType.INTEGER
     default: int | None = None
 
     def encode(self, name: str, value: Any) -> np.ndarray:
@@ -156,73 +159,85 @@ class IntegerCovariate(_Bounded):
         try:
             v = float(value)
         except (TypeError, ValueError) as exc:
-            msg = f"Cannot convert covariate {name!r} value {value!r} to a number"
+            msg = f"Cannot convert raw feature {name!r} value {value!r} to a number"
             raise ValueError(msg) from exc
         if not v.is_integer():
-            msg = f"Covariate {name!r} value {value!r} is not an integer"
+            msg = f"Raw feature {name!r} value {value!r} is not an integer"
             raise ValueError(msg)
         return np.array([self._check(name, v)])
 
 
-class BooleanCovariate(_Covariate):
-    """A true/false covariate, encoded as 0/1."""
+class BooleanFeature(_RawFeature):
+    """A true/false raw feature, encoded as 0/1."""
 
-    type: Literal[CovariateType.BOOLEAN] = CovariateType.BOOLEAN
+    type: Literal[FeatureType.BOOLEAN] = FeatureType.BOOLEAN
     default: bool | None = None
 
     def encode(self, name: str, value: Any) -> np.ndarray:
         value = self.resolve(name, value)
         if not isinstance(value, bool | int | float) or value not in (0, 1):
-            msg = f"Covariate {name!r} value {value!r} is not a boolean"
+            msg = f"Raw feature {name!r} value {value!r} is not a boolean"
             raise ValueError(msg)
         return np.array([float(value)])
 
 
-class CategoricalCovariate(_Covariate):
-    """A categorical covariate.
+class CategoricalFeature(_RawFeature):
+    """A categorical raw feature whose values are known in advance.
 
-    With ``values`` the category set is closed and each value is encoded as
-    its index (feed it to an ``onehot`` or ``ordinal`` step).  Without
-    ``values`` the vocabulary is open and each value is encoded as a stable
-    hash id (feed it to a ``hash`` step).
+    Each value is encoded as its index in ``values``; feed it to an
+    ``onehot``, ``ordinal`` or ``hash`` step.  For a vocabulary that is not
+    known in advance, use :class:`OpenCategoricalFeature`.
     """
 
-    type: Literal[CovariateType.CATEGORICAL] = CovariateType.CATEGORICAL
-    values: list[str] | None = Field(default=None, min_length=1)
+    type: Literal[FeatureType.CATEGORICAL] = FeatureType.CATEGORICAL
+    values: list[str] = Field(min_length=1)
     default: str | None = None
 
     @model_validator(mode="after")
-    def _check_values(self) -> CategoricalCovariate:
-        if self.values is not None and len(set(self.values)) != len(self.values):
+    def _check_values(self) -> CategoricalFeature:
+        if len(set(self.values)) != len(self.values):
             msg = f"Categorical values must be unique, got {self.values}"
             raise ValueError(msg)
-        if self.default is not None and self.values is not None and self.default not in self.values:
+        if self.default is not None and self.default not in self.values:
             msg = f"default {self.default!r} is not one of {self.values}"
             raise ValueError(msg)
         return self
 
     def encode(self, name: str, value: Any) -> np.ndarray:
         value = str(self.resolve(name, value))
-        if self.values is None:
-            return np.array([float(stable_id(value))])
         try:
             return np.array([float(self.values.index(value))])
         except ValueError:
             msg = (
-                f"Invalid value {value!r} for categorical covariate {name!r}; allowed {self.values}"
+                f"Invalid value {value!r} for categorical raw feature {name!r}; "
+                f"allowed {self.values}"
             )
             raise ValueError(msg) from None
 
 
-class VectorCovariate(_Covariate):
+class OpenCategoricalFeature(_RawFeature):
+    """A categorical raw feature with an open vocabulary.
+
+    Any string is accepted and encoded as a stable hash id, so the only step
+    that can encode it is ``hash``.
+    """
+
+    type: Literal[FeatureType.OPEN_CATEGORICAL] = FeatureType.OPEN_CATEGORICAL
+    default: str | None = None
+
+    def encode(self, name: str, value: Any) -> np.ndarray:
+        return np.array([float(stable_id(str(self.resolve(name, value))))])
+
+
+class VectorFeature(_RawFeature):
     """A fixed-length real vector supplied by the client (e.g. an embedding)."""
 
-    type: Literal[CovariateType.VECTOR] = CovariateType.VECTOR
+    type: Literal[FeatureType.VECTOR] = FeatureType.VECTOR
     dim: int = Field(ge=1)
     default: list[float] | None = None
 
     @model_validator(mode="after")
-    def _check_default(self) -> VectorCovariate:
+    def _check_default(self) -> VectorFeature:
         if self.default is not None and len(self.default) != self.dim:
             msg = f"default has length {len(self.default)}, expected dim={self.dim}"
             raise ValueError(msg)
@@ -237,19 +252,24 @@ class VectorCovariate(_Covariate):
         try:
             v = np.asarray(value, dtype=np.float64)
         except (TypeError, ValueError) as exc:
-            msg = f"Covariate {name!r} must be a list of {self.dim} numbers"
+            msg = f"Raw feature {name!r} must be a list of {self.dim} numbers"
             raise ValueError(msg) from exc
         if v.shape != (self.dim,):
-            msg = f"Covariate {name!r} must have length {self.dim}, got shape {v.shape}"
+            msg = f"Raw feature {name!r} must have length {self.dim}, got shape {v.shape}"
             raise ValueError(msg)
         if not np.all(np.isfinite(v)):
-            msg = f"Covariate {name!r} contains non-finite values"
+            msg = f"Raw feature {name!r} contains non-finite values"
             raise ValueError(msg)
         return v
 
 
-CovariateConfig = Annotated[
-    NumericCovariate | IntegerCovariate | BooleanCovariate | CategoricalCovariate | VectorCovariate,
+RawFeatureConfig = Annotated[
+    NumericFeature
+    | IntegerFeature
+    | BooleanFeature
+    | CategoricalFeature
+    | OpenCategoricalFeature
+    | VectorFeature,
     Field(discriminator="type"),
 ]
 
@@ -257,10 +277,10 @@ CovariateConfig = Annotated[
 # ── Feature graph ─────────────────────────────────────────────────────
 
 
-class FeatureConfig(BaseModel):
-    """One node of the feature graph.
+class TransformConfig(BaseModel):
+    """One transform node of the feature graph.
 
-    The node concatenates ``inputs`` (covariate or node names, in order) and
+    The node concatenates ``inputs`` (raw feature or transform names, in order) and
     applies ``steps`` in sequence.  A step is a name (``"standard"``) or a
     one-key mapping from name to parameters
     (``{"winsorize": {"clip_q": [0.01, 0.99]}}``).
@@ -272,7 +292,7 @@ class FeatureConfig(BaseModel):
     steps: list[Step | dict[Step, dict[str, Any]]] = Field(default_factory=list)
 
     @model_validator(mode="after")
-    def _check_steps(self) -> FeatureConfig:
+    def _check_steps(self) -> TransformConfig:
         for step in self.steps:
             if isinstance(step, dict) and len(step) != 1:
                 msg = f"A step mapping must have exactly one key, got {sorted(step)}"
@@ -420,7 +440,7 @@ class ModelConfig(BaseModel):
         if derived:
             msg = (
                 f"hyperparameters {sorted(derived)} are derived from the experiment config "
-                "(treatments, covariates, model.seed); remove them"
+                "(treatments, raw features, model.seed); remove them"
             )
             raise ValueError(msg)
         cls.Params.model_validate(self.hyperparameters)
@@ -487,8 +507,8 @@ class ExperimentConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     experiment: ExperimentMetadata
-    covariates: dict[str, CovariateConfig]
-    features: dict[str, FeatureConfig] = Field(default_factory=dict)
+    raw_features: dict[str, RawFeatureConfig]
+    transforms: dict[str, TransformConfig] = Field(default_factory=dict)
     output: str | list[str] | None = None
     treatments: TreatmentConfig
     outcome: OutcomeConfig | None = None
@@ -504,11 +524,11 @@ class ExperimentConfig(BaseModel):
                 "by any model; use structure: discrete"
             )
             raise ValueError(msg)
-        if self.output is None and self.features:
-            msg = "`output` must name the feature node(s) that form the model input"
+        if self.output is None and self.transforms:
+            msg = "`output` must name the feature(s) that form the output features"
             raise ValueError(msg)
-        if self.output is not None and not self.features:
-            msg = "`output` requires a `features` block; remove it to use the default graph"
+        if self.output is not None and not self.transforms:
+            msg = "`output` requires a `transforms` block; remove it to use the default graph"
             raise ValueError(msg)
         from designate.models import ObservationStreamModel, build_model
         from designate.preprocessing import build_graph
@@ -536,10 +556,10 @@ class ExperimentConfig(BaseModel):
         from designate.models.base import ASSIGNMENT_METHOD_KEY
 
         accepts_fallback = type(model).uniform_fallback is not BaseModel.uniform_fallback
-        if accepts_fallback and ASSIGNMENT_METHOD_KEY in self.covariates:
+        if accepts_fallback and ASSIGNMENT_METHOD_KEY in self.raw_features:
             msg = (
                 f"model {self.model.type!r} accepts client-drawn fallback assignments, which "
-                f"are marked in raw_data as {ASSIGNMENT_METHOD_KEY!r}; rename that covariate"
+                f"are marked in raw_data as {ASSIGNMENT_METHOD_KEY!r}; rename that raw feature"
             )
             raise ValueError(msg)
 

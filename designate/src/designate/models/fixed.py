@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import cast
 
-from designate.types import Covariates
+from designate.types import Features
 
 from .base import ModelParams, StaticModel, validate_probabilities
 
@@ -42,5 +42,5 @@ class FixedProbabilityModel(StaticModel):
         validate_probabilities(probs)
         self.treatment_probs = {t: float(probs[t]) for t in self.treatment_labels}
 
-    def compute_treatment_probs(self, processed_covariates: Covariates) -> dict[str, float]:
+    def compute_treatment_probs(self, features: Features) -> dict[str, float]:
         return dict(self.treatment_probs)

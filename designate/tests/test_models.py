@@ -50,7 +50,7 @@ def _obs(
     p: float | None = None,
 ) -> Observation:
     return Observation(
-        covariates=X0 if x is None else np.asarray(x, float),
+        features=X0 if x is None else np.asarray(x, float),
         treatment=treatment,
         response=response,
         propensity=p,
@@ -84,7 +84,7 @@ class TestRegistry:
             def _reset(self):
                 pass
 
-            def compute_treatment_probs(self, processed_covariates):
+            def compute_treatment_probs(self, features):
                 return {t: 1.0 / len(self.treatment_labels) for t in self.treatment_labels}
 
         register_model("constant_test", ConstantModel)
@@ -167,7 +167,7 @@ class TestBaseContract:
 
     @pytest.mark.parametrize(("cls", "kwargs"), MODELS, ids=IDS)
     def test_keyed_assignment_is_independent_of_history(self, cls, kwargs):
-        """Same state, covariates and key → same assignment and probabilities,
+        """Same state, output features and key → same assignment and probabilities,
         whatever was assigned before and across a save/load."""
         x = np.ones(kwargs.get("D", 0))
         a = cls(["A", "B", "C"], seed=5, **kwargs)
@@ -229,7 +229,7 @@ class TestBaseContract:
             def _reset(self):
                 pass
 
-            def compute_treatment_probs(self, processed_covariates):
+            def compute_treatment_probs(self, features):
                 return {}
 
         with pytest.raises(TypeError, match="abstract"):
@@ -732,7 +732,7 @@ class TestBWDCovariateBalance:
                 )
 
     def test_zero_covariates_no_error(self):
-        """Zero-valued covariates do not cause errors."""
+        """Zero-valued output features do not cause errors."""
         m = BWDModel(treatment_labels=["A", "B"], D=2, seed=42)
         for _ in range(20):
             assert _label(m.assign_treatment(np.array([0.0, 0.0]))) in ("A", "B")

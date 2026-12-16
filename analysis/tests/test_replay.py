@@ -13,12 +13,12 @@ import pytest
 from analysis.data import ParticipantData, load_participants
 from analysis.replay import Schedule, replay, replicate, simulate
 from designate.config.schema import (
-    CategoricalCovariate,
+    CategoricalFeature,
     DiscreteTreatments,
     ExperimentConfig,
     ExperimentMetadata,
     ModelConfig,
-    NumericCovariate,
+    NumericFeature,
     UpdatesConfig,
 )
 from designate.db.base import VersionKind
@@ -49,9 +49,9 @@ from designate.types import PairAssignment
 def _config(model_type: str, labels=("A", "B", "C"), **hyperparameters: Any) -> ExperimentConfig:
     return ExperimentConfig(
         experiment=ExperimentMetadata(name=f"{model_type}-replay"),
-        covariates={
-            "x": NumericCovariate(),
-            "c": CategoricalCovariate(values=["u", "v"]),
+        raw_features={
+            "x": NumericFeature(),
+            "c": CategoricalFeature(values=["u", "v"]),
         },
         treatments=DiscreteTreatments(labels=list(labels)),
         model=ModelConfig(type=model_type, hyperparameters=hyperparameters),
@@ -180,7 +180,7 @@ def test_sharp_null_replay_rejects_pairwise_responses():
 def test_replay_pairwise_model_uses_pair_labels():
     """DTS without responses: nothing to learn, so the null replay is defined."""
     config = CONFIGS["dts"]
-    data = ParticipantData.from_covariates([{"x": float(i), "c": "u"} for i in range(5)])
+    data = ParticipantData.from_raw_features([{"x": float(i), "c": "u"} for i in range(5)])
     result = replay(config, data, Schedule.from_updates(config, data), n_replications=3)
     assert result.treatment_labels == ["A,B", "A,C", "B,C"]
     np.testing.assert_allclose(result.marginal_probs.sum(axis=1), 1.0)
@@ -238,7 +238,7 @@ def test_schedule_from_updates_is_the_barrier_schedule(name, updates):
 class TestSyntheticData:
     def test_schedule_from_updates_follows_the_thresholds(self):
         config = CONFIGS["thompson"]  # incremental_every=5, retrain_every=40
-        data = ParticipantData.from_covariates([{"x": 0.0, "c": "u"}] * 50, responses=[1.0] * 50)
+        data = ParticipantData.from_raw_features([{"x": 0.0, "c": "u"}] * 50, responses=[1.0] * 50)
         schedule = Schedule.from_updates(config, data)
         kinds = schedule.kinds
         assert kinds[0] is VersionKind.INITIAL
@@ -253,7 +253,7 @@ class TestSyntheticData:
                 "updates": UpdatesConfig(incremental_every=5, retrain_every=40, final_update_at=12)
             }
         )
-        data = ParticipantData.from_covariates([{"x": 0.0, "c": "u"}] * 50, responses=[1.0] * 50)
+        data = ParticipantData.from_raw_features([{"x": 0.0, "c": "u"}] * 50, responses=[1.0] * 50)
         schedule = Schedule.from_updates(config, data)
         # incremental at 5 and 10, the final update at 12, then none
         assert schedule.kinds == [VersionKind.INITIAL] + [VersionKind.INCREMENTAL] * 3
@@ -262,14 +262,14 @@ class TestSyntheticData:
 
     def test_static_model_never_updates(self):
         config = CONFIGS["fixed"]
-        data = ParticipantData.from_covariates([{"x": 0.0, "c": "u"}] * 20, responses=[1.0] * 20)
+        data = ParticipantData.from_raw_features([{"x": 0.0, "c": "u"}] * 20, responses=[1.0] * 20)
         assert Schedule.from_updates(config, data).kinds == [VersionKind.INITIAL]
 
     def test_thompson_learns_from_the_logged_responses(self):
         config = _config(ModelType.THOMPSON_SAMPLING, labels=("A", "B"))
-        covariates = [{"x": 0.0, "c": "u"}] * 60
-        with_responses = ParticipantData.from_covariates(covariates, responses=[1.0] * 60)
-        without = ParticipantData.from_covariates(covariates)
+        raw_features = [{"x": 0.0, "c": "u"}] * 60
+        with_responses = ParticipantData.from_raw_features(raw_features, responses=[1.0] * 60)
+        without = ParticipantData.from_raw_features(raw_features)
         a = simulate(config, with_responses, Schedule.from_updates(config, with_responses), seed=0)
         b = simulate(config, without, Schedule.from_updates(config, without), seed=0)
         np.testing.assert_array_equal(a.probs[:5], b.probs[:5])  # same prior, same keys
@@ -277,7 +277,7 @@ class TestSyntheticData:
 
     def test_bwd_runs(self):
         config = CONFIGS["bwd"]
-        data = ParticipantData.from_covariates([{"x": float(i), "c": "v"} for i in range(10)])
+        data = ParticipantData.from_raw_features([{"x": float(i), "c": "v"} for i in range(10)])
         result = simulate(config, data, Schedule.from_updates(config, data), seed=0)
         assert set(result.assignments) <= {"A", "B", "C"}
 
@@ -290,7 +290,7 @@ def test_parallel_replay_registers_custom_models_in_spawned_workers(monkeypatch,
     name = "spawn_notebook_ts" if local_class else "spawn_importable_ts"
     register_model(name, NotebookThompson if local_class else ThompsonSamplingModel)
     config = _config(name, labels=("A", "B"))
-    data = ParticipantData.from_covariates(
+    data = ParticipantData.from_raw_features(
         [{"x": float(i), "c": "u"} for i in range(12)], responses=[1.0, 0.0] * 6
     )
     schedule = Schedule.from_updates(config, data)
@@ -308,10 +308,10 @@ def test_parallel_replay_registers_custom_models_in_spawned_workers(monkeypatch,
 # ── Observation-stream (pair-batch) models ──
 
 
-def _pair_config(model_type: str, covariates: dict | None = None, **hyperparameters: Any):
+def _pair_config(model_type: str, raw_features: dict | None = None, **hyperparameters: Any):
     return ExperimentConfig(
         experiment=ExperimentMetadata(name=f"{model_type}-replay"),
-        covariates=covariates or {},
+        raw_features=raw_features or {},
         treatments=DiscreteTreatments(labels=["R1", "R2", "R3", "R4", "R5"]),
         model=ModelConfig(
             type=model_type,
@@ -329,7 +329,7 @@ def _pair_config(model_type: str, covariates: dict | None = None, **hyperparamet
 
 PAIR_CONFIGS = {
     "bt": _pair_config(ModelType.BT_SET_DISAGREEMENT),
-    "bt_covariates": _pair_config(ModelType.BT_SET_DISAGREEMENT, {"x": NumericCovariate()}),
+    "bt_covariates": _pair_config(ModelType.BT_SET_DISAGREEMENT, {"x": NumericFeature()}),
     "staged": _pair_config(
         ModelType.PAIRWISE_RANK_THEN_EVALUATE,
         transition_after_observations=20,
@@ -369,8 +369,8 @@ def _run_pair_production(config: ExperimentConfig, n: int = 30):
             pairs = decode_batch_assignment(_uniform_fallback()).pair_ids
             svc.register_uniform_fallback(pid, _uniform_fallback())
         else:
-            covariates = {"x": float(rng.normal())} if config.covariates else {}
-            pairs = decode_batch_assignment(svc.assign(pid, covariates).to_label()).pair_ids
+            raw_features = {"x": float(rng.normal())} if config.raw_features else {}
+            pairs = decode_batch_assignment(svc.assign(pid, raw_features).to_label()).pair_ids
         answered = 0 if i == 5 else int(rng.integers(1, 4))  # some leave partway
         if answered:
             outcomes = [(pair, int(rng.random() < 0.6)) for pair in pairs[:answered]]
@@ -449,7 +449,7 @@ def test_sharp_null_replay_rejects_keyed_observations():
 
 def test_observation_stream_schedules_come_from_the_database():
     config = PAIR_CONFIGS["bt"]
-    synthetic = ParticipantData.from_covariates([{}] * 4)
+    synthetic = ParticipantData.from_raw_features([{}] * 4)
     with pytest.raises(ValueError, match=r"use Schedule\.from_db"):
         Schedule.from_updates(config, synthetic)
     db, storage = _run_pair_production(config)

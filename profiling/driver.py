@@ -28,32 +28,32 @@ from designate import (
     ContinuousOutcome,
     DiscreteTreatments,
     Experiment,
-    Feature,
     Numeric,
     ThompsonSampling,
+    Transform,
 )
 
 
 def _make_experiment(seed: int = 0) -> Experiment:
     """Realistic shape: pricing experiment from docs/use/examples/end-to-end.ipynb.
 
-    3 treatments, 4 mixed-type covariates, ThompsonSampling, in-memory DB +
+    3 treatments, 4 mixed-type raw features, ThompsonSampling, in-memory DB +
     storage (the Experiment defaults).
     """
     return Experiment(
         treatments=DiscreteTreatments(labels=("low", "mid", "high")),
-        covariates={
+        raw_features={
             "account_age_days": Numeric(min=0, max=1000),
             "lifetime_purchases": Numeric(min=0, max=50),
             "region": Categorical(values=("us", "eu", "apac")),
             "is_member": Boolean(),
         },
         # Standardize the numerics, as the Numeric() default did before feature graphs.
-        features={
-            "numeric": Feature(
+        transforms={
+            "numeric": Transform(
                 inputs=["account_age_days", "lifetime_purchases"], steps=["standard"]
             ),
-            "region_oh": Feature(inputs=["region"], steps=["onehot"]),
+            "region_oh": Transform(inputs=["region"], steps=["onehot"]),
         },
         output=["numeric", "region_oh", "is_member"],
         outcome=ContinuousOutcome(min=0.0, max=100.0),

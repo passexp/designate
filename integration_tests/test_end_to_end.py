@@ -1,7 +1,7 @@
 """End-to-end integration tests exercising cross-package interactions.
 
 Flow: load config → construct services (SQLite + MemoryStorage) →
-      submit covariates → assign treatment → submit response →
+      submit raw features → assign treatment → submit response →
       train model → reload model → verify new assignments.
 """
 
@@ -13,14 +13,14 @@ from datetime import UTC, datetime
 import numpy as np
 import pytest
 from designate.config.schema import (
-    BooleanCovariate,
-    CategoricalCovariate,
+    BooleanFeature,
+    CategoricalFeature,
     DiscreteTreatments,
     ExperimentConfig,
     ExperimentMetadata,
-    FeatureConfig,
     ModelConfig,
-    NumericCovariate,
+    NumericFeature,
+    TransformConfig,
     UpdatesConfig,
 )
 from designate.db.base import ModelVersion, VersionKind
@@ -41,7 +41,7 @@ from designate.types import DiscreteAssignment
 def simple_config() -> ExperimentConfig:
     return ExperimentConfig(
         experiment=ExperimentMetadata(name="integration-test"),
-        covariates={"age": NumericCovariate()},
+        raw_features={"age": NumericFeature()},
         treatments=DiscreteTreatments(labels=["A", "B"]),
         model=ModelConfig(type=ModelType.FIXED_PROBABILITY),
     )
@@ -51,15 +51,15 @@ def simple_config() -> ExperimentConfig:
 def rich_config() -> ExperimentConfig:
     return ExperimentConfig(
         experiment=ExperimentMetadata(name="rich-integration-test"),
-        covariates={
-            "age": NumericCovariate(),
-            "income": NumericCovariate(),
-            "gender": CategoricalCovariate(values=["M", "F"]),
-            "active": BooleanCovariate(),
+        raw_features={
+            "age": NumericFeature(),
+            "income": NumericFeature(),
+            "gender": CategoricalFeature(values=["M", "F"]),
+            "active": BooleanFeature(),
         },
-        features={
-            "numeric": FeatureConfig(inputs=["age", "income"], steps=["standard"]),
-            "gender_oh": FeatureConfig(inputs=["gender"], steps=["onehot"]),
+        transforms={
+            "numeric": TransformConfig(inputs=["age", "income"], steps=["standard"]),
+            "gender_oh": TransformConfig(inputs=["gender"], steps=["onehot"]),
         },
         output=["numeric", "gender_oh", "active"],
         treatments=DiscreteTreatments(labels=["control", "treatment"]),
@@ -98,7 +98,7 @@ class TestFullCycle:
     def test_assign_respond_update_reassign(self, db, storage):
         config = ExperimentConfig(
             experiment=ExperimentMetadata(name="integration-ts-test"),
-            covariates={"age": NumericCovariate()},
+            raw_features={"age": NumericFeature()},
             treatments=DiscreteTreatments(labels=["A", "B"]),
             model=ModelConfig(type=ModelType.THOMPSON_SAMPLING, seed=0),
             updates=UpdatesConfig(incremental_every=5, retrain_every=12),

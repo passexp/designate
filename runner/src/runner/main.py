@@ -48,9 +48,9 @@ logger = logging.getLogger(__name__)
 # ── Request / Response schemas ─────────────────────────────────────
 
 
-class SubmitCovariatesRequest(BaseModel):
+class SubmitFeaturesRequest(BaseModel):
     participant_id: str
-    covariates: dict[str, Any]
+    features: dict[str, Any]
 
 
 class TreatmentResponse(BaseModel):
@@ -239,7 +239,7 @@ def _treatment(orch: AsyncOrchestrator, participant_id: str) -> TreatmentRespons
 
 def _assignment_error(exc: Exception) -> ApiError:
     if isinstance(exc, ValueError):
-        return ApiError(ErrorCode.INVALID_COVARIATES, str(exc))
+        return ApiError(ErrorCode.INVALID_FEATURES, str(exc))
     return ApiError(ErrorCode.SERVICE_UNAVAILABLE, str(exc))
 
 
@@ -275,16 +275,16 @@ def _submission_error(exc: Exception, invalid: ErrorCode) -> ApiError:
     responses=error_responses(
         ErrorCode.UNAUTHORIZED,
         ErrorCode.INVALID_REQUEST,
-        ErrorCode.INVALID_COVARIATES,
+        ErrorCode.INVALID_FEATURES,
         ErrorCode.SERVICE_UNAVAILABLE,
     ),
     dependencies=_AUTH,
 )
-async def assign(request: SubmitCovariatesRequest, raw: Request) -> TreatmentResponse:
-    """Submit covariates and return the treatment assignment synchronously."""
+async def assign(request: SubmitFeaturesRequest, raw: Request) -> TreatmentResponse:
+    """Submit raw features and return the treatment assignment synchronously."""
     orch = _orchestrator(raw)
     try:
-        result = await orch.submit_and_assign(request.participant_id, request.covariates)
+        result = await orch.submit_and_assign(request.participant_id, request.features)
     except (ValueError, RuntimeError) as exc:
         raise _assignment_error(exc) from exc
     # The version that made the stored assignment (an earlier one for a
@@ -298,28 +298,26 @@ async def assign(request: SubmitCovariatesRequest, raw: Request) -> TreatmentRes
 
 
 @app.post(
-    "/submit-covariates",
+    "/submit-features",
     response_model=AcceptedResponse,
     status_code=202,
     responses=error_responses(
         ErrorCode.UNAUTHORIZED,
         ErrorCode.INVALID_REQUEST,
-        ErrorCode.INVALID_COVARIATES,
+        ErrorCode.INVALID_FEATURES,
         ErrorCode.SERVICE_UNAVAILABLE,
     ),
     dependencies=_AUTH,
 )
-async def submit_covariates(request: SubmitCovariatesRequest, raw: Request) -> AcceptedResponse:
+async def submit_features(request: SubmitFeaturesRequest, raw: Request) -> AcceptedResponse:
     """Start assigning a participant in the background; fetch it with ``/assign-treatment``.
 
-    Invalid covariates are rejected here (422) and nothing is started.
+    Invalid raw features are rejected here (422) and nothing is started.
     """
     try:
-        started = _orchestrator(raw).submit_in_background(
-            request.participant_id, request.covariates
-        )
+        started = _orchestrator(raw).submit_in_background(request.participant_id, request.features)
     except ValueError as exc:
-        raise ApiError(ErrorCode.INVALID_COVARIATES, str(exc)) from exc
+        raise ApiError(ErrorCode.INVALID_FEATURES, str(exc)) from exc
     status = "accepted" if started else "already_pending"
     return AcceptedResponse(participant_id=request.participant_id, status=status)
 
@@ -330,7 +328,7 @@ async def submit_covariates(request: SubmitCovariatesRequest, raw: Request) -> A
     responses=error_responses(
         ErrorCode.UNAUTHORIZED,
         ErrorCode.INVALID_REQUEST,
-        ErrorCode.INVALID_COVARIATES,
+        ErrorCode.INVALID_FEATURES,
         ErrorCode.PARTICIPANT_NOT_ASSIGNED,
         ErrorCode.ASSIGNMENT_PENDING,
         ErrorCode.SERVICE_UNAVAILABLE,
