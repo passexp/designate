@@ -523,7 +523,7 @@ version.
 !!! danger "Run one runner replica per experiment"
     The runner keeps state in-process that is not shared across replicas — most importantly the
     feature graph statistics that `AssignmentService` updates on every assignment. Two replicas normalize the
-    same covariate stream against divergent running statistics, so identical participants can receive
+    same raw-feature stream against divergent running statistics, so identical participants can receive
     different assignment probabilities depending on which replica served them, and the logged
     propensities become inconsistent with each other.
 

@@ -46,7 +46,7 @@ with it. Consequently:
 
 Small propensities still give large inverse weights. Check the minimum logged propensity before
 weighting — see
-[Logged assignments and factual propensities](../../use/analysis/data-and-replay.md#logged-assignments-and-factual-propensities).
+[Logged assignments and factual propensities](../analysis/data-and-replay.md#logged-assignments-and-factual-propensities).
 
 ### Continuous outcomes use a pseudo-likelihood
 
@@ -92,7 +92,7 @@ from designate import Experiment, DiscreteTreatments, Numeric, ThompsonSampling,
 
 exp = Experiment(
     treatments=DiscreteTreatments(labels=["price_9", "price_19", "price_29"]),
-    covariates={"account_age": Numeric()},
+    raw_features={"account_age": Numeric()},
     model=ThompsonSampling(
         prior_alpha=1.0,
         prior_beta=1.0,
@@ -128,12 +128,12 @@ To start with a stronger prior (e.g., you believe all arms are initially equal a
 
 - **Updates are batched.** Assignments use the loaded model version, which changes only when a new
   version is built. The runner builds one automatically according to the config's
-  [`updates`](../../use/configuration.md#updates) thresholds, or on `POST /train`. The Python `Experiment`
+  [`updates`](../configuration.md#updates) thresholds, or on `POST /train`. The Python `Experiment`
   API updates only when you call `train()`; without it, assignment stays at the prior.
 - **Set `outcome_min` / `outcome_max` correctly.** For continuous outcomes, these bounds determine how values are rescaled to [0, 1]. If actual outcomes fall outside these bounds, the rescaled value is clipped, which can distort the posterior. Use bounds that cover the range of plausible outcomes.
 - **Inference requires weighting.** Naive difference-in-means is biased because the model assigns
   more participants to better-performing arms. Weight by the **logged** `assignment_probs` — the
   factual propensity recorded at assignment time — and use estimators valid under adaptive designs.
-  See [Logged assignments and factual propensities](../../use/analysis/data-and-replay.md#logged-assignments-and-factual-propensities).
+  See [Logged assignments and factual propensities](../analysis/data-and-replay.md#logged-assignments-and-factual-propensities).
   Do not use replay output as propensities.
 - **Early stopping is tempting but risky.** Thompson Sampling can show large treatment differences early due to posterior noise. If you plan to stop early based on results, pre-register your stopping rule and use appropriate sequential testing methods.

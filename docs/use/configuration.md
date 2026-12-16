@@ -9,9 +9,9 @@ For the full field-by-field schema, see the [Config Schema Reference](../referen
 
 ```yaml
 experiment:   # Required — name and description
-covariates:   # Required — the input schema: what each participant sends
-features:     # Optional — the feature graph that turns covariates into the model input
-output:       # Required with features — the node(s) that form the model input
+raw_features: # Required — the input schema: what each participant sends
+transforms:   # Optional — the feature graph that turns raw features into output features
+output:       # Required with transforms — the feature(s) that form the output features
 treatments:   # Required — treatment arm labels (min 2)
 model:        # Required — model type, hyperparameters and seed
 outcome:      # Optional — response variable type and bounds
@@ -26,7 +26,8 @@ Unknown keys are rejected at every level, so a misspelled field fails when the c
 The model is built from the whole config:
 
 - the arms come from `treatments.labels`,
-- the covariate dimension `D` of BWD and Linear Thompson Sampling is the width of `output`,
+- the dimension `D` of the output features, used by BWD and Linear Thompson Sampling, is the width
+  of `output`,
 - the random seed is `model.seed`.
 
 `model.hyperparameters` holds only the model's own parameters. It is validated against the model's
@@ -37,26 +38,29 @@ parameter class when the config is loaded, and a config that repeats `treatment_
 checked against it, and models that rescale outcomes take their bounds from their own
 `outcome_min`/`outcome_max` hyperparameters.
 
-### Covariates and features
+### Raw features and transforms
 
-`covariates` declares types, bounds, vocabularies and defaults; it does not transform anything.
-A covariate with a `default` is optional, and one without is required.
+`raw_features` declares types, bounds, vocabularies and defaults; it does not transform anything.
+A raw feature with a `default` is optional, and one without is required.
 
 ```yaml
-covariates:
+raw_features:
   age:      {type: numeric, min: 18, max: 85}
   visits:   {type: integer, min: 0, default: 0}
   member:   {type: boolean, default: false}
   device:   {type: categorical, values: [mobile, desktop, tablet]}
-  referrer: {type: categorical}              # open vocabulary
+  referrer: {type: open_categorical}         # vocabulary not known in advance
   emb:      {type: vector, dim: 16}          # client-supplied embedding
 ```
 
-Normalization and encoding are steps of the feature graph under `features`. Without a `features`
-block, numeric, integer, boolean and vector covariates pass through unchanged and categoricals are
-one-hot encoded (with `values`) or hashed to 32 columns (without). See
-[Feature Graphs](../understand/feature-graph.md) for the full syntax and [Normalization](../understand/normalization.md) for
-choosing steps.
+A `categorical` must list its `values`; it can be encoded by `onehot`, `ordinal` or `hash`. An
+`open_categorical` accepts any string and can only be encoded by `hash`.
+
+Normalization and encoding are steps of the feature graph under `transforms`. Without a
+`transforms` block, numeric, integer, boolean and vector raw features pass through unchanged,
+`categorical` raw features are one-hot encoded and `open_categorical` ones are hashed to 32
+columns. See [Feature Graphs](../understand/feature-graph.md) for the full syntax and
+[Choose a Normalization](choose-normalization.md) for choosing steps.
 
 ### Updates
 
@@ -90,7 +94,7 @@ experiment:
   name: homepage-ab-test
   description: "Test whether the new homepage design improves conversion"
 
-covariates:
+raw_features:
   age:
     type: numeric
   device:
@@ -108,8 +112,8 @@ model:
 ```
 
 **Behavior:** Every participant gets `control` or `new_design` with probability 1/2, regardless of
-covariates or outcomes. The model never adapts. This is a standard randomized controlled trial.
-The covariates are validated and stored with each participant but do not affect assignment.
+features or outcomes. The model never adapts. This is a standard randomized controlled trial.
+The raw features are validated and stored with each participant but do not affect assignment.
 
 **When to use:** You want an unbiased treatment-effect estimate under known, constant assignment
 probabilities, and minimizing regret during the experiment is not a goal.
@@ -126,7 +130,7 @@ experiment:
   name: pricing-optimization
   description: "Find the best price point via adaptive assignment"
 
-covariates:
+raw_features:
   user_segment:
     type: categorical
     values: [free, basic, premium]
@@ -168,7 +172,7 @@ best option matters more than perfectly balanced groups.
 
 ## Example 3: Covariate-Adaptive Design with BWD
 
-Uses the Balancing Walk Design to maintain covariate balance across treatment arms, on covariates
+Uses the Balancing Walk Design to maintain covariate balance across treatment arms, on raw features
 normalized by a feature graph.
 
 ```yaml
@@ -176,7 +180,7 @@ experiment:
   name: clinical-trial-phase2
   description: "Covariate-balanced adaptive trial with normalized features"
 
-covariates:
+raw_features:
   age:
     type: numeric
     min: 18
@@ -191,7 +195,7 @@ covariates:
     type: categorical
     values: [M, F]
 
-features:
+transforms:
   age_z:
     inputs: [age]
     steps: [standard]                              # Welford's online z-score
@@ -222,7 +226,7 @@ model:
     q: 0.5        # Probability of the second arm (treatment)
 ```
 
-The model input has five columns, `age`, `bmi`, `severity_score`, `sex=M` and `sex=F`, so BWD is
+The output features have five columns, `age`, `bmi`, `severity_score`, `sex=M` and `sex=F`, so BWD is
 built with `D = 5`. To check the width and names for your own config:
 
 ```python
@@ -233,10 +237,10 @@ pre = Preprocessor(load_config("experiment.yaml"))
 print(len(pre.feature_names), pre.feature_names)
 ```
 
-**Behavior:** Each participant's covariates update the feature graph's running statistics and are
+**Behavior:** Each participant's raw features update the feature graph's running statistics and are
 then transformed (z-score for age, winsorization then z-score for BMI, min-max for severity, one-hot
-for sex). BWD uses the transformed vector to choose assignments that keep the arms balanced. The
-feature graph stores only running statistics, never raw covariate values.
+for sex). BWD uses the output features to choose assignments that keep the arms balanced. The
+feature graph stores only running statistics, never raw feature values.
 
 **When to use:** You need balanced covariate distributions across arms (common in clinical trials),
 especially with continuous covariates that vary in scale.
@@ -252,7 +256,7 @@ experiment:
   name: recommendation-duel
   description: "Dueling bandits to find the best recommendation algorithm"
 
-covariates:
+raw_features:
   session_count:
     type: integer
     min: 0
@@ -285,7 +289,7 @@ the runner, `ValueError` from `Experiment.submit_outcome`), and nothing is store
 `outcome` block for this model: its responses are arm labels, not numbers.
 
 **When to use:** Participants can compare alternatives side by side but cannot score them on an
-absolute scale. See [Double Thompson Sampling](../understand/models/double-thompson-sampling.md).
+absolute scale. See [Double Thompson Sampling](models/double-thompson-sampling.md).
 
 ---
 

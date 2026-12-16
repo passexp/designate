@@ -13,7 +13,7 @@ validation. The feature graph and the model hyperparameters are checked when
 the config is loaded, not at the first assignment.
 
 For annotated walkthroughs, see [Configuring Experiments](../use/configuration.md)
-and [Normalization](../understand/normalization.md).
+and [Feature Graphs](../understand/feature-graph.md).
 
 ## Overview
 
@@ -22,17 +22,17 @@ experiment:                 # required
   name: string              # required
   description: string       # default ""
 
-covariates:                 # required: input schema, name -> covariate
+raw_features:               # required: input schema, name -> raw feature
   <name>:
-    type: numeric | integer | boolean | categorical | vector
+    type: numeric | integer | boolean | categorical | open_categorical | vector
     ...                     # kind-specific fields, see below
 
-features:                   # optional: feature graph, node name -> node
-  <node>:
-    inputs: [name, ...]     # covariates or other nodes, at least one
+transforms:                 # optional: feature graph, transform name -> transform
+  <transform>:
+    inputs: [name, ...]     # raw features or other transforms, at least one
     steps: [step, ...]      # default []
 
-output: name | [name, ...]  # required when features is non-empty
+output: name | [name, ...]  # required when transforms is non-empty
 
 treatments:                 # required
   structure: discrete       # default; factorial and continuous are rejected
@@ -66,26 +66,26 @@ balancer:                   # optional, not used by any component
 | `name` | string | required | Experiment name |
 | `description` | string | `""` | Free text |
 
-## `covariates`
+## `raw_features` { #raw-features }
 
 The input schema: one entry per value a participant submits, keyed by the
-name used in the request's `covariates` object. Covariates only validate and
-encode values; they do not normalize. Transformations belong in
-[`features`](#features-and-output).
+name used in the request's `features` object. Raw features are only validated
+and encoded (each becomes an *input feature*); they are not normalized.
+Transformations belong in [`transforms`](#transforms).
 
-A covariate with a `default` is optional: the default is used when the
-participant omits it or sends `null`. A covariate without a `default` is
-required, and a missing value is rejected (`Missing required covariate: <name>`,
+A raw feature with a `default` is optional: the default is used when the
+participant omits it or sends `null`. A raw feature without a `default` is
+required, and a missing value is rejected (`Missing required raw feature: <name>`,
 HTTP 422 from the runner). Keys in a submission that are not declared
-covariates are ignored for assignment and stored unchanged in `raw_data`.
+raw features are ignored for assignment and stored unchanged in `raw_data`.
 
 Fields shared by every kind:
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `type` | string | required | `numeric`, `integer`, `boolean`, `categorical` or `vector` |
+| `type` | string | required | `numeric`, `integer`, `boolean`, `categorical`, `open_categorical` or `vector` |
 | `description` | string | `""` | Free text |
-| `default` | kind-specific | `null` | Value used when the covariate is missing |
+| `default` | kind-specific | `null` | Value used when the raw feature is missing |
 
 ### Kinds
 
@@ -94,55 +94,66 @@ Fields shared by every kind:
 | `numeric` | `min`, `max` (float, optional) | Anything `float()` accepts, finite, within `[min, max]` | The float | 1 |
 | `integer` | `min`, `max` (float, optional) | A number with no fractional part (`3` or `3.0`), within `[min, max]` | The value as a float | 1 |
 | `boolean` | — | `true`, `false`, `0`, `1` | `0.0` / `1.0` | 1 |
-| `categorical` | `values` (list of strings, optional) | With `values`: one of them (compared as strings). Without: any value | With `values`: the index in `values`. Without: a stable 48-bit hash id of the string | 1 |
+| `categorical` | `values` (list of strings, required) | One of `values` (compared as strings) | The index in `values` | 1 |
+| `open_categorical` | — | Any value (converted to a string) | A stable 48-bit hash id of the string | 1 |
 | `vector` | `dim` (int ≥ 1, required) | A list of exactly `dim` finite numbers | The vector | `dim` |
 
 Load-time checks:
 
 - `numeric` / `integer`: `min` ≤ `max` when both are given. An `integer`
   `default` must be an integer.
-- `categorical`: `values` is non-empty and unique; a `default` must be one of
-  `values` when `values` is given.
+- `categorical`: `values` is present, non-empty and unique; a `default` must be
+  one of `values`.
 - `vector`: a `default` has length `dim`.
 
-A `categorical` covariate is not a number the model can use: it must be the
-input of an encoding step (`onehot`, `ordinal` or `hash`) before it reaches
-the model. A categorical with `values` is a *closed* vocabulary and can use any
-of the three; one without `values` is *open* and can only be hashed.
+### `categorical` vs. `open_categorical`
+
+Neither categorical kind is a number the model can use: each must be the
+input of an encoding step before it reaches the model.
+
+- `categorical` is a *closed* vocabulary: every value is listed in `values`,
+  and anything else is rejected. It can be encoded by `onehot`, `ordinal` or
+  `hash`, and the default graph one-hot encodes it.
+- `open_categorical` is an *open* vocabulary: any string is accepted, so the
+  set of categories is not known in advance. It can only be encoded by `hash`,
+  and the default graph hashes it.
+
+Use `categorical` whenever you can list the values; use `open_categorical`
+for identifiers such as cities or referrers whose values you cannot enumerate.
 
 ```yaml
-covariates:
+raw_features:
   age:      {type: numeric, min: 0, max: 120, default: 30.0}
   visits:   {type: integer, min: 0}
   member:   {type: boolean, default: false}
   country:  {type: categorical, values: [DE, FR, US]}   # closed vocabulary
-  city:     {type: categorical}                         # open vocabulary
+  city:     {type: open_categorical}                    # open vocabulary
   text_emb: {type: vector, dim: 8}                      # client-supplied embedding
 ```
 
-## `features` and `output`
+## `transforms` and `output` { #transforms }
 
-`features` is a directed acyclic graph of named nodes. Each node concatenates
-its `inputs` (covariates or other nodes, in the order listed) and applies its
-`steps` in sequence; with no steps the node is a plain concatenation.
-`output` names the node(s) or covariate(s) whose values, concatenated in
-order, form the model's input vector.
+`transforms` is a directed acyclic graph of named transforms. Each transform
+concatenates its `inputs` (raw features or other transforms, in the order
+listed) and applies its `steps` in sequence; with no steps the transform is a
+plain concatenation. `output` names the transform(s) or raw feature(s) whose
+values, concatenated in order, form the output features passed to the model.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `inputs` | list of strings | required (≥ 1) | Covariate or node names |
+| `inputs` | list of strings | required (≥ 1) | Raw feature or transform names |
 | `steps` | list of steps | `[]` | Transformations applied in order |
 
 A step is a name (`standard`) or a mapping with exactly one key from the step
 name to its parameters (`{winsorize: {clip_q: [0.01, 0.99]}}`).
 
-Every node is evaluated for every participant in dependency order, and each
-stateful step learns from its parents' *transformed* values (a `whiten` node
-downstream of a `winsorize` node learns from winsorized values). Learned state
+Every transform is evaluated for every participant in dependency order, and
+each stateful step learns from its parents' *transformed* values (a `whiten`
+transform downstream of a `winsorize` transform learns from winsorized values). Learned state
 is constant-memory and is stored with each model version.
 
 ```yaml
-features:
+transforms:
   age_w:      {inputs: [age], steps: [{winsorize: {clip_q: [0.01, 0.99]}}]}
   numeric:    {inputs: [age_w, visits], steps: [standard]}
   country_oh: {inputs: [country], steps: [onehot]}
@@ -153,7 +164,7 @@ output: x
 
 ### Steps
 
-Numeric steps receive the node's input width as `n_dim` automatically and
+Numeric steps receive the transform's input width as `n_dim` automatically and
 accept the parameters below. Passing `n_dim` or any other unlisted parameter is
 rejected.
 
@@ -170,51 +181,51 @@ rejected.
 
 Encoding rules, all checked at load time:
 
-- A node with a categorical input must start with an encoding step
-  (`onehot`, `ordinal` or `hash`), and a categorical covariate cannot appear in
-  `output` directly.
-- `onehot` and `ordinal` must be the first step of a node whose single input is
-  a categorical covariate with `values`.
+- A transform with a `categorical` or `open_categorical` input must start with
+  an encoding step (`onehot`, `ordinal` or `hash`), and a categorical raw
+  feature cannot appear in `output` directly.
+- `onehot` and `ordinal` must be the first step of a transform whose single
+  input is a `categorical` raw feature.
 - `hash` as the first step treats its categorical inputs as categories (each
   value hashes to one signed bucket) and its numeric inputs as values (each
   column hashes to a fixed signed bucket, scaled by the value). As a later
   step, every input is numeric.
-- Open-vocabulary categoricals (no `values`) can only be hashed.
+- An `open_categorical` raw feature can only be hashed.
 
 ### Structural rules
 
-- Node names must differ from covariate names.
-- Every input must name a covariate or a node; cycles are rejected.
-- `output` is required when `features` is non-empty; each name must be a node
-  or a covariate.
-- The output feature names must be unique (listing a node and one of its
+- Transform names must differ from raw feature names.
+- Every input must name a raw feature or a transform; cycles are rejected.
+- `output` is required when `transforms` is non-empty; each name must be a
+  transform or a raw feature.
+- The output feature names must be unique (listing a transform and one of its
   inputs, for example, repeats names).
 
 ### Default graph
 
-When `features` is empty (or omitted), the model input is every covariate in
-declaration order: numeric, integer, boolean and vector covariates pass
-through unchanged, a categorical with `values` is one-hot encoded by a node
-named `<name>_onehot`, and a categorical without `values` is hashed into 32
-columns by a node named `<name>_hash`. Setting `output` without `features` is
-an error.
+When `transforms` is empty (or omitted), the output features are every raw
+feature in declaration order: numeric, integer, boolean and vector raw
+features pass through unchanged, a `categorical` is one-hot encoded by a
+transform named `<name>_onehot`, and an `open_categorical` is hashed into 32
+columns by a transform named `<name>_hash`. Setting `output` without
+`transforms` is an error.
 
 ### Feature names
 
-The model input is a plain vector; each position has a name, used as the key
+The output features form a plain vector; each position has a name, used as the key
 in the stored `processed_data` and reported by
 `AssignmentService.feature_names`:
 
 | Source | Names |
 |--------|-------|
-| Width-1 covariate, elementwise steps (`standard`, `minmax`, `winsorize`, `quantile`, `ordinal`) | The input names, unchanged (`age`) |
-| `vector` covariate | `<name>[i]` (`text_emb[0]`) |
+| Width-1 raw feature, elementwise steps (`standard`, `minmax`, `winsorize`, `quantile`, `ordinal`) | The input names, unchanged (`age`) |
+| `vector` raw feature | `<name>[i]` (`text_emb[0]`) |
 | `onehot` | `<input>=<value>` (`country=DE`) |
 | `hash` | `<input>#i` for a single input (`city#0`), `hash#i` for several |
-| `whiten` | `<node>[i]` (`x[0]`) |
+| `whiten` | `<transform>[i]` (`x[0]`) |
 
-The model's covariate dimension `D` is the number of output names; it is
-injected into covariate-aware models automatically.
+`D`, the dimension of the output features, is the number of output names; it
+is injected into models that use features automatically.
 
 ## `treatments`
 
@@ -291,7 +302,7 @@ finite number, and `double_thompson_sampling` needs one of the two arms shown or
 | `hyperparameters` | mapping | `{}` | Validated against the model's `Params` class; unknown keys are rejected |
 | `seed` | int | `null` | Experiment seed. It keys every assignment (with the participant id) and seeds training; `null` draws one when the initial model is recorded, and every later version keeps it |
 
-Treatment labels, the covariate dimension and the seed are derived from the
+Treatment labels, the output-feature dimension `D` and the seed are derived from the
 rest of the config. The keys `treatment_labels`, `treatments`, `D` and `seed`
 are rejected inside `hyperparameters`.
 
@@ -312,8 +323,8 @@ loading the config constructs the model once.
 | `bt_set_disagreement` | `batch_size` (15, ≥ 1, at most the number of pairs), `n_mc` (250, ≥ 1), `ridge_lambda` (0.3, > 0), `exploration_floor` (0.30, > 0), `initial_uniform_tasks` (300, ≥ 0) |
 | `pairwise_rank_then_evaluate` | `batch_size` (15; must be `C(selected_count, 2) + selected_count`), `n_mc` (250), `selection_ridge_lambda` (0.3), `exploration_floor` (0.30, > 0), `initial_uniform_tasks` (300), `transition_after_observations` (1425, ≥ 1), `ranking_ridge_lambda` (1.0), `selected_count` (5, ≥ 2), `challenger_count` (5; must equal `selected_count`) |
 
-`bwd` and `linear_thompson_sampling` read the covariate vector; the others
-ignore it. `thompson_sampling`, `linear_thompson_sampling` and `tsallis_inf`
+`bwd` and `linear_thompson_sampling` read the output features; the others
+ignore them. `thompson_sampling`, `linear_thompson_sampling` and `tsallis_inf`
 rescale responses to `[0, 1]` with `outcome_min` / `outcome_max`, clipping
 values outside. `tsallis_inf` importance-weights each response by its logged
 assignment probability, which the assignment service always records.
@@ -322,11 +333,11 @@ the response to be the winning label or `"tie"`. `bt_set_disagreement` and
 `pairwise_rank_then_evaluate` rank the treatment labels as items: each
 participant gets a batch of pairs, and each pair's outcome is an
 independently keyed observation (see
-[BT Set-Disagreement](../understand/models/bt-set-disagreement.md)); they need at
-least three labels, reject an `outcome` block and reserve the covariate name
+[BT Set-Disagreement](../use/models/bt-set-disagreement.md)); they need at
+least three labels, reject an `outcome` block and reserve the raw feature name
 `assignment_method`. `pairwise_rank_then_evaluate` also requires
 `updates.final_update_at` to equal its `transition_after_observations`. See
-[Choose a Model](../use/choose-model.md) for what each model does.
+[Choose a Model](../use/models/index.md) for what each model does.
 
 ```yaml
 model:
@@ -393,7 +404,7 @@ For covariate-adaptive assignment, use the [`bwd`](#built-in-models) model.
 experiment:
   name: homepage-ab-test
 
-covariates:
+raw_features:
   age: {type: numeric}
   is_premium: {type: boolean, default: false}
 
@@ -413,11 +424,11 @@ experiment:
   name: adaptive-clinical-trial
   description: Bayesian adaptive assignment
 
-covariates:
+raw_features:
   age: {type: numeric, min: 18, max: 100}
   severity: {type: categorical, values: [mild, moderate, severe]}
 
-features:
+transforms:
   age_s: {inputs: [age], steps: [standard]}
   severity_o: {inputs: [severity], steps: [{ordinal: {scale: true}}]}
 output: [age_s, severity_o]
@@ -448,15 +459,15 @@ updates:
 experiment:
   name: balanced-onboarding
 
-covariates:
+raw_features:
   age: {type: numeric, min: 0, max: 120, default: 30.0}
   visits: {type: integer, min: 0}
   member: {type: boolean, default: false}
   country: {type: categorical, values: [DE, FR, US]}
-  city: {type: categorical}
+  city: {type: open_categorical}
   text_emb: {type: vector, dim: 8}
 
-features:
+transforms:
   age_w: {inputs: [age], steps: [{winsorize: {clip_q: [0.01, 0.99]}}]}
   numeric: {inputs: [age_w, visits], steps: [standard]}
   country_oh: {inputs: [country], steps: [onehot]}
@@ -474,5 +485,5 @@ model:
   seed: 42
 ```
 
-The model input here has 30 columns named `x[0]` … `x[29]`: 2 numeric, 3
+The output features here have 30 columns named `x[0]` … `x[29]`: 2 numeric, 3
 one-hot, 16 hashed, 8 embedding and 1 boolean column, whitened together.

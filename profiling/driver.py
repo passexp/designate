@@ -63,7 +63,7 @@ def _make_experiment(seed: int = 0) -> Experiment:
     )
 
 
-def _gen_covariates(rng: np.random.Generator, n: int) -> list[dict[str, Any]]:
+def _gen_raw_features(rng: np.random.Generator, n: int) -> list[dict[str, Any]]:
     regions = np.asarray(["us", "eu", "apac"])
     return [
         {
@@ -87,7 +87,7 @@ def _gen_outcome(rng: np.random.Generator, treatment: str) -> float:
 def assign_loop(n: int = 10_000, seed: int = 0) -> dict[str, float]:
     rng = np.random.default_rng(seed)
     exp = _make_experiment(seed=seed)
-    covs = _gen_covariates(rng, n)
+    covs = _gen_raw_features(rng, n)
 
     t0 = time.perf_counter()
     for i, c in enumerate(covs):
@@ -106,7 +106,7 @@ def assign_train_cycle(n_per_phase: int = 3_000, seed: int = 0) -> dict[str, flo
 
     t0 = time.perf_counter()
 
-    covs1 = _gen_covariates(rng, n_per_phase)
+    covs1 = _gen_raw_features(rng, n_per_phase)
     for i, c in enumerate(covs1):
         result = exp.assign(f"p{i}", c)
         exp.submit_outcome(f"p{i}", _gen_outcome(rng, result.to_label()))
@@ -115,7 +115,7 @@ def assign_train_cycle(n_per_phase: int = 3_000, seed: int = 0) -> dict[str, flo
     exp.train()
     t_train1 = time.perf_counter()
 
-    covs2 = _gen_covariates(rng, n_per_phase)
+    covs2 = _gen_raw_features(rng, n_per_phase)
     for i, c in enumerate(covs2):
         result = exp.assign(f"q{i}", c)
         exp.submit_outcome(f"q{i}", _gen_outcome(rng, result.to_label()))
@@ -143,7 +143,7 @@ def replay_mode(n: int = 1_000, n_replications: int = 50, seed: int = 0) -> dict
     rng = np.random.default_rng(seed)
     exp = _make_experiment(seed=seed)
 
-    for i, c in enumerate(_gen_covariates(rng, n)):
+    for i, c in enumerate(_gen_raw_features(rng, n)):
         result = exp.assign(f"r{i}", c)
         exp.submit_outcome(f"r{i}", _gen_outcome(rng, result.to_label()))
 
