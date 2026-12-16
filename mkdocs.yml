@@ -8,17 +8,7 @@ nav:
   - Understand:
       - How Designate Works: understand/index.md
       - Feature Graphs: understand/feature-graph.md
-      - Normalization: understand/normalization.md
-      - Assignment Models:
-          - understand/models/index.md
-          - Fixed Probability: understand/models/fixed-probability.md
-          - Thompson Sampling: understand/models/thompson-sampling.md
-          - Double Thompson Sampling: understand/models/double-thompson-sampling.md
-          - BT Set-Disagreement: understand/models/bt-set-disagreement.md
-          - Pairwise Rank Then Evaluate: understand/models/pairwise-rank-then-evaluate.md
-          - Balancing Walk Design: understand/models/bwd.md
-          - Linear Thompson Sampling: understand/models/linear-thompson-sampling.md
-          - Tsallis-INF: understand/models/tsallis-inf.md
+      - Assignment Models: understand/models/index.md
       - Model Versions & Updates: understand/model-versions.md
       - Reproducibility: understand/reproducibility.md
   - Use:
@@ -33,7 +23,16 @@ nav:
           - Ranking with Paired Comparisons: use/examples/pair-batch-ranking.ipynb
           - Services & Backends: use/examples/power-user.ipynb
       - Choose a Normalization: use/choose-normalization.md
-      - Choose a Model: use/choose-model.md
+      - Choose a Model:
+          - use/models/index.md
+          - Fixed Probability: use/models/fixed-probability.md
+          - Thompson Sampling: use/models/thompson-sampling.md
+          - Double Thompson Sampling: use/models/double-thompson-sampling.md
+          - BT Set-Disagreement: use/models/bt-set-disagreement.md
+          - Pairwise Rank Then Evaluate: use/models/pairwise-rank-then-evaluate.md
+          - Balancing Walk Design: use/models/bwd.md
+          - Linear Thompson Sampling: use/models/linear-thompson-sampling.md
+          - Tsallis-INF: use/models/tsallis-inf.md
       - Configure an Experiment: use/configuration.md
       - Deploy the Web Service: use/deployment.md
       - Analyze the Data:
@@ -131,16 +130,26 @@ plugins:
             merge_init_into_class: true
   - redirects:
       redirect_maps:
+        understand/models/fixed-probability.md: use/models/fixed-probability.md
+        understand/models/thompson-sampling.md: use/models/thompson-sampling.md
+        understand/models/double-thompson-sampling.md: use/models/double-thompson-sampling.md
+        understand/models/bt-set-disagreement.md: use/models/bt-set-disagreement.md
+        understand/models/pairwise-rank-then-evaluate.md: use/models/pairwise-rank-then-evaluate.md
+        understand/models/bwd.md: use/models/bwd.md
+        understand/models/linear-thompson-sampling.md: use/models/linear-thompson-sampling.md
+        understand/models/tsallis-inf.md: use/models/tsallis-inf.md
+        understand/normalization.md: use/choose-normalization.md
+        use/choose-model.md: use/models/index.md
         quick-start/python.md: use/getting-started.md
         quick-start/runner.md: use/getting-started.md
         design/models/index.md: understand/models/index.md
-        design/models/fixed-probability.md: understand/models/fixed-probability.md
-        design/models/thompson-sampling.md: understand/models/thompson-sampling.md
-        design/models/double-thompson-sampling.md: understand/models/double-thompson-sampling.md
-        design/models/bwd.md: understand/models/bwd.md
-        design/models/linear-thompson-sampling.md: understand/models/linear-thompson-sampling.md
-        design/models/tsallis-inf.md: understand/models/tsallis-inf.md
-        design/normalization.md: understand/normalization.md
+        design/models/fixed-probability.md: use/models/fixed-probability.md
+        design/models/thompson-sampling.md: use/models/thompson-sampling.md
+        design/models/double-thompson-sampling.md: use/models/double-thompson-sampling.md
+        design/models/bwd.md: use/models/bwd.md
+        design/models/linear-thompson-sampling.md: use/models/linear-thompson-sampling.md
+        design/models/tsallis-inf.md: use/models/tsallis-inf.md
+        design/normalization.md: use/choose-normalization.md
         design/architecture.md: development/architecture.md
         configure/experiments.md: use/configuration.md
         configure/config-schema.md: reference/config-schema.md
@@ -163,18 +172,18 @@ plugins:
         develop/services.md: development/internals.md
         getting-started.md: use/getting-started.md
         guides/feature-graph.md: understand/feature-graph.md
-        guides/normalization.md: understand/normalization.md
+        guides/normalization.md: use/choose-normalization.md
         guides/configuration.md: use/configuration.md
         guides/deployment.md: use/deployment.md
         guides/models/index.md: understand/models/index.md
-        guides/models/fixed-probability.md: understand/models/fixed-probability.md
-        guides/models/thompson-sampling.md: understand/models/thompson-sampling.md
-        guides/models/double-thompson-sampling.md: understand/models/double-thompson-sampling.md
-        guides/models/bt-set-disagreement.md: understand/models/bt-set-disagreement.md
-        guides/models/pairwise-rank-then-evaluate.md: understand/models/pairwise-rank-then-evaluate.md
-        guides/models/bwd.md: understand/models/bwd.md
-        guides/models/linear-thompson-sampling.md: understand/models/linear-thompson-sampling.md
-        guides/models/tsallis-inf.md: understand/models/tsallis-inf.md
+        guides/models/fixed-probability.md: use/models/fixed-probability.md
+        guides/models/thompson-sampling.md: use/models/thompson-sampling.md
+        guides/models/double-thompson-sampling.md: use/models/double-thompson-sampling.md
+        guides/models/bt-set-disagreement.md: use/models/bt-set-disagreement.md
+        guides/models/pairwise-rank-then-evaluate.md: use/models/pairwise-rank-then-evaluate.md
+        guides/models/bwd.md: use/models/bwd.md
+        guides/models/linear-thompson-sampling.md: use/models/linear-thompson-sampling.md
+        guides/models/tsallis-inf.md: use/models/tsallis-inf.md
         guides/analysis/index.md: use/analysis/index.md
         guides/analysis/data-and-replay.md: use/analysis/data-and-replay.md
         guides/analysis/time-travel.md: use/analysis/time-travel.md

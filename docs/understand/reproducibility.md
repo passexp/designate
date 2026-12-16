@@ -13,16 +13,18 @@ possible, all written by the server as the experiment runs:
 - **Keyed randomness.** Each assignment's random draw depends only on the experiment seed, the
   participant and the model version, so it can be repeated exactly.
 
+[What Gets Recorded](index.md#what-gets-recorded) lists the records in full.
+
 ## Replay
 
 Replay re-runs the assignment process over the recorded participants, in the order they
-arrived. It reuses what production logged: each participant's model input
+arrived. It reuses what production logged: each participant's output features
 (`processed_data`), the version that assigned them and the version that first learned from
 their response. Two things make this reproducible:
 
 - **Keyed randomness.** Every assignment draws from a generator keyed by
   `(experiment seed, participant_id)`, so it depends only on the model version's state, the
-  covariates and the participant — not on restarts, reloads or which process served it. The
+  output features and the participant — not on restarts, reloads or which process served it. The
   experiment seed is stored in every model blob (`experiment_seed(db, storage)`).
 - **The logged update schedule.** `Schedule.from_db` reads which responses each version
   learned from (`trained_version`), so the simulation rebuilds every version exactly as the
