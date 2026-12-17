@@ -14,7 +14,7 @@ from designate.config.schema import (
     ExperimentConfig,
     ExperimentMetadata,
     ModelConfig,
-    NumericCovariate,
+    NumericFeature,
     OutcomeConfig,
     OutcomeType,
     UpdatesConfig,
@@ -406,7 +406,7 @@ def _config(model_type: str = ModelType.BT_SET_DISAGREEMENT, **kwargs: Any) -> E
     hyper = kwargs.pop("hyperparameters", {"batch_size": 3, "n_mc": 20})
     return ExperimentConfig(
         experiment=ExperimentMetadata(name="pairs"),
-        covariates=kwargs.pop("covariates", {}),
+        raw_features=kwargs.pop("raw_features", {}),
         treatments=DiscreteTreatments(labels=_items(kwargs.pop("n_items", 4))),
         model=ModelConfig(type=model_type, hyperparameters=hyper, seed=8217),
         **kwargs,
@@ -420,10 +420,10 @@ def test_config_rejects_a_numeric_outcome_block():
 
 def test_config_reserves_the_fallback_marker_key():
     with pytest.raises(ValueError, match="assignment_method"):
-        _config(covariates={"assignment_method": NumericCovariate()})
+        _config(raw_features={"assignment_method": NumericFeature()})
     ExperimentConfig(
         experiment=ExperimentMetadata(name="other"),
-        covariates={"assignment_method": NumericCovariate()},
+        raw_features={"assignment_method": NumericFeature()},
         treatments=DiscreteTreatments(labels=["A", "B"]),
         model=ModelConfig(type=ModelType.THOMPSON_SAMPLING),
     )
@@ -529,7 +529,7 @@ def test_participant_level_responses_are_rejected(db, storage):
 def test_ordinary_models_reject_observations(db, storage):
     config = ExperimentConfig(
         experiment=ExperimentMetadata(name="ab"),
-        covariates={"age": NumericCovariate()},
+        raw_features={"age": NumericFeature()},
         treatments=DiscreteTreatments(labels=["A", "B"]),
         model=ModelConfig(type=ModelType.FIXED_PROBABILITY),
     )
@@ -631,8 +631,8 @@ def test_fallback_replaces_only_a_clean_service_assignment(db, storage):
         svc.register_uniform_fallback("answered", treatment)
 
 
-def test_fallback_with_covariates_trains(db, storage):
-    config = _config(covariates={"age": NumericCovariate()})
+def test_fallback_with_features_trains(db, storage):
+    config = _config(raw_features={"age": NumericFeature()})
     svc, updater, _ = _services(config, db, storage)
     svc.register_uniform_fallback("f1", _uniform_fallback(("pair:1:2", "pair:3:4", "pair:1:3"), 6))
     svc.record_observations("f1", [("pair:1:2", 1), ("pair:3:4", 1), ("pair:1:3", 1)])
@@ -643,7 +643,7 @@ def test_fallback_with_covariates_trains(db, storage):
 def test_experiment_api_takes_observations():
     exp = Experiment(
         name="pairs",
-        covariates={},
+        raw_features={},
         treatments=DiscreteTreatments(labels=_items(4)),
         model=BTSetDisagreementParams(batch_size=3, n_mc=20, initial_uniform_tasks=0),
         seed=1,

@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** the experiment config and Python API use one feature vocabulary. Raw features
+  (what the client sends) are declared under `raw_features:` (was `covariates:`), the feature
+  graph's nodes under `transforms:` (was `features:`), and `output:` names the output features
+  passed to the assignment model. `Experiment(raw_features=..., transforms=...)` replaces
+  `covariates=` and `features=`, `Transform` replaces `Feature`, and `Experiment.assign` and
+  `predict` take `raw_features`. The schema classes are `NumericFeature`, `IntegerFeature`,
+  `BooleanFeature`, `CategoricalFeature`, `OpenCategoricalFeature`, `VectorFeature`,
+  `FeatureType` and `RawFeatureConfig` (were `NumericCovariate`, ..., `CovariateType`,
+  `CovariateConfig`), and `TransformConfig` replaces `FeatureConfig`. Validation messages say
+  "raw feature" and "transform".
+- **Breaking:** `categorical` raw features require `values`. A categorical with an open vocabulary
+  is the new `open_categorical` type (Python `OpenCategorical`), which accepts any string and can
+  only be encoded by a `hash` step.
+- **Breaking:** models receive output features: `designate.types.Features` replaces `Covariates`,
+  `Observation.features` replaces `Observation.covariates`, model methods take `features`, and
+  `FeatureModel` replaces `CovariateModel`.
+
 ## [0.2.0] - 2026-12-08
 
 ### Added

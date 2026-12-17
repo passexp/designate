@@ -28,7 +28,7 @@ Balancing Walk Design (BWD) is implemented in designate-core
 
 ```mermaid
 graph LR
-    A[Participant covariates] -->|POST /assign| B[Runner API]
+    A[Participant raw features] -->|POST /assign| B[Runner API]
     B --> C[Preprocessor: validate + encode]
     C --> D[onorm Graph: transform + learn]
     D --> E[Model: assign treatment]
@@ -41,22 +41,22 @@ graph LR
     H --> J[(Database: model_versions)]
 ```
 
-1. **Covariates arrive** at `POST /assign` (or `/submit-covariates`) as a JSON
+1. **Raw features arrive** at `POST /assign` (or `/submit-features`) as a JSON
    object.
-2. **The preprocessor validates and encodes** each covariate against the
-   config's input schema (`covariates`): bounds, category sets, vector length,
+2. **The preprocessor validates and encodes** each raw feature against the
+   config's input schema (`raw_features`): bounds, category sets, vector length,
    defaults for missing optional values.
 3. **The feature graph transforms** the encoded values: an `onorm.Graph`
-   compiled from the config's `features` / `output`, whose nodes (scaling,
+   compiled from the config's `transforms` / `output`, whose transforms (scaling,
    winsorizing, quantile mapping, whitening, one-hot, hashing) update their
    statistics with every participant in constant memory.
-4. **The model assigns** a treatment from the resulting vector, and the
-   participant's raw covariates, model input, treatment, assignment
+4. **The model assigns** a treatment from the resulting output features, and
+   the participant's raw features, output features, treatment, assignment
    probabilities and model version are written to the database.
 5. **Responses** are recorded with a server timestamp. An observation-stream
    model instead takes independently keyed observations (one per pair of a
    batch), stored in their own table. Model updates read
-   the stored model inputs and responses, write a new model blob to storage
+   the stored output features and responses, write a new model blob to storage
    and record the version in the database.
 
 ## Model Lifecycle
@@ -99,19 +99,19 @@ version name only. Models and the feature graph serialize to JSON (model
 Every model subclasses one base type, which fixes when it learns and how it is
 rebuilt; see [Custom Models](custom-models.md#choose-a-base-type).
 
-| Model | `model.type` | Base type | Uses covariates |
-|-------|--------------|-----------|-----------------|
+| Model | `model.type` | Base type | Uses features |
+|-------|--------------|-----------|---------------|
 | `FixedProbabilityModel` | `fixed_probability` | `StaticModel` | No |
 | `ThompsonSamplingModel` | `thompson_sampling` | `IncrementalModel` | No |
 | `DoubleThompsonSamplingModel` | `double_thompson_sampling` | `IncrementalModel` | No |
-| `BWDModel` | `bwd` | `AssignmentTimeModel` + `CovariateModel` | Yes |
+| `BWDModel` | `bwd` | `AssignmentTimeModel` + `FeatureModel` | Yes |
 | `TsallisInfModel` | `tsallis_inf` | `IncrementalModel` | No |
-| `LinearThompsonSamplingModel` | `linear_thompson_sampling` | `IncrementalModel` + `CovariateModel` | Yes |
+| `LinearThompsonSamplingModel` | `linear_thompson_sampling` | `IncrementalModel` + `FeatureModel` | Yes |
 | `BTSetDisagreementModel` | `bt_set_disagreement` | `ObservationStreamModel` | No |
 | `PairwiseRankThenEvaluateModel` | `pairwise_rank_then_evaluate` | `ObservationStreamModel` | No |
 
 `build_model(config)` is the only path from config to model: it supplies the
-treatment labels, the feature dimension `D` and the seed. Custom models are
+treatment labels, the output-feature dimension `D` and the seed. Custom models are
 added with `register_model(name, cls)` and selected with `model.type: name`.
 
 ## Services
@@ -145,9 +145,9 @@ Details are in [Internals](internals.md).
 
 ## Key Design Decisions
 
-- **Input schema separate from transformations** — `covariates` only
-  validates and encodes; all learned transformations are explicit nodes of
-  the feature graph.
+- **Input schema separate from transformations** — `raw_features` only
+  validates and encodes; all learned transformations are explicit
+  transforms of the feature graph.
 - **Constant memory** — transforms and models keep sufficient statistics,
   never participant history.
 - **JSON state** — every model and transform serializes to JSON, and restores
@@ -162,6 +162,6 @@ Details are in [Internals](internals.md).
 
 ## Next Steps
 
-- [Choose a Model](../use/choose-model.md)
+- [Choose a Model](../use/models/index.md)
 - [Custom Models](custom-models.md)
 - [Deployment](../use/deployment.md)

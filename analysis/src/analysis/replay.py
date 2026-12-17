@@ -1,7 +1,7 @@
 """Replay an experiment's assignment process.
 
 One simulator, :func:`simulate`, re-runs the production pipeline over the
-participants in assignment order: the same processed covariates, the same
+participants in assignment order: the same output features, the same
 update schedule (which responses each model version learned from) and
 assignments keyed by ``(seed, participant_id)``.  Responses follow the
 **sharp null**: each participant's logged response is reused whatever
@@ -241,17 +241,17 @@ class ReplayResult:
 
 
 def _features(config: ExperimentConfig, data: ParticipantData) -> list[np.ndarray]:
-    """Logged model inputs, or (for data without them) a fresh preprocessor's output."""
+    """Logged output features, or (for data without them) a fresh preprocessor's output."""
     preprocessor = Preprocessor(config)
     logged = [p for p in data.processed if p is not None]
     if len(logged) == len(data):
         return [features_to_array(p, preprocessor.feature_names) for p in logged]
-    return [preprocessor.partial_fit_transform(c) for c in data.covariates]
+    return [preprocessor.partial_fit_transform(c) for c in data.raw_features]
 
 
 def _is_fallback(data: ParticipantData, i: int) -> bool:
     """Whether participant *i* drew its own treatment (a uniform fallback registration)."""
-    raw = data.covariates[i]
+    raw = data.raw_features[i]
     return isinstance(raw, dict) and raw.get(ASSIGNMENT_METHOD_KEY) == UNIFORM_FALLBACK
 
 

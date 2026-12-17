@@ -41,7 +41,7 @@ def test_plugins_register_custom_models_before_the_config_loads(tmp_path, monkey
         textwrap.dedent(
             """
             experiment: {name: plugin}
-            covariates: {age: {type: numeric}}
+            raw_features: {age: {type: numeric}}
             treatments: {labels: [A, B]}
             model: {type: plugin_fixed}
             """
@@ -57,6 +57,6 @@ def test_plugins_register_custom_models_before_the_config_loads(tmp_path, monkey
 
     with TestClient(app) as client:
         assert client.get("/health").json()["ready"] is True
-        resp = client.post("/assign", json={"participant_id": "p1", "covariates": {"age": 3}})
+        resp = client.post("/assign", json={"participant_id": "p1", "features": {"age": 3}})
         assert resp.status_code == 200
     sys.modules.pop("plugin_models", None)

@@ -14,7 +14,7 @@ from designate.config.schema import (
     ExperimentConfig,
     ExperimentMetadata,
     ModelConfig,
-    NumericCovariate,
+    NumericFeature,
     UpdatesConfig,
 )
 from designate.db.base import ModelVersion, Predicate, VersionKind
@@ -34,7 +34,7 @@ from runner.orchestration import AsyncOrchestrator
 def experiment_config() -> ExperimentConfig:
     return ExperimentConfig(
         experiment=ExperimentMetadata(name="test-experiment"),
-        covariates={"age": NumericCovariate()},
+        raw_features={"age": NumericFeature()},
         treatments=DiscreteTreatments(labels=["A", "B"]),
         model=ModelConfig(type=ModelType.FIXED_PROBABILITY),
     )
@@ -123,7 +123,7 @@ class TestAsyncOrchestrator:
         # Use a Thompson Sampling config so batch_update actually creates a new version
         ts_config = ExperimentConfig(
             experiment=ExperimentMetadata(name="test-experiment"),
-            covariates={"age": NumericCovariate()},
+            raw_features={"age": NumericFeature()},
             treatments=DiscreteTreatments(labels=["A", "B"]),
             model=ModelConfig(type=ModelType.THOMPSON_SAMPLING),
             updates=UpdatesConfig(incremental_every=5, retrain_every=20),

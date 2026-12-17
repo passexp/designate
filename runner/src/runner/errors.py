@@ -26,7 +26,8 @@ class ErrorCode(StrEnum):
     """API keys are configured and the request has no valid ``X-API-Key`` header."""
     INVALID_REQUEST = "invalid_request"
     """The request does not match the endpoint's schema (``detail`` lists the fields)."""
-    INVALID_COVARIATES = "invalid_covariates"
+    INVALID_FEATURES = "invalid_features"
+    """The raw features fail validation against the experiment's ``raw_features`` schema."""
     INVALID_RESPONSE = "invalid_response"
     INVALID_OBSERVATION = "invalid_observation"
     INVALID_FALLBACK = "invalid_fallback"
@@ -47,7 +48,7 @@ class ErrorCode(StrEnum):
 STATUS: dict[ErrorCode, int] = {
     ErrorCode.UNAUTHORIZED: 401,
     ErrorCode.INVALID_REQUEST: 422,
-    ErrorCode.INVALID_COVARIATES: 422,
+    ErrorCode.INVALID_FEATURES: 422,
     ErrorCode.INVALID_RESPONSE: 422,
     ErrorCode.INVALID_OBSERVATION: 422,
     ErrorCode.INVALID_FALLBACK: 422,

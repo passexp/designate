@@ -10,7 +10,7 @@ here, or download the `.ipynb` from GitHub and run it yourself.
   notebook: design an experiment, assign participants, collect outcomes,
   retrain the model, and analyze the results. Start with this one.
 - [The Experiment API](experiment-api.ipynb) — A slower tour of the high-level
-  `Experiment()` API: defining covariates and treatments, assigning, looking up
+  `Experiment()` API: defining raw features and treatments, assigning, looking up
   probabilities.
 
 ## By Experiment Type
@@ -19,7 +19,7 @@ here, or download the `.ipynb` from GitHub and run it yourself.
   groups need to stay balanced on covariates, even in small samples. Uses the
   Balancing Walk Design to keep groups comparable as participants stream in.
 - [Contextual Bandits](linear-ts-assignment.ipynb) — For when participants
-  respond differently and assignment should depend on covariates. Uses Linear
+  respond differently and assignment should depend on their features. Uses Linear
   Thompson Sampling to learn per-arm outcome models.
 - [Adversarial Bandits](tsallis-inf-assignment.ipynb) — For when outcomes may
   drift over time. Uses Tsallis-INF, which makes no stationarity assumptions.

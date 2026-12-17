@@ -1,6 +1,6 @@
 """Integration tests for the runner app.
 
-Tests end-to-end flows through the API: submit covariates → get treatment →
+Tests end-to-end flows through the API: submit raw features → get treatment →
 submit response, config loading, metrics endpoint, and orchestrator lifecycle.
 Uses TestClient with file-backed SQLite and MemoryStorage.
 """
@@ -31,7 +31,7 @@ class TestEndToEndFlow:
         # Step 1: Synchronous assign
         resp = self.client.post(
             "/assign",
-            json={"participant_id": "user-001", "covariates": {"age": 25}},
+            json={"participant_id": "user-001", "features": {"age": 25}},
         )
         assert resp.status_code == 200
         data = resp.json()
@@ -64,7 +64,7 @@ class TestEndToEndFlow:
         """Fire-and-forget submit → blocking assign-treatment → verify.
 
         Uses httpx.AsyncClient so the background task created by
-        submit-covariates can run concurrently with the blocking
+        submit-raw_features can run concurrently with the blocking
         assign-treatment endpoint on the same event loop.
         """
         async with httpx.AsyncClient(
@@ -73,8 +73,8 @@ class TestEndToEndFlow:
         ) as ac:
             # Step 1: Fire-and-forget
             resp = await ac.post(
-                "/submit-covariates",
-                json={"participant_id": "user-002", "covariates": {"age": 30}},
+                "/submit-features",
+                json={"participant_id": "user-002", "features": {"age": 30}},
             )
             assert resp.status_code == 202
             assert resp.json()["participant_id"] == "user-002"
@@ -101,7 +101,7 @@ class TestEndToEndFlow:
                 "/assign",
                 json={
                     "participant_id": f"p-{i:03d}",
-                    "covariates": {"age": 20 + i},
+                    "features": {"age": 20 + i},
                 },
             )
             assert resp.status_code == 200
@@ -118,7 +118,7 @@ class TestEndToEndFlow:
         # Assign
         self.client.post(
             "/assign",
-            json={"participant_id": "m1", "covariates": {"age": 30}},
+            json={"participant_id": "m1", "features": {"age": 30}},
         )
 
         # Respond
@@ -197,7 +197,7 @@ class TestMetricsEndpoint:
         for i in range(5):
             self.client.post(
                 "/assign",
-                json={"participant_id": f"p{i}", "covariates": {"age": 25}},
+                json={"participant_id": f"p{i}", "features": {"age": 25}},
             )
 
         resp = self.client.get("/metrics")
@@ -213,7 +213,7 @@ class TestMetricsEndpoint:
         # Assign first
         self.client.post(
             "/assign",
-            json={"participant_id": "p0", "covariates": {"age": 25}},
+            json={"participant_id": "p0", "features": {"age": 25}},
         )
         # Respond
         self.client.post(
@@ -247,9 +247,9 @@ class TestErrorHandling:
         )
         assert resp.status_code == 404
 
-    def test_submit_covariates_invalid_body(self):
+    def test_submit_features_invalid_body(self):
         """Invalid request body returns 422."""
-        resp = self.client.post("/submit-covariates", json={"bad": "data"})
+        resp = self.client.post("/submit-features", json={"bad": "data"})
         assert resp.status_code == 422
 
     def test_submit_response_invalid_body(self):
@@ -273,7 +273,7 @@ class TestTrainEndpoint:
         for i in range(n):
             resp = self.client.post(
                 "/assign",
-                json={"participant_id": f"train-{i:03d}", "covariates": {"age": 20 + i}},
+                json={"participant_id": f"train-{i:03d}", "features": {"age": 20 + i}},
             )
             assert resp.status_code == 200
             if i == 0:
@@ -311,7 +311,7 @@ class TestTrainEndpoint:
         # New assignment should use the new version
         resp = self.client.post(
             "/assign",
-            json={"participant_id": "post-train-001", "covariates": {"age": 30}},
+            json={"participant_id": "post-train-001", "features": {"age": 30}},
         )
         assert resp.status_code == 200
         assert resp.json()["model_version"] == new_version

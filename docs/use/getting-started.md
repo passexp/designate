@@ -43,7 +43,7 @@ Designate runs in two ways: as a **Python library** (everything in-process, no s
 
     exp = Experiment(
         treatments=DiscreteTreatments(labels=["control", "treatment"]),
-        covariates={
+        raw_features={
             "age": Numeric(min=18, max=80),
             "income": Numeric(),
             "country": Categorical(values=["us", "uk", "de"]),
@@ -55,7 +55,7 @@ Designate runs in two ways: as a **Python library** (everything in-process, no s
     )
     ```
 
-    `ThompsonSampling()` is the default model; `outcome=BinaryOutcome()` makes every submitted outcome be checked as 0/1 (omit it to accept any finite number). In-memory SQLite and in-memory storage are used automatically. Covariates reach the model unnormalized unless you pass a feature graph with `features=` and `output=` (see [Feature Graphs](../understand/feature-graph.md)); Thompson Sampling ignores covariates, so it needs none.
+    `ThompsonSampling()` is the default model; `outcome=BinaryOutcome()` makes every submitted outcome be checked as 0/1 (omit it to accept any finite number). In-memory SQLite and in-memory storage are used automatically. Raw features reach the model unnormalized unless you pass a feature graph with `transforms=` and `output=` (see [Feature Graphs](../understand/feature-graph.md)); Thompson Sampling ignores features, so it needs none.
 
     ### Assign a treatment
 
@@ -64,7 +64,7 @@ Designate runs in two ways: as a **Python library** (everything in-process, no s
     print(result.to_label())  # "control" or "treatment"
     ```
 
-    The `assign` method validates covariates, runs them through the feature graph (updating its running statistics), computes treatment probabilities from the current model, samples a treatment, and persists the result.
+    The `assign` method validates the raw features, runs them through the feature graph (updating its running statistics), computes treatment probabilities from the current model, samples a treatment, and persists the result.
 
     ### Record an outcome
 
@@ -122,7 +122,7 @@ Designate runs in two ways: as a **Python library** (everything in-process, no s
       name: "my-first-experiment"
       description: "A simple A/B test"
 
-    covariates:
+    raw_features:
       age:
         type: numeric
         min: 18
@@ -131,7 +131,7 @@ Designate runs in two ways: as a **Python library** (everything in-process, no s
         type: categorical
         values: ["us", "uk", "de", "fr"]
 
-    features:
+    transforms:
       age_z:
         inputs: [age]
         steps: [standard]
@@ -155,7 +155,7 @@ Designate runs in two ways: as a **Python library** (everything in-process, no s
 
     This configures:
 
-    - **Two covariates**: `age` (numeric, required, between 18 and 100) and `country` (one of four
+    - **Two raw features**: `age` (numeric, required, between 18 and 100) and `country` (one of four
       values). Both are required because neither has a `default`.
     - **A feature graph**: `age` is z-scored online and `country` is one-hot encoded. See
       [Feature Graphs](../understand/feature-graph.md).
@@ -183,14 +183,14 @@ Designate runs in two ways: as a **Python library** (everything in-process, no s
 
     ### Assign a treatment
 
-    Submit covariates and get a treatment assignment in a single call:
+    Submit raw features and get a treatment assignment in a single call:
 
     ```bash
     curl -X POST http://localhost:8000/assign \
       -H "Content-Type: application/json" \
       -d '{
         "participant_id": "user-001",
-        "covariates": {"age": 32, "country": "us"}
+        "features": {"age": 32, "country": "us"}
       }'
     ```
 
@@ -212,17 +212,17 @@ Designate runs in two ways: as a **Python library** (everything in-process, no s
     curl http://localhost:8000/get-treatment/user-001
     ```
 
-    ??? note "Async alternative: submit-covariates + assign-treatment"
+    ??? note "Async alternative: submit-features + assign-treatment"
         For high-throughput scenarios where you want to decouple submission from assignment, use the async two-step pattern:
 
-        **Step 1:** Submit covariates. The request returns `202 Accepted` immediately; its `status` is `"already_pending"` instead of `"accepted"` if an assignment for that participant is already running:
+        **Step 1:** Submit raw features. The request returns `202 Accepted` immediately; its `status` is `"already_pending"` instead of `"accepted"` if an assignment for that participant is already running:
 
         ```bash
-        curl -X POST http://localhost:8000/submit-covariates \
+        curl -X POST http://localhost:8000/submit-features \
           -H "Content-Type: application/json" \
           -d '{
             "participant_id": "user-002",
-            "covariates": {"age": 45, "country": "uk"}
+            "features": {"age": 45, "country": "uk"}
           }'
         ```
 
@@ -255,7 +255,7 @@ Designate runs in two ways: as a **Python library** (everything in-process, no s
 
 - [End-to-End Experiment](examples/end-to-end.ipynb) — the full lifecycle: assign, collect outcomes, retrain, analyze
 - [Examples](examples/index.md) — runnable notebooks organized by task
-- [Choose a Model](choose-model.md) — compare the eight assignment models
+- [Choose a Model](models/index.md) — compare the eight assignment models
 - [Configuring Experiments](configuration.md) — annotated config examples
 - [Deployment](deployment.md) — Docker, PostgreSQL, and production setup
 - [REST API Reference](../reference/rest-api.md) — full endpoint documentation

@@ -16,7 +16,7 @@ change, compare two revisions on one machine with `make -C profiling bench`
 | `assign-train-cycle` | assign → submit_outcome, then train, twice over |
 | `replay` | `analysis.replay.replay()` over a finished experiment |
 
-The experiment is a three-arm pricing test with four mixed-type covariates,
+The experiment is a three-arm pricing test with four mixed-type raw features,
 Thompson Sampling, and the in-memory database and model storage.
 
 ## Timings
@@ -49,7 +49,7 @@ wall-clock samples: the top 10 per workload, as a share of all samples.
 | 1.4% | `<frozen importlib._bootstrap_external>:_compile_bytecode` |
 | 1.4% | `designate/src/designate/db/base.py:DatabaseBackend._execute` |
 | 1.1% | `onorm/src/onorm/graph.py:Graph._run` |
-| 1.1% | `profiling/driver.py:_gen_covariates` |
+| 1.1% | `profiling/driver.py:_gen_raw_features` |
 | 0.9% | `designate/src/designate/db/base.py:DatabaseBackend.upsert_participant` |
 
 ### `assign-train-cycle`
@@ -63,7 +63,7 @@ wall-clock samples: the top 10 per workload, as a share of all samples.
 | 2.9% | `<frozen importlib._bootstrap_external>:_compile_bytecode` |
 | 2.6% | `designate/src/designate/db/base.py:DatabaseBackend._execute` |
 | 1.7% | `designate/src/designate/models/base.py:BaseModel.assign_treatment` |
-| 1.5% | `profiling/driver.py:_gen_covariates` |
+| 1.5% | `profiling/driver.py:_gen_raw_features` |
 | 1.5% | `onorm/src/onorm/graph.py:Graph._run` |
 | 1.4% | `numpy/_core/fromnumeric.py:_wrapfunc` |
 | 1.3% | `numpy/_core/fromnumeric.py:argmax` |

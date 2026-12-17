@@ -15,10 +15,10 @@ learned state changes and therefore how the update service rebuilds it:
 
 Mixins add capabilities orthogonal to that choice:
 
-* :class:`CovariateModel` — consumes the covariate vector and needs its
+* :class:`FeatureModel` — consumes the output-feature vector and needs its
   dimension ``D``, which :func:`designate.models.build_model` injects.
 * :class:`ContextFreeModel` — assignment probabilities that do not depend
-  on covariates, computed once per model version by :meth:`BaseModel.prepare`
+  on features, computed once per model version by :meth:`BaseModel.prepare`
   (in the background, when the version is built) and stored with it.
 
 Hyperparameters are declared as a nested pydantic ``Params`` model, so
@@ -43,7 +43,7 @@ from pydantic import BaseModel as _PydanticModel
 from pydantic import ConfigDict
 
 from designate._hashing import stable_id
-from designate.types import AssignmentResult, Covariates, DiscreteAssignment, Observation
+from designate.types import AssignmentResult, DiscreteAssignment, Features, Observation
 
 from .rng import restore_rng_state, serialize_rng_state
 
@@ -60,7 +60,7 @@ EVALUATION_STREAM = 3
 
 #: ``raw_data`` marker on participants registered by :meth:`BaseModel.uniform_fallback`.
 UNIFORM_FALLBACK = "browser_uniform_fallback"
-#: ``raw_data`` key holding that marker; reserved (no covariate may use it) for such models.
+#: ``raw_data`` key holding that marker; reserved (no raw feature may use it) for such models.
 ASSIGNMENT_METHOD_KEY = "assignment_method"
 
 
@@ -106,7 +106,7 @@ class BaseModel(ABC):
 
     Randomness has three sources.  :meth:`assign` draws from a generator
     keyed by ``(seed, participant key)``, so an assignment depends only on
-    the model state, the covariates and the participant — not on how many
+    the model state, the output features and the participant — not on how many
     assignments came before, restarts or which process served it.
     :meth:`version_rng` is keyed by ``(seed, n_training_samples)``, for
     work done once per model version in :meth:`prepare`.  The model's own
@@ -173,7 +173,7 @@ class BaseModel(ABC):
         """Set learned state to the prior."""
 
     @abstractmethod
-    def compute_treatment_probs(self, processed_covariates: Covariates) -> dict[str, float]:
+    def compute_treatment_probs(self, features: Features) -> dict[str, float]:
         """Return assignment probabilities keyed by treatment label (pure query)."""
 
     def _get_state(self) -> dict[str, Any]:
@@ -231,12 +231,12 @@ class BaseModel(ABC):
         return list(self.treatment_labels)
 
     def assign(
-        self, covariates: Covariates, *, key: str, assignment_index: int | None = None
+        self, features: Features, *, key: str, assignment_index: int | None = None
     ) -> AssignmentResult:
         """Assign the participant identified by *key* (the entry point services use).
 
         Runs :meth:`assign_treatment` with the generator keyed by
-        ``(seed, key)``, so the same model state, covariates and key always
+        ``(seed, key)``, so the same model state, output features and key always
         give the same assignment and probabilities.  For a model with
         ``uses_assignment_index``, *assignment_index* (the number of
         participants already assigned under this model version) is passed to
@@ -244,8 +244,8 @@ class BaseModel(ABC):
         """
         with self._keyed_rng(key):
             if assignment_index is None:
-                return self.assign_treatment(covariates)
-            return self.assign_treatment_at(covariates, assignment_index)
+                return self.assign_treatment(features)
+            return self.assign_treatment_at(features, assignment_index)
 
     @contextmanager
     def _keyed_rng(self, key: str) -> Generator[None]:
@@ -256,18 +256,16 @@ class BaseModel(ABC):
         finally:
             self._rng = saved
 
-    def assign_treatment(self, covariates: Covariates) -> AssignmentResult:
+    def assign_treatment(self, features: Features) -> AssignmentResult:
         """Sample a treatment from :meth:`compute_treatment_probs` (uses the current generator)."""
-        probs = self.compute_treatment_probs(covariates)
+        probs = self.compute_treatment_probs(features)
         self.last_assignment_probs = probs
         keys = list(probs)
         weights = np.array([probs[k] for k in keys])
         key = keys[int(self._rng.choice(len(keys), p=weights / weights.sum()))]
         return self.result_type.from_label(key)
 
-    def assign_treatment_at(
-        self, covariates: Covariates, assignment_index: int
-    ) -> AssignmentResult:
+    def assign_treatment_at(self, features: Features, assignment_index: int) -> AssignmentResult:
         """Assign the participant at zero-based *assignment_index* within this model version.
 
         Models with a prespecified schedule set ``uses_assignment_index`` and
@@ -276,7 +274,7 @@ class BaseModel(ABC):
         if assignment_index < 0:
             msg = f"assignment_index must be non-negative, got {assignment_index}"
             raise ValueError(msg)
-        return self.assign_treatment(covariates)
+        return self.assign_treatment(features)
 
     # ── Client-drawn fallback assignments ────────────────────────────
 
@@ -360,10 +358,10 @@ class BaseModel(ABC):
         return instance
 
 
-class CovariateModel(BaseModel):
-    """Mixin for models that consume the covariate vector.
+class FeatureModel(BaseModel):
+    """Mixin for models that consume the output-feature vector.
 
-    ``D`` is the processed feature dimension; :func:`build_model` injects it
+    ``D`` is the dimension of the output features; :func:`build_model` injects it
     from the experiment's preprocessing, so configs never state it.
     """
 
@@ -386,7 +384,7 @@ class CovariateModel(BaseModel):
 
 
 class ContextFreeModel(BaseModel):
-    """A model whose assignment probabilities do not depend on covariates.
+    """A model whose assignment probabilities do not depend on the output features.
 
     The probability vector is a function of the model version alone, so it
     is computed once per version by :meth:`prepare` and stored in the
@@ -403,7 +401,7 @@ class ContextFreeModel(BaseModel):
     def _compute_prepared(self) -> dict[str, float]:
         return self._version_probs()
 
-    def compute_treatment_probs(self, processed_covariates: Covariates) -> dict[str, float]:
+    def compute_treatment_probs(self, features: Features) -> dict[str, float]:
         """The version's precomputed probabilities (computed now if not yet prepared)."""
         self.prepare()
         return dict(self._prepared)
@@ -437,7 +435,7 @@ class AssignmentTimeModel(BaseModel):
     """
 
     @abstractmethod
-    def assign_treatment(self, covariates: Covariates) -> AssignmentResult:
+    def assign_treatment(self, features: Features) -> AssignmentResult:
         """Assign and advance state (**mutates**)."""
 
     @abstractmethod

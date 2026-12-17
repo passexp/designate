@@ -15,7 +15,7 @@
 [![License](https://img.shields.io/pypi/l/designate-core)](https://pypi.org/project/designate-core/)
 [![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-000000.svg)](https://github.com/astral-sh/ruff)
 
-Designate handles treatment assignment for experiments. Covariates pass through a configurable graph of streaming transforms (winsorizing, encoding, whitening, ...), groups stay balanced, and models adapt as outcomes arrive. Model retraining, versioning, and normalization happen automatically once an experiment is running.
+Designate handles treatment assignment for experiments. Participant features pass through a configurable graph of streaming transforms (winsorizing, encoding, whitening, ...), groups stay balanced, and models adapt as outcomes arrive. Model retraining, versioning, and normalization happen automatically once an experiment is running.
 
 Designate is in **beta**. The pipeline works end-to-end, but this release is aimed at early adopters: running a deployed experiment takes some DevOps experience (Docker, PostgreSQL, a server you can administer). It will get easier; it is not easy yet.
 
@@ -34,7 +34,7 @@ Designate is in **beta**. The pipeline works end-to-end, but this release is aim
 ```
 designate/
 ├── designate/    # designate-core — models, services, storage, config
-├── onorm/        # onorm — online normalization for streaming covariates
+├── onorm/        # onorm — online normalization for streaming features
 ├── runner/       # designate-runner — FastAPI deployment app
 └── analysis/     # designate-analysis — JupyterLab analysis environment
 ```
@@ -70,7 +70,7 @@ Full documentation lives at **[design-ate.dev](https://design-ate.dev)**:
 
 - [Get Started](https://design-ate.dev/use/getting-started/) — From zero to a running experiment
 - [Examples](https://design-ate.dev/use/examples/) — Runnable notebooks for every experiment type
-- [Understand](https://design-ate.dev/understand/) — How Designate works: feature graphs, normalization, assignment models, versioning
+- [Understand](https://design-ate.dev/understand/) — How Designate works: feature graphs, assignment models, versioning
 - [Use](https://design-ate.dev/use/getting-started/) — Choosing a model and normalization, configuration, deployment, analysis
 - [Reference](https://design-ate.dev/reference/config-schema/) — Config schema, environment variables, REST API, onorm API
 

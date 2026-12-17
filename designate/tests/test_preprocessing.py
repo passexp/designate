@@ -20,15 +20,15 @@ from onorm import (
 )
 
 
-def _config(covariates: dict, features: dict | None = None, output=None) -> ExperimentConfig:
+def _config(raw_features: dict, features: dict | None = None, output=None) -> ExperimentConfig:
     data: dict[str, Any] = {
         "experiment": {"name": "t"},
-        "covariates": covariates,
+        "raw_features": raw_features,
         "treatments": {"labels": ["A", "B"]},
         "model": {"type": "fixed_probability"},
     }
     if features is not None:
-        data |= {"features": features, "output": output}
+        data |= {"transforms": features, "output": output}
     return ExperimentConfig.model_validate(data)
 
 
@@ -36,7 +36,7 @@ RICH = {
     "age": {"type": "numeric", "min": 0},
     "income": {"type": "numeric", "default": 40_000},
     "country": {"type": "categorical", "values": ["DE", "FR", "US"]},
-    "city": {"type": "categorical"},
+    "city": {"type": "open_categorical"},
     "emb": {"type": "vector", "dim": 2},
     "member": {"type": "boolean", "default": False},
 }
@@ -170,7 +170,7 @@ class TestPreprocessor:
 def test_hash_marks_the_right_columns_categorical():
     """Regression: categorical positions were input indices, not column offsets."""
     config = _config(
-        {"emb": {"type": "vector", "dim": 3}, "city": {"type": "categorical"}},
+        {"emb": {"type": "vector", "dim": 3}, "city": {"type": "open_categorical"}},
         {"h": {"inputs": ["emb", "city"], "steps": [{"hash": {"n_features_out": 8}}]}},
         "h",
     )
