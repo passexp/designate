@@ -35,7 +35,7 @@ evaluated on a balanced, non-adaptive schedule, use
 [Pairwise Rank Then Evaluate](pairwise-rank-then-evaluate.md).
 
 **"I need balanced groups and better precision for treatment effect estimation."**
-Use [Balancing Walk Design](bwd.md). BWD actively maintains multivariate covariate balance, which improves the precision of treatment effect estimates compared to pure randomization — important when covariates vary in scale and you need comparable groups (e.g., clinical trials).
+Use [Balancing Walk Design](bwd.md). BWD actively maintains multivariate covariate balance, which improves the precision of treatment effect estimates compared to pure randomization — important when raw features vary in scale and you need comparable groups (e.g., clinical trials).
 
 **"I want personalised treatment — different participants should get different arms."**
 Use [Linear Thompson Sampling](linear-thompson-sampling.md). The model learns a linear reward function per arm from the output features, so it can assign different treatments to different participant profiles while still exploring.

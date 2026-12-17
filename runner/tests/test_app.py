@@ -25,7 +25,7 @@ class TestEndpoints:
         assert data["status"] == "healthy"
         assert data["database"] is True
 
-    def test_submit_covariates_returns_202(self):
+    def test_submit_features_returns_202(self):
         resp = self.client.post(
             "/submit-features",
             json={"participant_id": "p1", "features": {"age": 30}},
@@ -174,7 +174,7 @@ class TestRunnerRegressions:
         assert data["ready"] is True
         assert data["model_version"] == self.orch.model_version
 
-    def test_invalid_background_covariates_are_422_at_submission(self):
+    def test_invalid_background_features_are_422_at_submission(self):
         """Regression: invalid raw features got 202, then 404 from /assign-treatment."""
         resp = self.client.post(
             "/submit-features", json={"participant_id": "bad", "features": {"age": "x"}}

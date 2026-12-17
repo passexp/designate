@@ -440,7 +440,7 @@ class ModelConfig(BaseModel):
         if derived:
             msg = (
                 f"hyperparameters {sorted(derived)} are derived from the experiment config "
-                "(treatments, raw features, model.seed); remove them"
+                "(treatments, the output features, model.seed); remove them"
             )
             raise ValueError(msg)
         cls.Params.model_validate(self.hyperparameters)

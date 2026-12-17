@@ -533,15 +533,15 @@ class TestAssignmentServicePreprocessing:
         assert all(set(r["processed_data"]) == {"age", "income"} for r in rows)
         assert len({r["processed_data"]["age"] for r in rows}) > 1
 
-    def test_missing_optional_covariate_uses_default(self, norm_config, db, storage):
-        """Regression: a missing optional normalized covariate used to raise KeyError."""
+    def test_missing_optional_raw_feature_uses_default(self, norm_config, db, storage):
+        """Regression: a missing optional normalized raw feature used to raise KeyError."""
         _seed_model(norm_config, db, storage)
         svc = AssignmentService(norm_config, db, storage)
         svc.load_model()
         svc.assign("p1", {"age": 30})
         assert db.get_participant("p1", ["raw_data"])["raw_data"] == {"age": 30}
 
-    def test_missing_required_covariate_raises(self, norm_config, db, storage):
+    def test_missing_required_raw_feature_raises(self, norm_config, db, storage):
         _seed_model(norm_config, db, storage)
         svc = AssignmentService(norm_config, db, storage)
         svc.load_model()

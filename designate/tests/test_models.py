@@ -429,7 +429,7 @@ class TestLinearThompsonSamplingModel:
             m.assign(np.array([float(i), 1.0]), key=f"p{i}")
         assert m._prepared is draws
 
-    def test_probs_depend_on_version_and_covariates_only(self):
+    def test_probs_depend_on_version_and_features_only(self):
         a, b = self._trained(), self._trained()
         x = np.array([0.3, -1.2])
         assert a.compute_treatment_probs(x) == b.compute_treatment_probs(x)
@@ -731,7 +731,7 @@ class TestBWDCovariateBalance:
                     f"exceeds 15*sqrt(D)={15 * np.sqrt(D):.2f}"
                 )
 
-    def test_zero_covariates_no_error(self):
+    def test_zero_features_no_error(self):
         """Zero-valued output features do not cause errors."""
         m = BWDModel(treatment_labels=["A", "B"], D=2, seed=42)
         for _ in range(20):

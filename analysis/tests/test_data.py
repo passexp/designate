@@ -47,14 +47,14 @@ def _insert_participants(db: SQLiteBackend) -> None:
 
 
 class TestParticipantData:
-    def test_from_covariates_without_responses(self):
+    def test_from_raw_features_without_responses(self):
         pd = ParticipantData.from_raw_features([{"x": 1}, {"x": 2}])
         assert len(pd) == 2
         assert pd.raw_features == [{"x": 1}, {"x": 2}]
         assert pd.responses == [None, None]
         assert pd.treatments == [None, None]
 
-    def test_from_covariates_with_responses(self):
+    def test_from_raw_features_with_responses(self):
         pd = ParticipantData.from_raw_features([{"x": 1}, {"x": 2}], responses=[1.0, 0.0])
         assert pd.responses == [1.0, 0.0]
 
@@ -94,7 +94,7 @@ class TestLoadParticipants:
         # p0 was inserted first so created_at is earliest
         assert result.participant_id[0] == "p0"
 
-    def test_covariates_populated(self, db):
+    def test_raw_features_populated(self, db):
         _insert_participants(db)
         result = load_participants(db)
         assert result.raw_features[0] == {"age": 30}

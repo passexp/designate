@@ -247,7 +247,7 @@ class TestErrorHandling:
         )
         assert resp.status_code == 404
 
-    def test_submit_covariates_invalid_body(self):
+    def test_submit_features_invalid_body(self):
         """Invalid request body returns 422."""
         resp = self.client.post("/submit-features", json={"bad": "data"})
         assert resp.status_code == 422

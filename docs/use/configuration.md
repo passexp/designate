@@ -34,9 +34,10 @@ The model is built from the whole config:
 parameter class when the config is loaded, and a config that repeats `treatment_labels`,
 `treatments`, `D` or `seed` there is rejected.
 
-`outcome` records the response type and bounds. The services do not read it: responses are not
-checked against it, and models that rescale outcomes take their bounds from their own
-`outcome_min`/`outcome_max` hyperparameters.
+`outcome` records the response type and bounds, and every submitted response is checked against it:
+a response of the wrong type or outside `min`/`max` is rejected (HTTP 422 from the runner,
+`ValueError` from the Python API). It does not configure the model: models that rescale outcomes
+take their bounds from their own `outcome_min`/`outcome_max` hyperparameters.
 
 ### Raw features and transforms
 
@@ -243,7 +244,7 @@ for sex). BWD uses the output features to choose assignments that keep the arms 
 feature graph stores only running statistics, never raw feature values.
 
 **When to use:** You need balanced covariate distributions across arms (common in clinical trials),
-especially with continuous covariates that vary in scale.
+especially with continuous raw features that vary in scale.
 
 ---
 

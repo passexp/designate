@@ -631,7 +631,7 @@ def test_fallback_replaces_only_a_clean_service_assignment(db, storage):
         svc.register_uniform_fallback("answered", treatment)
 
 
-def test_fallback_with_covariates_trains(db, storage):
+def test_fallback_with_features_trains(db, storage):
     config = _config(raw_features={"age": NumericFeature()})
     svc, updater, _ = _services(config, db, storage)
     svc.register_uniform_fallback("f1", _uniform_fallback(("pair:1:2", "pair:3:4", "pair:1:3"), 6))

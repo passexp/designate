@@ -16,7 +16,7 @@ folds in the responses no version has used yet.
 - You have numeric features that linearly predict reward per arm
 
 !!! note "Model dependence"
-    Linear TS learns a per-arm conditional mean reward, not a treatment effect directly. "Personalisation" is correct to the extent that the linear reward model is well-specified. If the true reward function is nonlinear or involves interactions not in the feature vector, the model may assign suboptimally. See the [custom model system](../../development/custom-models.md) for richer function classes.
+    Linear TS learns a per-arm conditional mean reward, not a treatment effect directly. "Personalisation" is correct to the extent that the linear reward model is well-specified. If the true reward function is nonlinear or involves interactions not among the output features, the model may assign suboptimally. See the [custom model system](../../development/custom-models.md) for richer function classes.
 
 ## How It Works
 
@@ -56,7 +56,7 @@ model:
   hyperparameters:
     alpha: 1.0          # Exploration (posterior variance scale)
     lam: 1.0            # Ridge regularization (prior precision)
-    intercept: true     # Add bias term to feature vector
+    intercept: true     # Add bias term to the output features
     outcome_min: 0      # For rescaling continuous outcomes
     outcome_max: 100
   seed: 42
@@ -126,7 +126,7 @@ result = model.assign_treatment(np.array([0.1, 0.5, 0.2]))
 |-----------|------|---------|-------------|
 | `alpha` | float | 1.0 | Exploration parameter — scales the posterior covariance. Higher values encourage more exploration |
 | `lam` | float | 1.0 | Ridge regularization (prior precision $\lambda I$). Higher values shrink weights toward zero |
-| `intercept` | bool | True | Whether to prepend a 1.0 to the feature vector (bias term) |
+| `intercept` | bool | True | Whether to prepend a 1.0 to the output features (bias term) |
 | `outcome_min` | float | 0.0 | Minimum possible outcome (for rescaling to [0,1]) |
 | `outcome_max` | float | 1.0 | Maximum possible outcome (for rescaling to [0,1]) |
 | `n_mc` | int | 1000 | Posterior weight draws per arm, made once per model version. Probabilities are multiples of `1/n_mc`; a request costs an `n_mc` × K × d product |

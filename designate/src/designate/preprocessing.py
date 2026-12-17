@@ -62,11 +62,11 @@ def build_graph(config: ExperimentConfig) -> Graph:
             anywhere but as the input of an encoding step.
     """
     raw_features = config.raw_features
-    features = dict(config.transforms) if config.transforms else _default_transforms(config)
-    raw_output = config.output if config.transforms else _default_output(config, features)
+    transforms = dict(config.transforms) if config.transforms else _default_transforms(config)
+    raw_output = config.output if config.transforms else _default_output(config, transforms)
     output = [raw_output] if isinstance(raw_output, str) else list(raw_output or [])
 
-    shadowed = sorted(set(features) & set(raw_features))
+    shadowed = sorted(set(transforms) & set(raw_features))
     if shadowed:
         msg = f"Names used for both raw features and transforms: {shadowed}; rename the transforms"
         raise ValueError(msg)
@@ -86,20 +86,20 @@ def build_graph(config: ExperimentConfig) -> Graph:
     built: dict[str, Node] = {}
 
     def build(name: str, path: tuple[str, ...]) -> None:
-        if name in built or name not in features:
+        if name in built or name not in transforms:
             return
         if name in path:
             cycle = " -> ".join((*path[path.index(name) :], name))
             msg = f"Graph has a cycle: {cycle}"
             raise ValueError(msg)
-        for parent in features[name].inputs:
+        for parent in transforms[name].inputs:
             build(parent, (*path, name))
-        feature = features[name]
-        built[name] = Node(feature.inputs, _build_transform(name, feature, config, built))
+        spec = transforms[name]
+        built[name] = Node(spec.inputs, _build_transform(name, spec, config, built))
 
-    for name in features:
+    for name in transforms:
         build(name, ())
-    nodes = {name: built[name] for name in features}
+    nodes = {name: built[name] for name in transforms}
     return Graph(widths, nodes, output, input_names)
 
 
@@ -137,15 +137,15 @@ def _width(name: str, config: ExperimentConfig, nodes: Mapping[str, Node]) -> in
 
 def _build_transform(
     node_name: str,
-    feature: TransformConfig,
+    spec: TransformConfig,
     config: ExperimentConfig,
     nodes: Mapping[str, Node],
 ) -> Normalizer | None:
-    steps = feature.parsed_steps()
+    steps = spec.parsed_steps()
     # Column positions (in the node's concatenated input) fed by categorical raw features.
     categorical: list[int] = []
     offset = 0
-    for name in feature.inputs:
+    for name in spec.inputs:
         width = _width(name, config, nodes)
         if isinstance(config.raw_features.get(name), _CATEGORICAL):
             categorical.extend(range(offset, offset + width))
@@ -158,8 +158,8 @@ def _build_transform(
         )
         raise ValueError(msg)
 
-    width = sum(_width(p, config, nodes) for p in feature.inputs)
-    transforms: list[Normalizer] = []
+    width = sum(_width(p, config, nodes) for p in spec.inputs)
+    stages: list[Normalizer] = []
     for i, (step, params) in enumerate(steps):
         try:
             if step in _NUMERIC_STEPS:
@@ -169,27 +169,27 @@ def _build_transform(
                 params = {"n_features_out": _DEFAULT_HASH_WIDTH, **params}
                 transform = FeatureHasher(n_dim=width, categorical=cats, **params)
             else:
-                transform = _encoder(node_name, feature, config, step, params, i)
+                transform = _encoder(node_name, spec, config, step, params, i)
         except TypeError as exc:
             msg = f"Transform {node_name!r}: invalid parameters for step {step!s}: {exc}"
             raise ValueError(msg) from None
-        transforms.append(transform)
+        stages.append(transform)
         width = transform.n_out
-    if not transforms:
+    if not stages:
         return None
-    return transforms[0] if len(transforms) == 1 else Pipeline(transforms)
+    return stages[0] if len(stages) == 1 else Pipeline(stages)
 
 
 def _encoder(
     node_name: str,
-    feature: TransformConfig,
+    spec: TransformConfig,
     config: ExperimentConfig,
     step: Step,
     params: dict[str, Any],
     position: int,
 ) -> Normalizer:
-    raw = config.raw_features.get(feature.inputs[0])
-    if position != 0 or len(feature.inputs) != 1 or not isinstance(raw, CategoricalFeature):
+    raw = config.raw_features.get(spec.inputs[0])
+    if position != 0 or len(spec.inputs) != 1 or not isinstance(raw, CategoricalFeature):
         msg = (
             f"Transform {node_name!r}: {step!s} must be the first step of a transform whose "
             "single input is a `categorical` raw feature"

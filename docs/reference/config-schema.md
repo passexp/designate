@@ -453,7 +453,7 @@ updates:
   retrain_every: 400
 ```
 
-### Covariate-balanced assignment with a whitened feature vector
+### Covariate-balanced assignment with whitened output features
 
 ```yaml
 experiment:

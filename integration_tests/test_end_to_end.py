@@ -154,8 +154,8 @@ class TestCrossPackageFlow:
         assert row["raw_data"]["gender"] == "M"
         assert set(row["processed_data"]) == {"age", "income", "gender=M", "gender=F", "active"}
 
-    def test_multi_participant_with_varied_covariates(self, rich_config, db, storage):
-        """Multiple participants with different covariate values."""
+    def test_multi_participant_with_varied_raw_features(self, rich_config, db, storage):
+        """Multiple participants with different raw feature values."""
         _seed_model(db, storage, treatments=("control", "treatment"))
 
         svc = AssignmentService(rich_config, db, storage)

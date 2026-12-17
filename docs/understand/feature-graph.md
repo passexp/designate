@@ -290,6 +290,9 @@ participant arrives. `load_config` and `ExperimentConfig.model_validate` raise a
 | Repeated output columns | `Output feature names are not unique: [...]` |
 | `transforms` without `output` | `` `output` must name the feature(s) that form the output features `` |
 
+The first two messages come from [onorm](#using-onorm-directly), which builds the graph and calls
+raw features *inputs* and transforms *nodes*.
+
 A saved preprocessor state is also checked against the graph: loading state whose feature names
 differ from the config's raises `ValueError`.
 

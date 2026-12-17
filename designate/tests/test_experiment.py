@@ -168,7 +168,7 @@ class TestExperimentThompsonSampling:
         assert new_version != old_version
         assert exp.model_version == new_version
 
-    def test_multiple_covariates(self):
+    def test_multiple_raw_features(self):
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("A", "B")),
             raw_features={
@@ -277,7 +277,7 @@ class TestExperimentBWD:
         assert model.D == len(exp._assignment_svc.feature_names) == 5
 
     @pytest.mark.parametrize("model", [BWD(), LinearThompsonSampling(n_mc=50)])
-    def test_covariate_models_with_categorical_and_boolean(self, model):
+    def test_feature_models_with_categorical_and_boolean(self, model):
         """Regression: D used to count numeric raw features only, so assign() crashed."""
         exp = Experiment(
             treatments=DiscreteTreatments(labels=("A", "B")),
@@ -333,7 +333,7 @@ class TestExperimentFixedProbability:
 
 
 class TestConfigGeneration:
-    def test_covariates_are_stored_as_given(self):
+    def test_raw_features_are_stored_as_given(self):
         covs = {"x": Numeric(min=0, max=100), "cat": Categorical(values=("a", "b"))}
         exp = Experiment(treatments=DiscreteTreatments(labels=("A", "B")), raw_features=covs)
         assert exp.config.raw_features == covs
@@ -555,8 +555,8 @@ class TestExperimentTsallisInf:
         assert exp.config.model.hyperparameters["outcome_max"] == 10.0
 
 
-def test_experiment_without_covariates():
-    """Regression: an empty covariate schema crashed at the first assignment."""
+def test_experiment_without_raw_features():
+    """Regression: an empty raw-feature schema crashed at the first assignment."""
     exp = Experiment(
         treatments=DiscreteTreatments(labels=["a", "b"]), raw_features={}, model=ThompsonSampling()
     )

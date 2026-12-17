@@ -329,7 +329,7 @@ def _pair_config(model_type: str, raw_features: dict | None = None, **hyperparam
 
 PAIR_CONFIGS = {
     "bt": _pair_config(ModelType.BT_SET_DISAGREEMENT),
-    "bt_covariates": _pair_config(ModelType.BT_SET_DISAGREEMENT, {"x": NumericFeature()}),
+    "bt_raw_features": _pair_config(ModelType.BT_SET_DISAGREEMENT, {"x": NumericFeature()}),
     "staged": _pair_config(
         ModelType.PAIRWISE_RANK_THEN_EVALUATE,
         transition_after_observations=20,

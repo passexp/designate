@@ -46,7 +46,7 @@ and an update trains a new version from them, which then replaces the active one
 
 ```mermaid
 flowchart LR
-    cov(["raw features"]) --> fg["Feature graph"] --> active["Active model<br/>version"] --> trt(["treatment"])
+    raw(["raw features"]) --> fg["Feature graph"] --> active["Active model<br/>version"] --> trt(["treatment"])
     trt -. "logged" .-> db
     out(["outcome"]) --> db[("Database")] --> upd["Model update<br/>(background)"] --> new["New version"]
     new -->|"becomes active"| active

@@ -291,7 +291,7 @@ features:
 - `Preprocessor(config)` owns the graph. `encode(raw)` validates each
   raw feature against its schema and encodes it as an input feature, a float
   vector (defaults applied); `partial_fit_transform(raw)` updates every
-  transform and returns the output features; `transform(raw)` returns it without learning; `feature_names`
+  transform and returns the output features; `transform(raw)` returns them without learning; `feature_names`
   lists the output names; `as_dict(x)` labels a vector for `processed_data`;
   `to_json()` / `load_json()` serialize the graph.
 - `features_to_array(processed, feature_names)` turns a stored

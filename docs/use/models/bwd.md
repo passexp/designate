@@ -12,7 +12,7 @@ assignment made during a retrain or before a restart.
 
 - You need balanced covariate distributions across treatment arms
 - Common in clinical trials, social science experiments, and any setting where comparable groups are critical
-- Covariates vary in scale and you want multivariate balance
+- Your raw features vary in scale and you want multivariate balance
 - You don't need outcome-adaptive assignment — BWD ignores outcomes
 
 ## How It Works

@@ -144,7 +144,7 @@ def _config_with(raw_features: dict, **overrides) -> ExperimentConfig:
         ({"type": "vector", "dim": 3}, VectorFeature),
     ],
 )
-def test_covariate_kinds(spec, cls):
+def test_raw_feature_kinds(spec, cls):
     assert isinstance(_config_with({"c": spec}).raw_features["c"], cls)
 
 
@@ -170,7 +170,7 @@ def test_invalid_features(spec, match):
 
 
 @pytest.mark.parametrize(
-    ("cov", "raw", "expected"),
+    ("feature", "raw", "expected"),
     [
         (NumericFeature(min=0), 2.5, [2.5]),
         (IntegerFeature(), 3, [3.0]),
@@ -180,12 +180,12 @@ def test_invalid_features(spec, match):
         (NumericFeature(default=7.0), None, [7.0]),
     ],
 )
-def test_encode(cov, raw, expected):
-    assert cov.encode("c", raw).tolist() == expected
+def test_encode(feature, raw, expected):
+    assert feature.encode("c", raw).tolist() == expected
 
 
 @pytest.mark.parametrize(
-    ("cov", "raw", "match"),
+    ("feature", "raw", "match"),
     [
         (NumericFeature(), None, "Missing required raw feature"),
         (NumericFeature(min=0), -1, "below minimum"),
@@ -197,17 +197,17 @@ def test_encode(cov, raw, expected):
         (VectorFeature(dim=2), [1.0], "length 2"),
     ],
 )
-def test_encode_rejects(cov, raw, match):
+def test_encode_rejects(feature, raw, match):
     with pytest.raises(ValueError, match=match):
-        cov.encode("c", raw)
+        feature.encode("c", raw)
 
 
 def test_open_categorical_ids_are_stable_and_exact():
-    cov = OpenCategoricalFeature()
-    a = cov.encode("c", "Berlin")[0]
-    assert a == cov.encode("c", "Berlin")[0] == float(stable_id("Berlin"))
+    feature = OpenCategoricalFeature()
+    a = feature.encode("c", "Berlin")[0]
+    assert a == feature.encode("c", "Berlin")[0] == float(stable_id("Berlin"))
     assert a < 2**53 and a.is_integer()
-    assert a != cov.encode("c", "Paris")[0]
+    assert a != feature.encode("c", "Paris")[0]
 
 
 # ── Feature graph ──
