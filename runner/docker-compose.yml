@@ -1,6 +1,6 @@
 services:
   doltgresql:
-    image: dolthub/doltgresql:1.5.3
+    image: dolthub/doltgresql:1.6.1
     restart: unless-stopped
     environment:
       DOLTGRES_DB: designate
