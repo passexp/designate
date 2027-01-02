@@ -62,8 +62,8 @@ class TestErrorCodes:
         assert set(body) == {"detail", "code"}
         return resp.status_code, body["code"]
 
-    def _assign(self, pid: str = "p1", covariates: dict | None = None):
-        body = {"participant_id": pid, "covariates": covariates or {"age": 30}}
+    def _assign(self, pid: str = "p1", raw_features: dict | None = None):
+        body = {"participant_id": pid, "features": raw_features or {"age": 30}}
         return self.client.post("/assign", json=body)
 
     def _respond(self, response, pid: str = "p1"):
@@ -73,15 +73,15 @@ class TestErrorCodes:
     def test_request_schema_errors(self):
         resp = self.client.post("/assign", json={"participant_id": "p1"})
         assert self._error(resp) == (422, "invalid_request")
-        assert resp.json()["detail"][0]["loc"] == ["body", "covariates"]
+        assert resp.json()["detail"][0]["loc"] == ["body", "features"]
         resp = self.client.get("/assign-treatment/p1?timeout=0")
         assert self._error(resp) == (422, "invalid_request")
 
     def test_assignment_errors(self):
-        assert self._error(self._assign(covariates={"age": "old"})) == (422, "invalid_covariates")
-        body = {"participant_id": "p2", "covariates": {"age": "old"}}
-        resp = self.client.post("/submit-covariates", json=body)
-        assert self._error(resp) == (422, "invalid_covariates")
+        assert self._error(self._assign(raw_features={"age": "old"})) == (422, "invalid_features")
+        body = {"participant_id": "p2", "features": {"age": "old"}}
+        resp = self.client.post("/submit-features", json=body)
+        assert self._error(resp) == (422, "invalid_features")
         for path in ("/get-treatment/ghost", "/assign-treatment/ghost"):
             assert self._error(self.client.get(path)) == (404, "participant_not_assigned")
 

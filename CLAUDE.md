@@ -1,20 +1,20 @@
 # Designate
 
-Designate is an online experimental design platform. It orchestrates real-time participant assignment, covariate normalization, and adaptive treatment balancing across a uv workspace of four packages.
+Designate is an online experimental design platform. It orchestrates real-time participant assignment, feature normalization, and adaptive treatment balancing across a uv workspace of four packages.
 
 ## Architecture
 
 ```
 designate/                    # Workspace root
 ├── designate/                # PyPI: designate-core — models, services, storage, config
-├── onorm/                    # PyPI: onorm — online normalization (streaming covariate preprocessing)
+├── onorm/                    # PyPI: onorm — online normalization (streaming feature preprocessing)
 ├── runner/                   # PyPI: designate-runner — FastAPI deployment app
 ├── analysis/                 # PyPI: designate-analysis — JupyterLab analysis environment
 ├── pyproject.toml            # Workspace config, shared ruff/ty settings
 └── .github/workflows/        # CI + PyPI publishing
 ```
 
-**Data flow:** Participant covariates arrive via the runner API → onorm normalizes them incrementally → designate assigns treatment while maintaining covariate balance → designate persists results and manages model lifecycle.
+**Data flow:** Participant raw features arrive via the runner API → the feature graph (onorm) turns them into output features incrementally → designate assigns treatment while maintaining covariate balance → designate persists results and manages model lifecycle.
 
 **Dependencies:** designate-core depends on onorm; runner depends on designate-core; analysis depends on designate-core and onorm.
 

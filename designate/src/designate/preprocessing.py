@@ -1,10 +1,10 @@
-"""Turn raw covariates into the model's feature vector.
+"""Turn raw features into the output features the assignment model sees.
 
-The experiment config's ``features`` block describes a DAG of transforms
-(see :class:`designate.config.schema.FeatureConfig`).  :func:`build_graph`
-compiles it to an :class:`onorm.Graph`; :class:`Preprocessor` validates and
-encodes raw covariates, runs them through the graph, and carries the
-graph's learned state.
+The experiment config's ``transforms`` block describes a DAG of transforms
+(see :class:`designate.config.schema.TransformConfig`).  :func:`build_graph`
+compiles it to an :class:`onorm.Graph`; :class:`Preprocessor` validates raw
+features and encodes them as input features, runs them through the graph,
+and carries the graph's learned state.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from designate.config.schema import CategoricalCovariate, Step
+from designate.config.schema import CategoricalFeature, OpenCategoricalFeature, Step
 from onorm import (
     FeatureHasher,
     Graph,
@@ -32,7 +32,7 @@ from onorm import (
 )
 
 if TYPE_CHECKING:
-    from designate.config.schema import ExperimentConfig, FeatureConfig
+    from designate.config.schema import ExperimentConfig, TransformConfig
 
 __all__ = ["Preprocessor", "build_graph", "features_to_array"]
 
@@ -46,84 +46,87 @@ _NUMERIC_STEPS: dict[Step, Callable[..., Normalizer]] = {
 }
 _ENCODING_STEPS = {Step.ONEHOT, Step.ORDINAL, Step.HASH}
 _DEFAULT_HASH_WIDTH = 32  # a `hash` step without n_features_out (and the default graph)
+_CATEGORICAL = (CategoricalFeature, OpenCategoricalFeature)
 
 
 def build_graph(config: ExperimentConfig) -> Graph:
     """Compile the config's feature graph (or the default one) to an :class:`onorm.Graph`.
 
-    Without a ``features`` block, the default graph passes numeric, integer,
-    boolean and vector covariates through unchanged, one-hot encodes
-    categoricals with ``values`` and hashes open-vocabulary categoricals.
+    Without a ``transforms`` block, the default graph passes numeric,
+    integer, boolean and vector raw features through unchanged, one-hot
+    encodes ``categorical`` raw features and hashes ``open_categorical`` ones.
 
     Raises:
         ValueError: If the graph is invalid — unknown names, cycles, width
-            mismatches, bad step parameters, or a categorical covariate used
+            mismatches, bad step parameters, or a categorical raw feature used
             anywhere but as the input of an encoding step.
     """
-    covariates = config.covariates
-    features = dict(config.features) if config.features else _default_features(config)
-    raw_output = config.output if config.features else _default_output(config, features)
+    raw_features = config.raw_features
+    transforms = dict(config.transforms) if config.transforms else _default_transforms(config)
+    raw_output = config.output if config.transforms else _default_output(config, transforms)
     output = [raw_output] if isinstance(raw_output, str) else list(raw_output or [])
 
-    shadowed = sorted(set(features) & set(covariates))
+    shadowed = sorted(set(transforms) & set(raw_features))
     if shadowed:
-        msg = f"Names used for both inputs and nodes: {shadowed}; rename the feature nodes"
+        msg = f"Names used for both raw features and transforms: {shadowed}; rename the transforms"
         raise ValueError(msg)
     for name in output:
-        if isinstance(covariates.get(name), CategoricalCovariate):
-            msg = f"Categorical covariate {name!r} must be encoded (onehot, ordinal or hash) first"
+        if isinstance(raw_features.get(name), _CATEGORICAL):
+            msg = (
+                f"Categorical raw feature {name!r} must be encoded (onehot, ordinal or hash) first"
+            )
             raise ValueError(msg)
 
-    widths = {name: cov.width for name, cov in covariates.items()}
+    widths = {name: raw.width for name, raw in raw_features.items()}
     input_names = {
-        name: [name] if cov.width == 1 else [f"{name}[{i}]" for i in range(cov.width)]
-        for name, cov in covariates.items()
+        name: [name] if raw.width == 1 else [f"{name}[{i}]" for i in range(raw.width)]
+        for name, raw in raw_features.items()
     }
     # Build parents before children so each transform knows its input width.
     built: dict[str, Node] = {}
 
     def build(name: str, path: tuple[str, ...]) -> None:
-        if name in built or name not in features:
+        if name in built or name not in transforms:
             return
         if name in path:
             cycle = " -> ".join((*path[path.index(name) :], name))
             msg = f"Graph has a cycle: {cycle}"
             raise ValueError(msg)
-        for parent in features[name].inputs:
+        for parent in transforms[name].inputs:
             build(parent, (*path, name))
-        feature = features[name]
-        built[name] = Node(feature.inputs, _build_transform(name, feature, config, built))
+        spec = transforms[name]
+        built[name] = Node(spec.inputs, _build_transform(name, spec, config, built))
 
-    for name in features:
+    for name in transforms:
         build(name, ())
-    nodes = {name: built[name] for name in features}
+    nodes = {name: built[name] for name in transforms}
     return Graph(widths, nodes, output, input_names)
 
 
-def _default_output(config: ExperimentConfig, features: Mapping[str, FeatureConfig]) -> list[str]:
-    """Default output order: each covariate, or the node that encodes it."""
-    encoded = {f.inputs[0]: name for name, f in features.items()}
-    return [encoded.get(name, name) for name in config.covariates]
+def _default_output(
+    config: ExperimentConfig, transforms: Mapping[str, TransformConfig]
+) -> list[str]:
+    """Default output order: each raw feature, or the transform that encodes it."""
+    encoded = {t.inputs[0]: name for name, t in transforms.items()}
+    return [encoded.get(name, name) for name in config.raw_features]
 
 
-def _default_features(config: ExperimentConfig) -> dict[str, FeatureConfig]:
-    from designate.config.schema import FeatureConfig
+def _default_transforms(config: ExperimentConfig) -> dict[str, TransformConfig]:
+    from designate.config.schema import TransformConfig
 
-    features: dict[str, FeatureConfig] = {}
-    for name, cov in config.covariates.items():
-        if isinstance(cov, CategoricalCovariate):
-            if cov.values is None:
-                steps: list[Any] = [Step.HASH]
-                features[f"{name}_hash"] = FeatureConfig(inputs=[name], steps=steps)
-            else:
-                features[f"{name}_onehot"] = FeatureConfig(inputs=[name], steps=[Step.ONEHOT])
-    return features
+    transforms: dict[str, TransformConfig] = {}
+    for name, raw in config.raw_features.items():
+        if isinstance(raw, OpenCategoricalFeature):
+            transforms[f"{name}_hash"] = TransformConfig(inputs=[name], steps=[Step.HASH])
+        elif isinstance(raw, CategoricalFeature):
+            transforms[f"{name}_onehot"] = TransformConfig(inputs=[name], steps=[Step.ONEHOT])
+    return transforms
 
 
 def _width(name: str, config: ExperimentConfig, nodes: Mapping[str, Node]) -> int:
-    """Width of a covariate or an already-built node (unknown names report as 0)."""
-    if name in config.covariates:
-        return config.covariates[name].width
+    """Width of a raw feature or an already-built transform (unknown names report as 0)."""
+    if name in config.raw_features:
+        return config.raw_features[name].width
     node = nodes.get(name)
     if node is None:
         return 0
@@ -134,29 +137,29 @@ def _width(name: str, config: ExperimentConfig, nodes: Mapping[str, Node]) -> in
 
 def _build_transform(
     node_name: str,
-    feature: FeatureConfig,
+    spec: TransformConfig,
     config: ExperimentConfig,
     nodes: Mapping[str, Node],
 ) -> Normalizer | None:
-    steps = feature.parsed_steps()
-    # Column positions (in the node's concatenated input) fed by categorical covariates.
+    steps = spec.parsed_steps()
+    # Column positions (in the node's concatenated input) fed by categorical raw features.
     categorical: list[int] = []
     offset = 0
-    for name in feature.inputs:
+    for name in spec.inputs:
         width = _width(name, config, nodes)
-        if isinstance(config.covariates.get(name), CategoricalCovariate):
+        if isinstance(config.raw_features.get(name), _CATEGORICAL):
             categorical.extend(range(offset, offset + width))
         offset += width
     first = steps[0][0] if steps else None
     if categorical and first not in _ENCODING_STEPS:
         msg = (
-            f"Feature {node_name!r}: categorical inputs must be encoded by a first step "
+            f"Transform {node_name!r}: categorical inputs must be encoded by a first step "
             "of onehot, ordinal or hash"
         )
         raise ValueError(msg)
 
-    width = sum(_width(p, config, nodes) for p in feature.inputs)
-    transforms: list[Normalizer] = []
+    width = sum(_width(p, config, nodes) for p in spec.inputs)
+    stages: list[Normalizer] = []
     for i, (step, params) in enumerate(steps):
         try:
             if step in _NUMERIC_STEPS:
@@ -166,47 +169,42 @@ def _build_transform(
                 params = {"n_features_out": _DEFAULT_HASH_WIDTH, **params}
                 transform = FeatureHasher(n_dim=width, categorical=cats, **params)
             else:
-                transform = _encoder(node_name, feature, config, step, params, i)
+                transform = _encoder(node_name, spec, config, step, params, i)
         except TypeError as exc:
-            msg = f"Feature {node_name!r}: invalid parameters for step {step!s}: {exc}"
+            msg = f"Transform {node_name!r}: invalid parameters for step {step!s}: {exc}"
             raise ValueError(msg) from None
-        transforms.append(transform)
+        stages.append(transform)
         width = transform.n_out
-    if not transforms:
+    if not stages:
         return None
-    return transforms[0] if len(transforms) == 1 else Pipeline(transforms)
+    return stages[0] if len(stages) == 1 else Pipeline(stages)
 
 
 def _encoder(
     node_name: str,
-    feature: FeatureConfig,
+    spec: TransformConfig,
     config: ExperimentConfig,
     step: Step,
     params: dict[str, Any],
     position: int,
 ) -> Normalizer:
-    cov = config.covariates.get(feature.inputs[0])
-    if (
-        position != 0
-        or len(feature.inputs) != 1
-        or not isinstance(cov, CategoricalCovariate)
-        or cov.values is None
-    ):
+    raw = config.raw_features.get(spec.inputs[0])
+    if position != 0 or len(spec.inputs) != 1 or not isinstance(raw, CategoricalFeature):
         msg = (
-            f"Feature {node_name!r}: {step!s} must be the first step of a node whose single "
-            "input is a categorical covariate with `values`"
+            f"Transform {node_name!r}: {step!s} must be the first step of a transform whose "
+            "single input is a `categorical` raw feature"
         )
         raise ValueError(msg)
     if step == Step.ONEHOT:
-        return OneHotEncoder(n_categories=len(cov.values), categories=cov.values, **params)
-    return OrdinalEncoder(n_categories=len(cov.values), **params)
+        return OneHotEncoder(n_categories=len(raw.values), categories=raw.values, **params)
+    return OrdinalEncoder(n_categories=len(raw.values), **params)
 
 
 def features_to_array(processed: Mapping[str, float], feature_names: list[str]) -> np.ndarray:
-    """Order a stored ``processed_data`` mapping as the model's feature vector.
+    """Order a stored ``processed_data`` mapping as the output-feature vector.
 
     An empty mapping (a uniform fallback registration, which has no
-    covariates) gives a vector of NaN.
+    features) gives a vector of NaN.
     """
     if not processed:
         return np.full(len(feature_names), np.nan)
@@ -214,35 +212,35 @@ def features_to_array(processed: Mapping[str, float], feature_names: list[str]) 
 
 
 class Preprocessor:
-    """Validate, encode and transform raw covariates for one experiment.
+    """Validate, encode and transform raw features for one experiment.
 
     Holds the learned state of the feature graph (running means, quantile
     digests, covariances); it is constant-memory and JSON-serializable.
     """
 
     def __init__(self, config: ExperimentConfig) -> None:
-        self._covariates = config.covariates
+        self._raw_features = config.raw_features
         self.graph = build_graph(config)
 
     @property
     def feature_names(self) -> list[str]:
-        """Names of the model-input features, in vector order."""
+        """Names of the output features, in vector order."""
         return self.graph.output_names
 
     def encode(self, raw: Mapping[str, Any]) -> dict[str, np.ndarray]:
-        """Validate raw covariates and encode each as a float vector (defaults applied)."""
-        return {name: cov.encode(name, raw.get(name)) for name, cov in self._covariates.items()}
+        """Validate raw features and encode each as an input feature (defaults applied)."""
+        return {name: f.encode(name, raw.get(name)) for name, f in self._raw_features.items()}
 
     def partial_fit_transform(self, raw: Mapping[str, Any]) -> np.ndarray:
-        """Update the graph's statistics with this participant and return the feature vector."""
+        """Update the graph's statistics with this participant and return the output features."""
         return self.graph.partial_fit_transform(self.encode(raw))
 
     def transform(self, raw: Mapping[str, Any]) -> np.ndarray:
-        """Return the feature vector without updating any state."""
+        """Return the output features without updating any state."""
         return self.graph.transform(self.encode(raw))
 
     def as_dict(self, features: np.ndarray) -> dict[str, float]:
-        """Label a feature vector with :attr:`feature_names` (for storage)."""
+        """Label an output-feature vector with :attr:`feature_names` (for storage)."""
         return dict(zip(self.feature_names, features.tolist(), strict=True))
 
     def to_json(self) -> str:

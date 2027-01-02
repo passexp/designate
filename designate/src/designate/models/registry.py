@@ -5,7 +5,7 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
-from .base import BaseModel, CovariateModel
+from .base import BaseModel, FeatureModel
 from .bt_set_disagreement import BTSetDisagreementModel
 from .bwd_model import BWDModel
 from .dts import DoubleThompsonSamplingModel
@@ -88,14 +88,14 @@ def build_model(config: ExperimentConfig, *, seed: int | None = None) -> BaseMod
 
     This is the only place that turns config into a model: treatment labels
     come from ``treatments``, the feature dimension ``D`` (for
-    :class:`CovariateModel`) from the preprocessing, hyperparameters from
+    :class:`FeatureModel`) from the preprocessing, hyperparameters from
     ``model.hyperparameters`` and the seed from *seed* or ``model.seed``.
     """
     from designate.preprocessing import build_graph
 
     cls = get_model_class(config.model.type)
     kwargs: dict[str, Any] = dict(config.model.hyperparameters)
-    if issubclass(cls, CovariateModel):
+    if issubclass(cls, FeatureModel):
         kwargs["D"] = build_graph(config).n_out
     return cls(
         config.treatment_labels,

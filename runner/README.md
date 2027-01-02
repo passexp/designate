@@ -33,8 +33,8 @@ DESIGNATE_CONFIG=experiment.yaml uvicorn runner.main:app --host 0.0.0.0 --port 8
 
 | Method | Path | Description |
 |--------|------|-------------|
-| POST | `/assign` | Submit covariates and receive the treatment |
-| POST | `/submit-covariates` | Start an assignment in the background (202) |
+| POST | `/assign` | Submit raw features and receive the treatment |
+| POST | `/submit-features` | Start an assignment in the background (202) |
 | GET | `/assign-treatment/{id}` | Wait for a background assignment and return the treatment |
 | GET | `/get-treatment/{id}` | Look up a stored treatment |
 | POST | `/submit-response` | Record a participant's response, once (204) |
@@ -51,5 +51,5 @@ served at `/openapi.json`.
 
 - [REST API reference](https://design-ate.dev/reference/rest-api/) — Request and response bodies, status codes
 - [Deployment guide](https://design-ate.dev/use/deployment/) — Docker setup and infrastructure
-- [Config schema reference](https://design-ate.dev/reference/config-schema/) — Covariates, feature graph, models, updates
+- [Config schema reference](https://design-ate.dev/reference/config-schema/) — Raw features, feature graph, models, updates
 - [Environment variables](https://design-ate.dev/reference/environment-variables/) — Runtime configuration and defaults

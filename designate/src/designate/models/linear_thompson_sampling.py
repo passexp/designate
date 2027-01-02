@@ -6,7 +6,7 @@ are estimated by Monte Carlo — sample a weight vector from each arm's
 Gaussian posterior and count how often each arm scores highest.  The weight
 draws depend only on the model version, so they are drawn once per version
 (:meth:`~designate.models.BaseModel.prepare`); a request scores the
-participant's covariates against them.
+participant's output features against them.
 
 Reference:
     Agrawal, S. & Goyal, N. (2013). Thompson Sampling for Contextual Bandits
@@ -21,10 +21,10 @@ import numpy as np
 from pydantic import Field
 from scipy.linalg import solve_triangular
 
-from designate.types import Covariates, Observation
+from designate.types import Features, Observation
 
 from ._util import rescale
-from .base import CovariateModel, IncrementalModel, ModelParams
+from .base import FeatureModel, IncrementalModel, ModelParams
 
 
 class LinearThompsonSamplingParams(ModelParams):
@@ -33,7 +33,7 @@ class LinearThompsonSamplingParams(ModelParams):
     Attributes:
         alpha: Exploration scale on the posterior covariance.
         lam: Ridge prior precision (``λI``).
-        intercept: Prepend ``1.0`` to the covariate vector.
+        intercept: Prepend ``1.0`` to the output-feature vector.
         outcome_min, outcome_max: Bounds for rescaling responses to ``[0, 1]``.
         n_mc: Posterior weight draws per arm, drawn once per model version.
     """
@@ -46,7 +46,7 @@ class LinearThompsonSamplingParams(ModelParams):
     n_mc: int = Field(default=1000, ge=1)
 
 
-class LinearThompsonSamplingModel(CovariateModel, IncrementalModel):
+class LinearThompsonSamplingModel(FeatureModel, IncrementalModel):
     """Per-arm Bayesian linear regression with posterior ``N(B⁻¹f, αB⁻¹)``.
 
     ``B_a = λI + Σ xᵢxᵢᵀ`` is the precision and ``f_a = Σ rᵢxᵢ`` the
@@ -92,7 +92,7 @@ class LinearThompsonSamplingModel(CovariateModel, IncrementalModel):
     def _update(self, observation: Observation) -> None:
         t = self.treatment_labels[self._label_index(observation.treatment)]
         assert observation.response is not None
-        x = self._expand(observation.covariates)
+        x = self._expand(observation.features)
         r = rescale(observation.response, self.params.outcome_min, self.params.outcome_max)
         self._B[t] += np.outer(x, x)
         self._f[t] += r * x
@@ -115,12 +115,12 @@ class LinearThompsonSamplingModel(CovariateModel, IncrementalModel):
             draws[i] = self.posterior_mean(t) + scale * w
         return draws
 
-    def compute_treatment_probs(self, processed_covariates: Covariates) -> dict[str, float]:
+    def compute_treatment_probs(self, features: Features) -> dict[str, float]:
         labels = self.treatment_labels
         if len(labels) == 1:
             return {labels[0]: 1.0}
         self.prepare()
-        scores = self._prepared @ self._expand(processed_covariates)  # (K, n_mc)
+        scores = self._prepared @ self._expand(features)  # (K, n_mc)
         wins = np.bincount(np.argmax(scores, axis=0), minlength=len(labels))
         return {t: float(w) / self.params.n_mc for t, w in zip(labels, wins, strict=True)}
 

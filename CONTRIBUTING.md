@@ -210,7 +210,7 @@ with four packages:
 | Package | PyPI name | Description |
 |---------|-----------|-------------|
 | `designate/` | `designate-core` | Models, services, storage, config |
-| `onorm/` | `onorm` | Online normalization (streaming covariate preprocessing) |
+| `onorm/` | `onorm` | Online normalization (streaming feature preprocessing) |
 | `runner/` | `designate-runner` | FastAPI deployment app |
 | `analysis/` | `designate-analysis` | JupyterLab analysis environment |
 

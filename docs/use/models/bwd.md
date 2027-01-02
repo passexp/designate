@@ -12,7 +12,7 @@ assignment made during a retrain or before a restart.
 
 - You need balanced covariate distributions across treatment arms
 - Common in clinical trials, social science experiments, and any setting where comparable groups are critical
-- Covariates vary in scale and you want multivariate balance
+- Your raw features vary in scale and you want multivariate balance
 - You don't need outcome-adaptive assignment — BWD ignores outcomes
 
 ## How It Works
@@ -35,8 +35,8 @@ formula, so a change to it fails the test suite.
 
 **Key properties:**
 
-- Assignment probabilities depend on the current participant's covariates and the accumulated imbalance
-- No raw covariate data is stored — only the running walk vector (constant memory)
+- Assignment probabilities depend on the current participant's output features and the accumulated imbalance
+- No participant feature data is stored — only the running walk vector (constant memory)
 - BWD is ready immediately after creation — no training phase required
 
 ### Conformance to the paper
@@ -52,7 +52,7 @@ departures:
   [`ddimmery/balancer-package`](https://github.com/ddimmery/balancer-package) instead pads the tree
   to a power of two by duplicating leaves. With duplicated leaves, a recorded label does not say
   which path the walk took, so a model rebuilt from the assignment history (a full retrain, restart
-  catch-up, or [exact replication](../../use/analysis/data-and-replay.md#exact-replication)) could diverge
+  catch-up, or [exact replication](../analysis/data-and-replay.md#exact-replication)) could diverge
   from the live one. With one leaf per arm, the label identifies every walker it moved (see
   [Stored tree state](#stored-tree-state)).
 
@@ -72,17 +72,17 @@ $\Pr(A_i \mid \mathcal{H}_{i-1}, X_i)$.
 Thompson Sampling and Linear Thompson Sampling log Monte Carlo propensities instead: the
 distribution each treatment was drawn from, estimated once per model version from `n_mc` posterior
 draws and therefore quantized to `1/n_mc`. See
-[Logged assignments and factual propensities](../../use/analysis/data-and-replay.md#logged-assignments-and-factual-propensities).
+[Logged assignments and factual propensities](../analysis/data-and-replay.md#logged-assignments-and-factual-propensities).
 
 ## Configuration
 
 ```yaml
-covariates:
+raw_features:
   age:      {type: numeric, min: 18, max: 85}
   bmi:      {type: numeric}
   severity: {type: integer, min: 0, max: 10}
 
-features:
+transforms:
   x:
     inputs: [age, bmi, severity]
     steps: [{winsorize: {clip_q: [0.01, 0.99]}}, standard]
@@ -99,24 +99,24 @@ model:
     q: 0.5       # Probability of the second arm (treatment)
 ```
 
-The arms come from `treatments.labels`, and the covariate dimension `D` is the width of `output`
+The arms come from `treatments.labels`, and `D`, the dimension of the output features, is the width of `output`
 (3 here), so neither appears under `hyperparameters`. One-hot categoricals contribute one column per
 value. Check the width with `len(Preprocessor(config).feature_names)` from `designate.preprocessing`;
-see [Feature Graphs](../feature-graph.md#feature-names).
+see [Feature Graphs](../../understand/feature-graph.md#feature-names).
 
 ### Python API
 
 ```python
-from designate import BWD, DiscreteTreatments, Experiment, Feature, Numeric
+from designate import BWD, DiscreteTreatments, Experiment, Numeric, Transform
 
 exp = Experiment(
     treatments=DiscreteTreatments(labels=["placebo", "treatment"]),
-    covariates={
+    raw_features={
         "age": Numeric(min=18, max=85),
         "bmi": Numeric(),
         "severity": Numeric(min=0, max=10),
     },
-    features={"x": Feature(inputs=["age", "bmi", "severity"], steps=["standard"])},
+    transforms={"x": Transform(inputs=["age", "bmi", "severity"], steps=["standard"])},
     output="x",
     model=BWD(delta=0.05, q=0.5, phi=1.0),
 )
@@ -130,7 +130,7 @@ from designate.models.bwd_model import BWDModel
 
 model = BWDModel(
     ["control", "treatment"],
-    D=2,           # covariate dimension (length of the vectors passed in)
+    D=2,           # output-feature dimension (length of the vectors passed in)
     delta=0.05,    # failure-probability bound
     q=0.5,         # probability of the second arm
     phi=1.0,       # balance-randomization tradeoff (1=full balance)
@@ -146,11 +146,11 @@ treatment = model.assign_treatment(np.array([0.3, -0.5]))
 |-----------|------|---------|-------------|
 | `delta` | float | 0.05 | Probability-of-failure bound, in (0, 1). Lower values tighten the balance guarantee |
 | `q` | float \| list[float] \| None | `None` | Target allocation. `None` is uniform; a float is the probability of the second arm (two arms only); a list gives one positive weight per arm, normalized to sum to 1 |
-| `intercept` | bool | True | Add an intercept term to the covariate vector |
+| `intercept` | bool | True | Add an intercept term to the output-feature vector |
 | `phi` | float | 1.0 | Robustness parameter in [0, 1]. 1.0 = full balance, 0.0 = pure random |
 | `initial_N` | int | 128 | Initial horizon for the walk (auto-expands by doubling) |
 
-`D`, the covariate dimension before the intercept, is supplied from the feature graph. The seed is
+`D`, the output-feature dimension before the intercept, is supplied from the feature graph. The seed is
 set with `model.seed` in a config, or `seed=` in the Python API.
 
 !!! note "Horizon and theoretical guarantees — the one departure from the paper"
@@ -185,16 +185,16 @@ model:
 | Outcome-adaptive | No | Yes | No |
 | Use case | Standard RCT | Regret minimization | Balanced trials |
 
-BWD pairs well with normalization. Without a feature graph, covariates reach the walk on their raw
+BWD pairs well with normalization. Without a feature graph, raw features reach the walk on their raw
 scales; use `standard`, `minmax`, `winsorize` or `whiten` steps so the walk operates on comparable
-scales. See [Normalization](../normalization.md).
+scales. See [Choose a Normalization](../choose-normalization.md).
 
 ## What to Watch For
 
-- **Normalize your covariates.** BWD's balance quality depends on covariates being on comparable
-  scales. If one covariate ranges from 0–1 and another from 0–100,000, the walk will be dominated by
+- **Normalize your features.** BWD's balance quality depends on the output features being on comparable
+  scales. If one feature ranges from 0–1 and another from 0–100,000, the walk will be dominated by
   the larger one. Nothing is normalized by default; add `standard`, `winsorize` or `whiten` steps.
-- **BWD ignores outcomes.** Assignment depends on covariates and assignment history, never on
+- **BWD ignores outcomes.** Assignment depends on the output features and assignment history, never on
   responses, so standard estimators (difference-in-means, OLS with covariate adjustment) are valid
   without weighting. The cost is that BWD does not shift traffic toward better-performing arms. Its
   logged assignment probabilities are exact (see below), so weighted estimators are available if you

@@ -65,8 +65,8 @@ One row per participant, written by `AssignmentService.assign` (or
 | Column | SQLite | PostgreSQL / Dolt | Content |
 |--------|--------|-------------------|---------|
 | `participant_id` | `TEXT PRIMARY KEY` | `TEXT PRIMARY KEY` | Participant identifier |
-| `raw_data` | `TEXT` | `TEXT` | Covariates as submitted (JSON); a uniform fallback registration adds `"assignment_method": "browser_uniform_fallback"` |
-| `processed_data` | `TEXT` | `TEXT` | Model input as a feature-name → value object (JSON) |
+| `raw_data` | `TEXT` | `TEXT` | Raw features as submitted (JSON); a uniform fallback registration adds `"assignment_method": "browser_uniform_fallback"` |
+| `processed_data` | `TEXT` | `TEXT` | Output features as a feature-name → value object (JSON) |
 | `treatment` | `TEXT` | `TEXT` | Assignment label |
 | `assignment_probs` | `TEXT` | `TEXT` | The model's probabilities at assignment, keyed by label (JSON) |
 | `model_version` | `TEXT` | `TEXT` | Version that made the assignment; `NULL` for a uniform fallback registration |
@@ -240,7 +240,7 @@ A stored model is the UTF-8 JSON of `BaseModel.to_dict()`
 |-----|---------|
 | `format_version` | `3`; any other value is rejected |
 | `class` | Class name, resolved through the model registry |
-| `init` | Constructor arguments: `treatment_labels`, `seed`, every hyperparameter, and `D` for covariate models |
+| `init` | Constructor arguments: `treatment_labels`, `seed`, every hyperparameter, and `D` for a `FeatureModel` |
 | `state` | The model's `_get_state()` |
 | `rng_state` | The numpy `Generator` state |
 | `trained_at`, `n_training_samples` | `ModelMetadata` |
@@ -281,17 +281,17 @@ from the current config's graph.
 
 ## Preprocessing
 
-`designate/src/designate/preprocessing.py` turns raw covariates into the model
-input:
+`designate/src/designate/preprocessing.py` turns raw features into the output
+features:
 
-- `build_graph(config)` compiles the config's `features` / `output` (or the
+- `build_graph(config)` compiles the config's `transforms` / `output` (or the
   [default graph](../reference/config-schema.md#default-graph)) to an
   `onorm.Graph`. `ExperimentConfig` calls it during validation, so graph
   errors surface when the config is loaded.
 - `Preprocessor(config)` owns the graph. `encode(raw)` validates each
-  covariate against its schema and encodes it as a float vector (defaults
-  applied); `partial_fit_transform(raw)` updates every node and returns the
-  model input; `transform(raw)` returns it without learning; `feature_names`
+  raw feature against its schema and encodes it as an input feature, a float
+  vector (defaults applied); `partial_fit_transform(raw)` updates every
+  transform and returns the output features; `transform(raw)` returns them without learning; `feature_names`
   lists the output names; `as_dict(x)` labels a vector for `processed_data`;
   `to_json()` / `load_json()` serialize the graph.
 - `features_to_array(processed, feature_names)` turns a stored
@@ -315,7 +315,7 @@ The `AssignmentService` owns the live preprocessor:
    (`preprocessor_state()`), and `save_preprocessor()` overwrites the loaded
    version's snapshot with the current state; the runner calls it on shutdown.
 
-`processed_data` stores each participant's model input as it was computed at
+`processed_data` stores each participant's output features as they were computed at
 assignment time, so rebuilding a model from the database reuses exactly the
 vectors that were assigned on, whatever the preprocessor has learned since.
 
@@ -349,7 +349,7 @@ Source files:
   model's `metadata.n_training_samples` (in `created_at` order) to
   `model.absorb`, so a version built before a retrain finished or before a
   restart includes the assignments made since.
-- `assign(participant_id, covariates)` — encodes the covariates (raising
+- `assign(participant_id, raw_features)` — encodes the raw features (raising
   `ValueError` before taking the lock), then under the lock: returns the
   stored treatment if the participant already has one; otherwise updates the
   preprocessor, calls `model.assign(features, key=participant_id)` (with
@@ -373,9 +373,9 @@ Source files:
   the `assignment_method` marker in `raw_data`, the uniform distribution as
   `assignment_probs` and no model version. It replaces a service assignment
   only while that has no response or observation, keeping the stored
-  covariates and `processed_data`; any other existing assignment raises
+  `raw_data` and `processed_data`; any other existing assignment raises
   `AssignmentConflictError`.
-- `predict(covariates)` — `compute_treatment_probs` on
+- `predict(raw_features)` — `compute_treatment_probs` on
   `preprocessor.transform(...)`; no state changes, nothing written.
 - `preprocessor_state()`, `save_preprocessor()`, `model_version`,
   `feature_names`.
@@ -420,12 +420,12 @@ reloads each one as production does.
 
 Errors propagate to the caller; nothing falls back silently.
 
-Observations are built from stored rows: `covariates` from `processed_data`
+Observations are built from stored rows: `features` from `processed_data`
 via the current feature names, `treatment`, `response`, and `propensity` =
 `assignment_probs[treatment]` when that is a number in `(0, 1]`, else `None`.
 An observation-stream `Observation` also has its `observation_id` and no
 propensity. An empty `processed_data` (a uniform fallback registration made
-without covariates) gives a vector of NaN.
+without features) gives a vector of NaN.
 
 ### MonitorService
 
@@ -464,7 +464,7 @@ sequenceDiagram
     participant MS as MonitorService
     participant MU as ModelUpdateService
 
-    API->>AS: assign(pid, covariates)
+    API->>AS: assign(pid, raw_features)
     AS->>DB: upsert_participant(raw_data, processed_data, treatment, assignment_probs, model_version)
     API->>DB: record_response(pid, response)  [response_time = now]
     MS->>DB: count_participants(RESPONDED), latest_version(full|initial)

@@ -36,7 +36,7 @@ def _config(
 ) -> ExperimentConfig:
     return ExperimentConfig(
         experiment=ExperimentMetadata(name="pairs"),
-        covariates={},
+        raw_features={},
         treatments=DiscreteTreatments(labels=ITEMS),
         model=ModelConfig(
             type=model_type,
@@ -64,7 +64,7 @@ def _envelope(treatment: str, method: str = UNIFORM_FALLBACK) -> dict:
 
 
 def _assign(client, pid: str) -> tuple[str, ...]:
-    resp = client.post("/assign", json={"participant_id": pid, "covariates": {}})
+    resp = client.post("/assign", json={"participant_id": pid, "features": {}})
     assert resp.status_code == 200, resp.text
     return decode_batch_assignment(resp.json()["treatment"]).pair_ids
 
@@ -195,7 +195,7 @@ class TestObservations:
 
 def test_ordinary_model_rejects_observations(tmp_path):
     with running_app(tmp_path, make_config()) as (client, *_):
-        client.post("/assign", json={"participant_id": "p1", "covariates": {"age": 1}})
+        client.post("/assign", json={"participant_id": "p1", "features": {"age": 1}})
         resp = _observe(client, "p1", [("x", 1)])
         assert (resp.status_code, resp.json()["code"]) == (422, "unsupported_for_model")
 
@@ -203,12 +203,12 @@ def test_ordinary_model_rejects_observations(tmp_path):
 def test_assign_reports_the_version_that_made_the_assignment(tmp_path):
     config = _config(updates=UpdatesConfig(incremental_every=3, retrain_every=100))
     with running_app(tmp_path, config) as (client, orch, *_):
-        first = client.post("/assign", json={"participant_id": "p1", "covariates": {}}).json()
+        first = client.post("/assign", json={"participant_id": "p1", "features": {}}).json()
         pairs = decode_batch_assignment(first["treatment"]).pair_ids
         assert _observe(client, "p1", [(p, 1) for p in pairs]).status_code == 200
         new = client.post("/train").json()["version"]
         assert new != first["model_version"] and orch.model_version == new
-        again = client.post("/assign", json={"participant_id": "p1", "covariates": {}}).json()
+        again = client.post("/assign", json={"participant_id": "p1", "features": {}}).json()
         assert again == first
 
 
@@ -231,7 +231,7 @@ def test_response_barrier_updates_before_the_next_assignment(tmp_path):
         updated = orch.model_version
         assert updated != initial
         assert db.get_version(str(updated)).n_responses == 4
-        resp = client.post("/assign", json={"participant_id": "p3", "covariates": {}})
+        resp = client.post("/assign", json={"participant_id": "p3", "features": {}})
         assert resp.json()["model_version"] == updated
 
 

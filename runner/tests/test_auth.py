@@ -211,7 +211,7 @@ def test_real_lifespan_loads_and_reloads_the_key_file(tmp_path, monkeypatch):
         textwrap.dedent(
             """
             experiment: {name: auth}
-            covariates: {age: {type: numeric}}
+            raw_features: {age: {type: numeric}}
             treatments: {labels: [A, B]}
             model: {type: fixed_probability}
             """
@@ -244,7 +244,7 @@ def test_real_lifespan_loads_and_reloads_the_key_file(tmp_path, monkeypatch):
 
 def test_real_lifespan_refuses_an_invalid_key_file(tmp_path, monkeypatch):
     (tmp_path / "experiment.yaml").write_text(
-        "experiment: {name: auth}\ncovariates: {age: {type: numeric}}\n"
+        "experiment: {name: auth}\nraw_features: {age: {type: numeric}}\n"
         "treatments: {labels: [A, B]}\nmodel: {type: fixed_probability}\n"
     )
     (tmp_path / "api_keys").write_text("short\n")
@@ -295,7 +295,7 @@ def test_any_configured_key_is_accepted(tmp_path, key):
         response = client.post(
             "/assign",
             headers={"X-API-Key": key},
-            json={"participant_id": "p1", "covariates": {"age": 30}},
+            json={"participant_id": "p1", "features": {"age": 30}},
         )
         assert response.status_code == 200
 

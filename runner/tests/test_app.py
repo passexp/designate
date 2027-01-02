@@ -25,10 +25,10 @@ class TestEndpoints:
         assert data["status"] == "healthy"
         assert data["database"] is True
 
-    def test_submit_covariates_returns_202(self):
+    def test_submit_features_returns_202(self):
         resp = self.client.post(
-            "/submit-covariates",
-            json={"participant_id": "p1", "covariates": {"age": 30}},
+            "/submit-features",
+            json={"participant_id": "p1", "features": {"age": 30}},
         )
         assert resp.status_code == 202
         data = resp.json()
@@ -38,7 +38,7 @@ class TestEndpoints:
     def test_assign_synchronous(self):
         resp = self.client.post(
             "/assign",
-            json={"participant_id": "p1", "covariates": {"age": 30}},
+            json={"participant_id": "p1", "features": {"age": 30}},
         )
         assert resp.status_code == 200
         data = resp.json()
@@ -47,8 +47,8 @@ class TestEndpoints:
 
     def test_assign_treatment_after_submit(self):
         self.client.post(
-            "/submit-covariates",
-            json={"participant_id": "p1", "covariates": {"age": 30}},
+            "/submit-features",
+            json={"participant_id": "p1", "features": {"age": 30}},
         )
         resp = self.client.get("/assign-treatment/p1?timeout=5")
         assert resp.status_code == 200
@@ -60,7 +60,7 @@ class TestEndpoints:
         # Synchronous assign first
         self.client.post(
             "/assign",
-            json={"participant_id": "p1", "covariates": {"age": 30}},
+            json={"participant_id": "p1", "features": {"age": 30}},
         )
         # assign-treatment returns immediately for existing participants
         resp = self.client.get("/assign-treatment/p1")
@@ -75,7 +75,7 @@ class TestEndpoints:
         # First assign synchronously
         self.client.post(
             "/assign",
-            json={"participant_id": "p1", "covariates": {"age": 30}},
+            json={"participant_id": "p1", "features": {"age": 30}},
         )
         resp = self.client.get("/get-treatment/p1")
         assert resp.status_code == 200
@@ -88,7 +88,7 @@ class TestEndpoints:
     def test_submit_response(self):
         self.client.post(
             "/assign",
-            json={"participant_id": "p1", "covariates": {"age": 30}},
+            json={"participant_id": "p1", "features": {"age": 30}},
         )
         resp = self.client.post(
             "/submit-response",
@@ -108,7 +108,7 @@ class TestEndpoints:
         assert resp.status_code == 200
         data = resp.json()
         assert data["experiment"]["name"] == "test"
-        assert "age" in data["covariates"]
+        assert "age" in data["raw_features"]
 
 
 class TestRunnerRegressions:
@@ -117,21 +117,21 @@ class TestRunnerRegressions:
         with running_app(tmp_path, CONFIG) as (self.client, self.orch, self.db, self.storage):
             yield
 
-    def _assign(self, pid="p1", covariates=None):
+    def _assign(self, pid="p1", raw_features=None):
         return self.client.post(
             "/assign",
             json={
                 "participant_id": pid,
-                "covariates": {"age": 30} if covariates is None else covariates,
+                "features": {"age": 30} if raw_features is None else raw_features,
             },
         )
 
-    def test_invalid_covariates_are_422(self):
+    def test_invalid_features_are_422(self):
         """Regression: validation errors surfaced as 500."""
-        resp = self._assign(covariates={"age": "old"})
+        resp = self._assign(raw_features={"age": "old"})
         assert resp.status_code == 422
         assert "Cannot convert" in resp.json()["detail"]
-        assert self._assign(covariates={}).status_code == 422
+        assert self._assign(raw_features={}).status_code == 422
 
     def test_get_treatment_without_treatment_is_404(self):
         """Regression: a row without a treatment made the response model fail (500)."""
@@ -155,7 +155,7 @@ class TestRunnerRegressions:
 
     def test_failed_assignments_are_not_counted(self):
         before = self.client.get("/metrics").json()["assignments_total"]
-        assert self._assign(covariates={"age": "old"}).status_code == 422
+        assert self._assign(raw_features={"age": "old"}).status_code == 422
         assert self.client.get("/metrics").json()["assignments_total"] == before
 
     def test_client_response_time_is_rejected_as_unknown_field_or_ignored(self):
@@ -174,22 +174,22 @@ class TestRunnerRegressions:
         assert data["ready"] is True
         assert data["model_version"] == self.orch.model_version
 
-    def test_invalid_background_covariates_are_422_at_submission(self):
-        """Regression: invalid covariates got 202, then 404 from /assign-treatment."""
+    def test_invalid_background_features_are_422_at_submission(self):
+        """Regression: invalid raw features got 202, then 404 from /assign-treatment."""
         resp = self.client.post(
-            "/submit-covariates", json={"participant_id": "bad", "covariates": {"age": "x"}}
+            "/submit-features", json={"participant_id": "bad", "features": {"age": "x"}}
         )
         assert resp.status_code == 422
         assert self.orch._pending == {}
         assert self.client.get("/assign-treatment/bad").status_code == 404
 
     def test_background_failure_is_reported_to_a_later_lookup(self, monkeypatch):
-        def failing_assign(pid, covariates):
+        def failing_assign(pid, raw_features):
             raise RuntimeError("No model loaded")
 
         monkeypatch.setattr(self.orch._assignment, "assign", failing_assign)
-        body = {"participant_id": "p9", "covariates": {"age": 30}}
-        assert self.client.post("/submit-covariates", json=body).status_code == 202
+        body = {"participant_id": "p9", "features": {"age": 30}}
+        assert self.client.post("/submit-features", json=body).status_code == 202
         for _ in range(100):  # let the background task finish before looking it up
             if not self.orch._pending:
                 break
@@ -200,14 +200,14 @@ class TestRunnerRegressions:
         assert self.client.get("/assign-treatment/p9").status_code == 404
 
     def test_successful_synchronous_retry_clears_background_failure(self, monkeypatch):
-        body = {"participant_id": "retry", "covariates": {"age": 30}}
+        body = {"participant_id": "retry", "features": {"age": 30}}
 
-        def failing_assign(pid, covariates):
+        def failing_assign(pid, raw_features):
             raise RuntimeError("temporary assignment failure")
 
         with monkeypatch.context() as patch:
             patch.setattr(self.orch._assignment, "assign", failing_assign)
-            assert self.client.post("/submit-covariates", json=body).status_code == 202
+            assert self.client.post("/submit-features", json=body).status_code == 202
             for _ in range(100):
                 if "retry" in self.orch._failed:
                     break
@@ -228,16 +228,16 @@ class TestRunnerRegressions:
         real_assign = self.orch._assignment.assign
         calls: list[str] = []
 
-        def slow_assign(pid, covariates):
+        def slow_assign(pid, raw_features):
             calls.append(pid)
             release.wait(5)
-            return real_assign(pid, covariates)
+            return real_assign(pid, raw_features)
 
         monkeypatch.setattr(self.orch._assignment, "assign", slow_assign)
-        body = {"participant_id": "slow", "covariates": {"age": 30}}
-        assert self.client.post("/submit-covariates", json=body).json()["status"] == "accepted"
+        body = {"participant_id": "slow", "features": {"age": 30}}
+        assert self.client.post("/submit-features", json=body).json()["status"] == "accepted"
         assert self.client.get("/assign-treatment/slow?timeout=0.1").status_code == 408
-        assert self.client.post("/submit-covariates", json=body).json()["status"] == (
+        assert self.client.post("/submit-features", json=body).json()["status"] == (
             "already_pending"
         )
         release.set()
@@ -249,7 +249,7 @@ class TestRunnerRegressions:
         """Regression: finished background assignments stayed registered forever."""
         for i in range(5):
             self.client.post(
-                "/submit-covariates", json={"participant_id": f"p{i}", "covariates": {"age": i}}
+                "/submit-features", json={"participant_id": f"p{i}", "features": {"age": i}}
             )
         for i in range(5):
             assert self.client.get(f"/assign-treatment/p{i}?timeout=5").status_code == 200
@@ -264,7 +264,7 @@ class TestRunnerRegressions:
 def test_invalid_response_for_outcome_model_is_422(tmp_path):
     config = make_config(model_type=ModelType.THOMPSON_SAMPLING)
     with running_app(tmp_path, config) as (client, _orch, db, _storage):
-        client.post("/assign", json={"participant_id": "p1", "covariates": {"age": 30}})
+        client.post("/assign", json={"participant_id": "p1", "features": {"age": 30}})
         body = {"participant_id": "p1", "response": "clicked"}
         resp = client.post("/submit-response", json=body)
         assert resp.status_code == 422

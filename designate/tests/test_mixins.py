@@ -18,7 +18,7 @@ from designate.models import (
     register_model,
     serialize_model,
 )
-from designate.types import Covariates, Observation
+from designate.types import Features, Observation
 
 joblib = pytest.importorskip("joblib")
 
@@ -26,7 +26,7 @@ X0 = np.empty(0)
 
 
 def _obs(treatment: str, response: Any) -> Observation:
-    return Observation(covariates=X0, treatment=treatment, response=response)
+    return Observation(features=X0, treatment=treatment, response=response)
 
 
 # ── Concrete models built from mixins ──
@@ -42,7 +42,7 @@ class _Scores(EpsGreedyMixin, IncrementalModel):
         assert observation.response is not None
         self.totals[observation.treatment] += float(observation.response)
 
-    def score_treatments(self, processed_covariates: Covariates) -> dict[str, float]:
+    def score_treatments(self, features: Features) -> dict[str, float]:
         return dict(self.totals)
 
     def _get_state(self) -> dict[str, Any]:
@@ -74,7 +74,7 @@ class _Composed(JoblibMixin, EpsGreedyMixin, OutcomeModel):
                 obs.response
             )
 
-    def score_treatments(self, processed_covariates: Covariates) -> dict[str, float]:
+    def score_treatments(self, features: Features) -> dict[str, float]:
         return {t: self.inner.weights.get(t, 0.0) for t in self.treatment_labels}
 
 
@@ -104,7 +104,7 @@ class _BootstrapBeta(BootstrapTSMixin):
         self.a[replica_idx, j] += weight * r
         self.b[replica_idx, j] += weight * (1.0 - r)
 
-    def score_replica(self, processed_covariates: Covariates, replica_idx: int) -> dict[str, float]:
+    def score_replica(self, features: Features, replica_idx: int) -> dict[str, float]:
         means = self.a[replica_idx] / (self.a[replica_idx] + self.b[replica_idx])
         return dict(zip(self.treatment_labels, means.tolist(), strict=True))
 

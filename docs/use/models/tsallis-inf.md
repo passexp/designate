@@ -74,7 +74,7 @@ propensity = model.last_assignment_probs[label]
 
 # Online update, weighted by the logged propensity
 model.partial_fit(
-    Observation(covariates=np.empty(0), treatment=label, response=75.0, propensity=propensity)
+    Observation(features=np.empty(0), treatment=label, response=75.0, propensity=propensity)
 )
 probs = model.compute_treatment_probs(np.empty(0))
 ```
@@ -121,7 +121,7 @@ raises `ValueError`, because mid-experiment arm additions invalidate the fixed-$
 | Stochastic regret | $O\!\left(\sum_{i \neq i^*} \frac{\ln T}{\Delta_i}\right)$ | $O\!\left(\sum_{i \neq i^*} \frac{\ln T}{\Delta_i}\right)$ |
 | Adversarial regret | No guarantee | $O(\sqrt{KT})$ — minimax optimal up to constants |
 | Exploration | Via posterior uncertainty | Via Tsallis regularizer (implicit) |
-| Uses covariates? | No | No |
+| Uses features? | No | No |
 | Best for | Stochastic environments | Non-stationary or adversarial environments |
 
 Both rows are asymptotic and refer to the published algorithms, not necessarily to Designate's
@@ -147,4 +147,4 @@ behaviour — Tsallis-INF retains a guarantee where Thompson Sampling has none.
 ## Further Reading
 
 - [Zimmert & Seldin (2021)](https://jmlr.org/papers/v22/19-753.html) — "Tsallis-INF: An Optimal Algorithm for Stochastic and Adversarial Bandits"
-- [Tsallis-INF Example Notebook](../../use/examples/tsallis-inf-assignment.ipynb) — Interactive walkthrough
+- [Tsallis-INF Example Notebook](../examples/tsallis-inf-assignment.ipynb) — Interactive walkthrough

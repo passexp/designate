@@ -26,13 +26,13 @@ def _assign_participant(
     age: float = 30.0,
     score: float = 50.0,
 ) -> httpx.Response:
-    """POST /assign with the given covariates."""
+    """POST /assign with the given raw features."""
     pid = participant_id or make_participant_id()
     return client.post(
         "/assign",
         json={
             "participant_id": pid,
-            "covariates": {"age": age, "score": score},
+            "features": {"age": age, "score": score},
         },
     )
 
@@ -70,8 +70,8 @@ class TestHealthAndSchema:
         assert resp.status_code == 200
         data = resp.json()
         assert data["experiment"]["name"] == "docker-integration-test"
-        assert "age" in data["covariates"]
-        assert "score" in data["covariates"]
+        assert "age" in data["raw_features"]
+        assert "score" in data["raw_features"]
         assert set(data["treatments"]["labels"]) == EXPECTED_TREATMENTS
 
 
@@ -100,13 +100,13 @@ class TestSynchronousAssignment:
 
 
 class TestAsyncAssignment:
-    """POST /submit-covariates + GET /assign-treatment flow."""
+    """POST /submit-features + GET /assign-treatment flow."""
 
     def test_submit_then_assign(self, client: httpx.Client) -> None:
         pid = make_participant_id("async")
         submit = client.post(
-            "/submit-covariates",
-            json={"participant_id": pid, "covariates": {"age": 25.0, "score": 70.0}},
+            "/submit-features",
+            json={"participant_id": pid, "features": {"age": 25.0, "score": 70.0}},
         )
         assert submit.status_code == 202
 
@@ -201,7 +201,7 @@ class TestAdaptationLifecycle:
     def test_full_adaptation_cycle(self, client: httpx.Client) -> None:
         initial_version = client.get("/health").json()["model_version"]
 
-        # Assign 20 participants with varied covariates
+        # Assign 20 participants with varied raw features
         pids = []
         for i in range(20):
             pid = make_participant_id("lifecycle")

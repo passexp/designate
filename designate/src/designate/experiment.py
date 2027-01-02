@@ -3,18 +3,18 @@
 :class:`Experiment` wraps the designate service layer in a handful of calls
 that mirror the runner's endpoints.  The constructors used to describe an
 experiment are the configuration classes themselves: :class:`Numeric`,
-:class:`Categorical`, ... are covariate schemas, :class:`ThompsonSampling`,
-:class:`BWD`, ... are each model's hyperparameters, and :class:`Feature`
+:class:`Categorical`, ... are raw-feature schemas, :class:`ThompsonSampling`,
+:class:`BWD`, ... are each model's hyperparameters, and :class:`Transform`
 nodes describe the feature graph.
 
 Typical usage::
 
-    from designate import DiscreteTreatments, Experiment, Feature, Numeric
+    from designate import DiscreteTreatments, Experiment, Numeric, Transform
 
     exp = Experiment(
         treatments=DiscreteTreatments(labels=["control", "treatment"]),
-        covariates={"age": Numeric(min=18, max=80), "income": Numeric()},
-        features={"x": Feature(inputs=["age", "income"], steps=["standard"])},
+        raw_features={"age": Numeric(min=18, max=80), "income": Numeric()},
+        transforms={"x": Transform(inputs=["age", "income"], steps=["standard"])},
         output="x",
     )
 
@@ -32,22 +32,23 @@ from dataclasses import dataclass
 from typing import Any
 
 from designate.config.schema import (
-    BooleanCovariate,
-    CategoricalCovariate,
+    BooleanFeature,
+    CategoricalFeature,
     ContinuousTreatment,
-    CovariateConfig,
     DiscreteTreatments,
     ExperimentConfig,
     ExperimentMetadata,
     FactorialTreatments,
-    FeatureConfig,
-    IntegerCovariate,
+    IntegerFeature,
     ModelConfig,
-    NumericCovariate,
+    NumericFeature,
+    OpenCategoricalFeature,
     OutcomeConfig,
     OutcomeType,
+    RawFeatureConfig,
+    TransformConfig,
     TreatmentConfig,
-    VectorCovariate,
+    VectorFeature,
 )
 from designate.db import SQLiteBackend
 from designate.db.base import DatabaseBackend, ObservationWrite
@@ -69,12 +70,13 @@ logger = logging.getLogger(__name__)
 #
 # Aliases of the config classes, so defaults and validation live in one place.
 
-Numeric = NumericCovariate
-Integer = IntegerCovariate
-Boolean = BooleanCovariate
-Categorical = CategoricalCovariate
-Vector = VectorCovariate
-Feature = FeatureConfig
+Numeric = NumericFeature
+Integer = IntegerFeature
+Boolean = BooleanFeature
+Categorical = CategoricalFeature
+OpenCategorical = OpenCategoricalFeature
+Vector = VectorFeature
+Transform = TransformConfig
 
 ThompsonSampling = ThompsonSamplingParams
 BWD = BWDParams
@@ -83,7 +85,7 @@ DoubleThompsonSampling = DoubleThompsonSamplingParams
 LinearThompsonSampling = LinearThompsonSamplingParams
 TsallisInf = TsallisInfParams
 
-CovariateSpec = CovariateConfig
+RawFeatureSpec = RawFeatureConfig
 TreatmentSpec = TreatmentConfig
 ModelSpec = ModelParams
 
@@ -98,12 +100,13 @@ __all__ = [
     "DoubleThompsonSampling",
     "Experiment",
     "FactorialTreatments",
-    "Feature",
     "FixedProbability",
     "Integer",
     "LinearThompsonSampling",
     "Numeric",
+    "OpenCategorical",
     "ThompsonSampling",
+    "Transform",
     "TsallisInf",
     "Vector",
 ]
@@ -148,10 +151,13 @@ class Experiment:
 
     Args:
         treatments: Treatment specification (only discrete is supported by models).
-        covariates: Covariate name → schema (:class:`Numeric`, :class:`Categorical`, ...).
-        features: Feature graph nodes (see :class:`Feature`).  Omit for the
-            default graph (numeric pass-through, one-hot categoricals).
-        output: Node(s) forming the model input; required with ``features``.
+        raw_features: Raw feature name → schema (:class:`Numeric`,
+            :class:`Categorical`, :class:`OpenCategorical`, ...).
+        transforms: Feature graph transforms (see :class:`Transform`).  Omit
+            for the default graph (numeric pass-through, one-hot
+            ``categorical``, hashed ``open_categorical``).
+        output: Feature(s) forming the output features; required with
+            ``transforms``.
         name: Experiment name (for metadata).
         model: Model configuration.  Defaults to Thompson Sampling with
             uniform priors.
@@ -166,7 +172,7 @@ class Experiment:
 
         exp = Experiment(
             treatments=DiscreteTreatments(labels=["control", "treatment"]),
-            covariates={"age": Numeric(), "income": Numeric()},
+            raw_features={"age": Numeric(), "income": Numeric()},
         )
         result = exp.assign("user-001", {"age": 32, "income": 50_000})
         print(result.to_label())
@@ -177,9 +183,9 @@ class Experiment:
     def __init__(
         self,
         treatments: TreatmentSpec,
-        covariates: Mapping[str, CovariateSpec],
+        raw_features: Mapping[str, RawFeatureSpec],
         *,
-        features: Mapping[str, FeatureConfig] | None = None,
+        transforms: Mapping[str, TransformConfig] | None = None,
         output: str | list[str] | None = None,
         name: str = "experiment",
         model: ModelSpec | None = None,
@@ -191,8 +197,8 @@ class Experiment:
         model = ThompsonSampling() if model is None else model
         self._config = ExperimentConfig(
             experiment=ExperimentMetadata(name=name),
-            covariates=dict(covariates),
-            features=dict(features or {}),
+            raw_features=dict(raw_features),
+            transforms=dict(transforms or {}),
             output=output,
             treatments=treatments,
             outcome=None if outcome is None else _outcome_to_config(outcome),
@@ -212,21 +218,21 @@ class Experiment:
 
     # ── Runner-parity methods ─────────────────────────────────────
 
-    def assign(self, participant_id: str, covariates: dict[str, Any]) -> AssignmentResult:
+    def assign(self, participant_id: str, raw_features: dict[str, Any]) -> AssignmentResult:
         """Assign a treatment to a participant.
 
-        Normalizes covariates, computes assignment probabilities from the
+        Transforms the raw features, computes assignment probabilities from the
         current model, samples a treatment, and persists the result.
         Equivalent to ``POST /assign`` on the runner.
 
         Args:
             participant_id: Unique participant identifier.
-            covariates: Raw covariate values.
+            raw_features: Raw feature values.
 
         Returns:
             A typed assignment result matching the treatment structure.
         """
-        return self._assignment_svc.assign(participant_id, covariates)
+        return self._assignment_svc.assign(participant_id, raw_features)
 
     def submit_outcome(self, participant_id: str, outcome: Any) -> None:
         """Record a participant's outcome (``POST /submit-response`` on the runner).
@@ -286,23 +292,23 @@ class Experiment:
             raise KeyError(msg)
         return get_model_class(self._config.model.type).result_type.from_label(row["treatment"])
 
-    def predict(self, covariates: dict[str, Any]) -> dict[str, float]:
+    def predict(self, raw_features: dict[str, Any]) -> dict[str, float]:
         """Compute treatment probabilities without assigning.
 
-        Preprocesses and normalizes covariates the same way ``assign`` does,
+        Transforms the raw features the same way ``assign`` does,
         then queries the model for assignment probabilities.  No participant
         record is created and model state is **not** mutated.
 
         Useful in notebooks for inspecting what the model would do for
-        hypothetical covariate values.
+        hypothetical raw feature values.
 
         Args:
-            covariates: Raw covariate values.
+            raw_features: Raw feature values.
 
         Returns:
             Dictionary mapping treatment labels to probabilities.
         """
-        return self._assignment_svc.predict(covariates)
+        return self._assignment_svc.predict(raw_features)
 
     # ── Properties ────────────────────────────────────────────────
 
@@ -335,13 +341,13 @@ class Experiment:
 
     def __repr__(self) -> str:
         labels = self._config.treatment_labels
-        covs = list(self._config.covariates.keys())
+        raw = list(self._config.raw_features.keys())
         return (
             f"Experiment("
             f"name={self._config.experiment.name!r}, "
             f"model={self._config.model.type}, "
             f"treatments={labels}, "
-            f"covariates={covs}, "
+            f"raw_features={raw}, "
             f"n_participants={self.n_participants}, "
             f"version={self.model_version!r})"
         )

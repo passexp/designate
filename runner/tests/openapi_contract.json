@@ -24,7 +24,7 @@
         "enum": [
           "unauthorized",
           "invalid_request",
-          "invalid_covariates",
+          "invalid_features",
           "invalid_response",
           "invalid_observation",
           "invalid_fallback",
@@ -198,11 +198,11 @@
         "title": "PairBatch",
         "type": "object"
       },
-      "SubmitCovariatesRequest": {
+      "SubmitFeaturesRequest": {
         "properties": {
-          "covariates": {
+          "features": {
             "additionalProperties": true,
-            "title": "Covariates",
+            "title": "Features",
             "type": "object"
           },
           "participant_id": {
@@ -212,9 +212,9 @@
         },
         "required": [
           "participant_id",
-          "covariates"
+          "features"
         ],
-        "title": "SubmitCovariatesRequest",
+        "title": "SubmitFeaturesRequest",
         "type": "object"
       },
       "SubmitObservationsRequest": {
@@ -322,13 +322,13 @@
   "paths": {
     "/assign": {
       "post": {
-        "description": "Submit covariates and return the treatment assignment synchronously.",
+        "description": "Submit raw features and return the treatment assignment synchronously.",
         "operationId": "assign_assign_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/SubmitCovariatesRequest"
+                "$ref": "#/components/schemas/SubmitFeaturesRequest"
               }
             }
           },
@@ -363,7 +363,7 @@
                 }
               }
             },
-            "description": "Error code: `invalid_request`, `invalid_covariates`"
+            "description": "Error code: `invalid_request`, `invalid_features`"
           },
           "503": {
             "content": {
@@ -460,7 +460,7 @@
                 }
               }
             },
-            "description": "Error code: `invalid_request`, `invalid_covariates`"
+            "description": "Error code: `invalid_request`, `invalid_features`"
           },
           "503": {
             "content": {
@@ -677,15 +677,15 @@
         "summary": "Schema"
       }
     },
-    "/submit-covariates": {
+    "/submit-features": {
       "post": {
-        "description": "Start assigning a participant in the background; fetch it with ``/assign-treatment``.\n\nInvalid covariates are rejected here (422) and nothing is started.",
-        "operationId": "submit_covariates_submit_covariates_post",
+        "description": "Start assigning a participant in the background; fetch it with ``/assign-treatment``.\n\nInvalid raw features are rejected here (422) and nothing is started.",
+        "operationId": "submit_features_submit_features_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/SubmitCovariatesRequest"
+                "$ref": "#/components/schemas/SubmitFeaturesRequest"
               }
             }
           },
@@ -720,7 +720,7 @@
                 }
               }
             },
-            "description": "Error code: `invalid_request`, `invalid_covariates`"
+            "description": "Error code: `invalid_request`, `invalid_features`"
           },
           "503": {
             "content": {
@@ -738,7 +738,7 @@
             "APIKeyHeader": []
           }
         ],
-        "summary": "Submit Covariates"
+        "summary": "Submit Features"
       }
     },
     "/submit-observations": {

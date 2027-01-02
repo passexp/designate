@@ -1,6 +1,6 @@
 # Custom Models
 
-A model maps a processed covariate vector to treatment probabilities, learns
+A model maps a participant's output-feature vector to treatment probabilities, learns
 at the point in time its base type fixes, and serializes its learned state to
 JSON. A custom model is a subclass of one of the base types in
 `designate.models`, registered under a name with `register_model`; configs then
@@ -15,7 +15,7 @@ Source files:
 - `designate/src/designate/types.py` — `Observation`, assignment result types
 
 For choosing between the built-in models, see
-[Choose a Model](../use/choose-model.md).
+[Choose a Model](../use/models/index.md).
 
 ## Choose a Base Type
 
@@ -31,13 +31,13 @@ engine](../use/analysis/data-and-replay.md) does with it.
 | `IncrementalModel` (an `OutcomeModel`) | One outcome at a time | `_reset`, `compute_treatment_probs`, `_update(observation)` | Inherited `train`: `_reset`, then `partial_fit` per observation | `partial_fit` for each response not yet used by any version |
 | `ObservationStreamModel` (an `OutcomeModel`) | From independently keyed observations, in batch | `_reset`, `compute_treatment_probs`, `train(observations)`, `validate_observation` | `train` over every stored observation, in the order first recorded | Falls back to a full rebuild |
 
-Add the `CovariateModel` mixin (listed before the base type) when the model
-reads the covariate vector and needs its dimension: the constructor then takes
+Add the `FeatureModel` mixin (listed before the base type) when the model
+reads the output features and needs their dimension: the constructor then takes
 a keyword-only `D`, stored as `self.D`, which `build_model` fills in from the
 feature graph's output width.
 
 Add the `ContextFreeModel` mixin (also before the base type) when the
-assignment probabilities do not depend on covariates, as for Thompson
+assignment probabilities do not depend on the output features, as for Thompson
 Sampling: implement `_version_probs() → dict[str, float]` instead of
 `compute_treatment_probs`. The vector is then computed once per model
 version and read by every request; see [Per-version precomputation](#per-version-precomputation).
@@ -54,7 +54,7 @@ can be replayed.
 
 ```text
 Model(treatment_labels, *, seed=None, **params)          # BaseModel
-Model(treatment_labels, *, D, seed=None, **params)       # with CovariateModel
+Model(treatment_labels, *, D, seed=None, **params)       # with FeatureModel
 ```
 
 `BaseModel.__init__` copies and checks the labels (non-empty, unique), stores
@@ -64,7 +64,7 @@ Model(treatment_labels, *, D, seed=None, **params)       # with CovariateModel
 `self.last_assignment_probs = None`, and finally calls `self._reset()`.
 Subclasses do not override `__init__`; everything a model needs is available
 in `_reset` as `self.treatment_labels`, `self.params`, `self._rng` and (with
-`CovariateModel`) `self.D`.
+`FeatureModel`) `self.D`.
 
 ### Hyperparameters
 
@@ -94,8 +94,8 @@ graph and the seed from `model.seed`. Do not declare them as `Params` fields.
 | Method | Contract |
 |--------|----------|
 | `_reset()` | Set learned state to the prior. Called by `__init__` and by `IncrementalModel.train`. |
-| `compute_treatment_probs(x) → dict[str, float]` | Probabilities for one participant, keyed by assignment label. Pure query (see [Mutation Contracts](#mutation-contracts)). |
-| `assign_treatment(x) → AssignmentResult` | Default: sample from `compute_treatment_probs` with `self._rng`, store the probabilities in `last_assignment_probs`, return `result_type.from_label(label)`. `AssignmentTimeModel` subclasses must override it. |
+| `compute_treatment_probs(features) → dict[str, float]` | Probabilities for one participant, keyed by assignment label. Pure query (see [Mutation Contracts](#mutation-contracts)). |
+| `assign_treatment(features) → AssignmentResult` | Default: sample from `compute_treatment_probs` with `self._rng`, store the probabilities in `last_assignment_probs`, return `result_type.from_label(label)`. `AssignmentTimeModel` subclasses must override it. |
 | `_update(observation)` | `IncrementalModel` only: fold one observation into the state. `partial_fit` wraps it, rejects `response is None` and increments `metadata.n_training_samples`. |
 | `train(observations)` | `OutcomeModel` only: reset to the prior and learn from the given observations. |
 | `absorb(observations)` | `AssignmentTimeModel` only: advance the state by recorded assignments, in order, as if they had been made live, and add `len(observations)` to `metadata.n_training_samples`. The inherited `replay(observations)` is `_reset()`, fresh metadata, then `absorb`. |
@@ -103,9 +103,10 @@ graph and the seed from `model.seed`. Do not declare them as `Params` fields.
 | `assignment_labels() → list[str]` | Every key `compute_treatment_probs` can return. Default: `treatment_labels`. Override it when assignments are not single arms (Double Thompson Sampling returns every `"A,B"` pair); the replay engine uses it for its probability columns. |
 | `_get_state() → dict` / `_set_state(state)` | Learned state as JSON-compatible data, and its inverse. The defaults store nothing, which is correct only for models whose whole state is rebuilt by `_reset`. |
 
-`x` is the processed covariate vector: a 1-D `numpy.ndarray` of shape `(D,)`
-in the order of `AssignmentService.feature_names`. Models never see raw
-covariates or feature names.
+`features` is the participant's output features: a 1-D `numpy.ndarray`
+(`designate.types.Features`) of shape `(D,)` in the order of
+`AssignmentService.feature_names`. Models never see raw features or feature
+names.
 
 `self._label_index(label)` returns a label's position in `treatment_labels`
 and raises `ValueError` for an unknown label.
@@ -118,7 +119,7 @@ Updates receive `designate.types.Observation` instances:
 
 | Field | Content |
 |-------|---------|
-| `covariates` | The processed vector stored in `processed_data` at assignment time |
+| `features` | The output-feature vector stored in `processed_data` at assignment time |
 | `treatment` | The stored treatment label |
 | `response` | The recorded response, or `None` (assignment-time replay of unresponded participants) |
 | `propensity` | The logged probability of `treatment` from `assignment_probs`, or `None` if it was not recorded or lies outside `(0, 1]` |
@@ -185,7 +186,7 @@ By default no model accepts one. To accept them, override:
 | `canonical_treatment(treatment) → str` | A stored treatment in the encoding `uniform_fallback` returns, for comparing a retry with the stored row. Default: unchanged. |
 | `uniform_probs() → dict[str, float]` | The distribution logged as `assignment_probs`. Default: uniform over `assignment_labels()`. |
 
-A config whose model overrides `uniform_fallback` may not have a covariate
+A config whose model overrides `uniform_fallback` may not have a raw feature
 named `assignment_method`: that key marks fallback rows in `raw_data`.
 
 ## Example: Epsilon-Greedy Running Means
@@ -198,7 +199,7 @@ the best one with probability `1 - epsilon`. `EpsGreedyMixin` supplies
 from typing import Any, cast
 
 from designate.models import EpsGreedyMixin, EpsGreedyParams, IncrementalModel
-from designate.types import Covariates, Observation
+from designate.types import Features, Observation
 
 
 class RunningMeans(EpsGreedyMixin, IncrementalModel):
@@ -220,7 +221,7 @@ class RunningMeans(EpsGreedyMixin, IncrementalModel):
         self.n[t] += 1
         self.mean[t] += (float(observation.response) - self.mean[t]) / self.n[t]
 
-    def score_treatments(self, processed_covariates: Covariates) -> dict[str, float]:
+    def score_treatments(self, features: Features) -> dict[str, float]:
         return dict(self.mean)
 
     def _get_state(self) -> dict[str, Any]:
@@ -237,9 +238,9 @@ Driving it directly:
 import numpy as np
 
 model = RunningMeans(["control", "treatment"], seed=1, epsilon=0.2)
-x = np.empty(0)  # this model ignores covariates
+x = np.empty(0)  # this model ignores features
 for response in (1.0, 0.0, 1.0):
-    model.partial_fit(Observation(covariates=x, treatment="treatment", response=response))
+    model.partial_fit(Observation(features=x, treatment="treatment", response=response))
 
 print(model.compute_treatment_probs(x))
 # {'control': 0.1, 'treatment': 0.9}
@@ -279,7 +280,7 @@ register_model("running_means", RunningMeans)
 ```yaml
 experiment:
   name: running-means-demo
-covariates:
+raw_features:
   age: {type: numeric}
 treatments:
   labels: [control, treatment]
@@ -303,7 +304,7 @@ from designate.models import build_model, deserialize_model, serialize_model
 config = ExperimentConfig.model_validate(
     {
         "experiment": {"name": "running-means-demo"},
-        "covariates": {"age": {"type": "numeric"}},
+        "raw_features": {"age": {"type": "numeric"}},
         "treatments": {"labels": ["control", "treatment"]},
         "outcome": {"type": "binary"},
         "model": {"type": "running_means", "hyperparameters": {"epsilon": 0.2}, "seed": 7},
@@ -327,7 +328,7 @@ from designate import DiscreteTreatments, Experiment, Numeric
 
 exp = Experiment(
     treatments=DiscreteTreatments(labels=["control", "treatment"]),
-    covariates={"age": Numeric()},
+    raw_features={"age": Numeric()},
     model=RunningMeans.Params(epsilon=0.2),
     seed=0,
 )
@@ -389,7 +390,7 @@ class BootstrapBeta(BootstrapTSMixin):
         self.a[replica_idx, j] += weight * r
         self.b[replica_idx, j] += weight * (1.0 - r)
 
-    def score_replica(self, processed_covariates: Covariates, replica_idx: int) -> dict[str, float]:
+    def score_replica(self, features: Features, replica_idx: int) -> dict[str, float]:
         means = self.a[replica_idx] / (self.a[replica_idx] + self.b[replica_idx])
         return dict(zip(self.treatment_labels, means.tolist(), strict=True))
 
@@ -410,24 +411,24 @@ print(model.compute_treatment_probs(x))  # most mass on "A"
 
 `init_replicas`, `update_replica` and `score_replica` are the three abstract
 methods; `update_replica` receives the whole `Observation`, so contextual
-replicas can read `observation.covariates`.
+replicas can read `observation.features`.
 
 ## Example: Random Forest with Joblib State
 
-An `OutcomeModel` that fits a scikit-learn random forest on covariates plus a
+An `OutcomeModel` that fits a scikit-learn random forest on the output features plus a
 one-hot treatment indicator, then acts epsilon-greedily on the predicted
-outcomes. `CovariateModel` supplies `D`; `JoblibMixin` stores the forest,
+outcomes. `FeatureModel` supplies `D`; `JoblibMixin` stores the forest,
 which is not JSON-serializable. This example needs `scikit-learn` and
 `joblib` (`pip install "designate-core[joblib]" scikit-learn`).
 
 ```python
 from typing import ClassVar
 
-from designate.models import CovariateModel, JoblibMixin, OutcomeModel
+from designate.models import FeatureModel, JoblibMixin, OutcomeModel
 from sklearn.ensemble import RandomForestRegressor
 
 
-class ForestEpsGreedy(JoblibMixin, EpsGreedyMixin, CovariateModel, OutcomeModel):
+class ForestEpsGreedy(JoblibMixin, EpsGreedyMixin, FeatureModel, OutcomeModel):
     """Random-forest outcome predictions with epsilon-greedy exploration."""
 
     class Params(EpsGreedyParams):
@@ -449,21 +450,21 @@ class ForestEpsGreedy(JoblibMixin, EpsGreedyMixin, CovariateModel, OutcomeModel)
 
     def train(self, observations) -> None:
         self._reset()
-        X = np.array([self._design(o.covariates, o.treatment) for o in observations])
+        X = np.array([self._design(o.features, o.treatment) for o in observations])
         y = np.array([float(o.response) for o in observations])
         seed = int(self._rng.integers(2**31))
         self.forest = RandomForestRegressor(n_estimators=self.params.n_estimators, random_state=seed)
         self.forest.fit(X, y)
         self.metadata.n_training_samples = len(observations)
 
-    def compute_treatment_probs(self, processed_covariates: Covariates) -> dict[str, float]:
+    def compute_treatment_probs(self, features: Features) -> dict[str, float]:
         if self.forest is None:  # the prior: uniform until the first training run
             return {t: 1.0 / len(self.treatment_labels) for t in self.treatment_labels}
-        return super().compute_treatment_probs(processed_covariates)
+        return super().compute_treatment_probs(features)
 
-    def score_treatments(self, processed_covariates: Covariates) -> dict[str, float]:
+    def score_treatments(self, features: Features) -> dict[str, float]:
         assert self.forest is not None
-        rows = np.array([self._design(processed_covariates, t) for t in self.treatment_labels])
+        rows = np.array([self._design(features, t) for t in self.treatment_labels])
         return dict(zip(self.treatment_labels, self.forest.predict(rows).tolist(), strict=True))
 
 
@@ -473,7 +474,7 @@ rng = np.random.default_rng(0)
 data = []
 for t in ("A", "B") * 50:
     xi = rng.normal(size=2)
-    data.append(Observation(covariates=xi, treatment=t, response=float(t == "B" and xi[0] > 0)))
+    data.append(Observation(features=xi, treatment=t, response=float(t == "B" and xi[0] > 0)))
 model = ForestEpsGreedy(["A", "B"], D=2, seed=0, n_estimators=20)
 model.train(data)
 probs = model.compute_treatment_probs(np.array([1.0, 0.0]))
@@ -492,8 +493,8 @@ joblib uses pickle; load only model versions from sources you trust.
 
 The class order matters: `JoblibMixin` and `EpsGreedyMixin` first (they
 override `_get_state`/`_set_state` and `compute_treatment_probs`), then
-`CovariateModel`, then the base type. The resolved order here is
-`ForestEpsGreedy → JoblibMixin → EpsGreedyMixin → CovariateModel →
+`FeatureModel`, then the base type. The resolved order here is
+`ForestEpsGreedy → JoblibMixin → EpsGreedyMixin → FeatureModel →
 OutcomeModel → BaseModel`, so `super().compute_treatment_probs` reaches the
 epsilon-greedy policy.
 
@@ -528,7 +529,7 @@ class PermutedBlocks(AssignmentTimeModel):
     def _reset(self) -> None:
         self.remaining = {t: self.params.block_size for t in self.treatment_labels}
 
-    def compute_treatment_probs(self, processed_covariates: Covariates) -> dict[str, float]:
+    def compute_treatment_probs(self, features: Features) -> dict[str, float]:
         total = sum(self.remaining.values())
         return {t: n / total for t, n in self.remaining.items()}
 
@@ -537,8 +538,8 @@ class PermutedBlocks(AssignmentTimeModel):
         if not any(self.remaining.values()):
             self._reset()  # start the next block
 
-    def assign_treatment(self, covariates: Covariates) -> DiscreteAssignment:
-        probs = self.compute_treatment_probs(covariates)
+    def assign_treatment(self, features: Features) -> DiscreteAssignment:
+        probs = self.compute_treatment_probs(features)
         self.last_assignment_probs = probs  # logged as assignment_probs
         label = str(self._rng.choice(list(probs), p=list(probs.values())))
         self._consume(label)
@@ -624,17 +625,17 @@ estimates over a posterior, belongs in `_compute_prepared()`, not in
   never coincide.
 
 `ContextFreeModel` is this pattern for probabilities that do not depend on
-covariates: implement `_version_probs()`, and the vector is computed once per
+the output features: implement `_version_probs()`, and the vector is computed once per
 version, stored in the version's blob (`"probs"`) and returned to every
 request. Linear Thompson Sampling shows the contextual case: it prepares its
-posterior weight draws, and a request scores the covariates against them.
+posterior weight draws, and a request scores its output features against them.
 
 ## Mutation Contracts
 
 | Method | Contract |
 |--------|----------|
 | `compute_treatment_probs` | **Pure query.** Must not change learned state. Advancing `self._rng` (Monte Carlo estimates) is allowed, but work that depends only on the version belongs in `prepare` (see [Per-version precomputation](#per-version-precomputation)). `AssignmentService.predict`, `Experiment.predict` and the replay engine call it without assigning. |
-| `assign_treatment` | Mutates only in an `AssignmentTimeModel`. Other base types use the default, which changes only `last_assignment_probs`. Services call it through `assign(x, key=...)`, which swaps in the keyed generator for the call. |
+| `assign_treatment` | Mutates only in an `AssignmentTimeModel`. Other base types use the default, which changes only `last_assignment_probs`. Services call it through `assign(features, key=...)`, which swaps in the keyed generator for the call. |
 | `partial_fit` / `_update` | Mutates learned state (`IncrementalModel`). |
 | `train` / `replay` | Reset to the prior, then rebuild; the result must not depend on state from before the call. |
 | `absorb` | Mutates like the equivalent sequence of `assign_treatment` calls, minus the sampling. |
@@ -657,7 +658,7 @@ posterior weight draws, and a request scores the covariates against them.
 ```
 
 `init` holds the constructor arguments (labels, seed, every `Params` field and,
-for a `CovariateModel`, `D`). `from_dict` rejects any other `format_version`
+for a `FeatureModel`, `D`). `from_dict` rejects any other `format_version`
 and a mismatched `class`, calls `cls(**init)` (which runs `_reset`), then
 `_set_state(state)`, restores the RNG and the metadata. A `ContextFreeModel`
 also writes and restores its probability vector (`"probs"`). A stored model version
@@ -680,12 +681,13 @@ Built-in models are selectable without `register_model` and have an
 5. Add tests under `designate/tests/`: default and custom hyperparameters,
    valid probabilities, `train`/`replay`/`partial_fit` behaviour, and a
    `to_dict` → `from_dict` round trip that assigns identically.
-6. Add a page under `docs/understand/models/` and list it in `mkdocs.yml`.
+6. Add a page under `docs/use/models/`, list it in `mkdocs.yml` and in the
+   comparison table of `docs/use/models/index.md`.
 
 ## Design Constraints
 
-- **Array interface** — models receive `np.ndarray` covariates of width `D`
-  and never store feature names.
+- **Array interface** — models receive the output features as an `np.ndarray`
+  of width `D` and never store feature names.
 - **JSON state** — `_get_state` returns data that survives `json.dumps` /
   `json.loads`; use `JoblibMixin` for objects that do not.
 - **Constant memory** — store sufficient statistics, not participant

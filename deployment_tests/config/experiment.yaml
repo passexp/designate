@@ -2,13 +2,13 @@ experiment:
   name: docker-integration-test
   description: Minimal config for Docker integration testing
 
-covariates:
+raw_features:
   age:
     type: numeric
   score:
     type: numeric
 
-features:
+transforms:
   x:
     inputs: [age, score]
     steps: [standard]

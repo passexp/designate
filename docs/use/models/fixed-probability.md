@@ -1,6 +1,6 @@
 # Fixed Probability
 
-Static treatment assignment with pre-specified probabilities. The simplest model — no adaptation, no covariate dependence.
+Static treatment assignment with pre-specified probabilities. The simplest model — no adaptation, no dependence on participant features.
 
 **Registry key:** `fixed_probability`
 **Base class:** `StaticModel` — never updates
@@ -53,14 +53,14 @@ from designate import Experiment, DiscreteTreatments, Numeric, FixedProbability
 
 exp = Experiment(
     treatments=DiscreteTreatments(labels=["control", "treatment"]),
-    covariates={"age": Numeric()},
+    raw_features={"age": Numeric()},
     model=FixedProbability(),  # equal probability
 )
 
 # Or with custom weights:
 exp = Experiment(
     treatments=DiscreteTreatments(labels=["control", "low_dose", "high_dose"]),
-    covariates={"age": Numeric()},
+    raw_features={"age": Numeric()},
     model=FixedProbability(treatment_probs={"control": 0.5, "low_dose": 0.25, "high_dose": 0.25}),
 )
 ```

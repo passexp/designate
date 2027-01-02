@@ -8,19 +8,20 @@ from pathlib import Path
 import pytest
 from designate.config.loader import load_config
 from designate.config.schema import (
-    BooleanCovariate,
-    CategoricalCovariate,
+    BooleanFeature,
+    CategoricalFeature,
     ContinuousTreatment,
     DiscreteTreatments,
     ExperimentConfig,
     FactorialTreatments,
-    IntegerCovariate,
-    NumericCovariate,
+    IntegerFeature,
+    NumericFeature,
+    OpenCategoricalFeature,
     OutcomeConfig,
     OutcomeType,
     Step,
     UpdatesConfig,
-    VectorCovariate,
+    VectorFeature,
     stable_id,
 )
 from pydantic import ValidationError
@@ -31,7 +32,7 @@ from pydantic import ValidationError
 def _minimal_config(**overrides) -> dict:
     base = {
         "experiment": {"name": "test-exp"},
-        "covariates": {"x": {"type": "numeric"}},
+        "raw_features": {"x": {"type": "numeric"}},
         "treatments": {"labels": ["A", "B"]},
         "model": {"type": "fixed_probability"},
     }
@@ -77,7 +78,7 @@ def test_null_treatments_raises_validation_error():
 def test_output_without_features_raises():
     data = _minimal_config()
     data["output"] = "x"
-    with pytest.raises(ValidationError, match="requires a `features` block"):
+    with pytest.raises(ValidationError, match="requires a `transforms` block"):
         ExperimentConfig.model_validate(data)
 
 
@@ -126,25 +127,25 @@ def test_reserved_structures_still_validate_their_fields():
         ContinuousTreatment(min=1.0, max=0.0)
 
 
-# ── Covariates ──
+# ── Features ──
 
 
-def _config_with(covariates: dict, **overrides) -> ExperimentConfig:
-    return ExperimentConfig.model_validate(_minimal_config(covariates=covariates, **overrides))
+def _config_with(raw_features: dict, **overrides) -> ExperimentConfig:
+    return ExperimentConfig.model_validate(_minimal_config(raw_features=raw_features, **overrides))
 
 
 @pytest.mark.parametrize(
     ("spec", "cls"),
     [
-        ({"type": "numeric", "min": 0, "max": 1}, NumericCovariate),
-        ({"type": "integer"}, IntegerCovariate),
-        ({"type": "boolean"}, BooleanCovariate),
-        ({"type": "categorical", "values": ["a", "b"]}, CategoricalCovariate),
-        ({"type": "vector", "dim": 3}, VectorCovariate),
+        ({"type": "numeric", "min": 0, "max": 1}, NumericFeature),
+        ({"type": "integer"}, IntegerFeature),
+        ({"type": "boolean"}, BooleanFeature),
+        ({"type": "categorical", "values": ["a", "b"]}, CategoricalFeature),
+        ({"type": "vector", "dim": 3}, VectorFeature),
     ],
 )
-def test_covariate_kinds(spec, cls):
-    assert isinstance(_config_with({"c": spec}).covariates["c"], cls)
+def test_raw_feature_kinds(spec, cls):
+    assert isinstance(_config_with({"c": spec}).raw_features["c"], cls)
 
 
 @pytest.mark.parametrize(
@@ -153,6 +154,8 @@ def test_covariate_kinds(spec, cls):
         ({"type": "numeric", "min": 2, "max": 1}, "must be <= max"),
         ({"type": "numeric", "normalization": {"method": "standard"}}, "Extra inputs"),
         ({"type": "categorical", "values": []}, "at least 1"),
+        ({"type": "categorical"}, "values"),
+        ({"type": "open_categorical", "values": ["a"]}, "Extra inputs"),
         ({"type": "categorical", "values": ["a", "a"]}, "unique"),
         ({"type": "categorical", "values": ["a"], "default": "b"}, "not one of"),
         ({"type": "vector"}, "dim"),
@@ -161,50 +164,50 @@ def test_covariate_kinds(spec, cls):
         ({"type": "text"}, "type"),
     ],
 )
-def test_invalid_covariates(spec, match):
+def test_invalid_features(spec, match):
     with pytest.raises(ValidationError, match=match):
         _config_with({"c": spec})
 
 
 @pytest.mark.parametrize(
-    ("cov", "raw", "expected"),
+    ("feature", "raw", "expected"),
     [
-        (NumericCovariate(min=0), 2.5, [2.5]),
-        (IntegerCovariate(), 3, [3.0]),
-        (BooleanCovariate(), True, [1.0]),
-        (CategoricalCovariate(values=["a", "b", "c"]), "c", [2.0]),
-        (VectorCovariate(dim=2), [1, 2], [1.0, 2.0]),
-        (NumericCovariate(default=7.0), None, [7.0]),
+        (NumericFeature(min=0), 2.5, [2.5]),
+        (IntegerFeature(), 3, [3.0]),
+        (BooleanFeature(), True, [1.0]),
+        (CategoricalFeature(values=["a", "b", "c"]), "c", [2.0]),
+        (VectorFeature(dim=2), [1, 2], [1.0, 2.0]),
+        (NumericFeature(default=7.0), None, [7.0]),
     ],
 )
-def test_encode(cov, raw, expected):
-    assert cov.encode("c", raw).tolist() == expected
+def test_encode(feature, raw, expected):
+    assert feature.encode("c", raw).tolist() == expected
 
 
 @pytest.mark.parametrize(
-    ("cov", "raw", "match"),
+    ("feature", "raw", "match"),
     [
-        (NumericCovariate(), None, "Missing required covariate"),
-        (NumericCovariate(min=0), -1, "below minimum"),
-        (NumericCovariate(), "abc", "Cannot convert"),
-        (NumericCovariate(), float("nan"), "not finite"),
-        (IntegerCovariate(), 2.5, "not an integer"),
-        (BooleanCovariate(), "yes", "not a boolean"),
-        (CategoricalCovariate(values=["a"]), "z", "Invalid value"),
-        (VectorCovariate(dim=2), [1.0], "length 2"),
+        (NumericFeature(), None, "Missing required raw feature"),
+        (NumericFeature(min=0), -1, "below minimum"),
+        (NumericFeature(), "abc", "Cannot convert"),
+        (NumericFeature(), float("nan"), "not finite"),
+        (IntegerFeature(), 2.5, "not an integer"),
+        (BooleanFeature(), "yes", "not a boolean"),
+        (CategoricalFeature(values=["a"]), "z", "Invalid value"),
+        (VectorFeature(dim=2), [1.0], "length 2"),
     ],
 )
-def test_encode_rejects(cov, raw, match):
+def test_encode_rejects(feature, raw, match):
     with pytest.raises(ValueError, match=match):
-        cov.encode("c", raw)
+        feature.encode("c", raw)
 
 
 def test_open_categorical_ids_are_stable_and_exact():
-    cov = CategoricalCovariate()
-    a = cov.encode("c", "Berlin")[0]
-    assert a == cov.encode("c", "Berlin")[0] == float(stable_id("Berlin"))
+    feature = OpenCategoricalFeature()
+    a = feature.encode("c", "Berlin")[0]
+    assert a == feature.encode("c", "Berlin")[0] == float(stable_id("Berlin"))
     assert a < 2**53 and a.is_integer()
-    assert a != cov.encode("c", "Paris")[0]
+    assert a != feature.encode("c", "Paris")[0]
 
 
 # ── Feature graph ──
@@ -212,13 +215,13 @@ def test_open_categorical_ids_are_stable_and_exact():
 
 def _feature_config(features: dict, output) -> dict:
     return _minimal_config(
-        covariates={
+        raw_features={
             "age": {"type": "numeric"},
             "country": {"type": "categorical", "values": ["DE", "FR"]},
-            "city": {"type": "categorical"},
+            "city": {"type": "open_categorical"},
             "emb": {"type": "vector", "dim": 3},
         },
-        features=features,
+        transforms=features,
         output=output,
     )
 
@@ -234,7 +237,7 @@ def test_feature_graph_valid():
         "x",
     )
     config = ExperimentConfig.model_validate(data)
-    assert config.features["x"].parsed_steps() == [(Step.WHITEN, {})]
+    assert config.transforms["x"].parsed_steps() == [(Step.WHITEN, {})]
     assert ExperimentConfig.model_validate(config.model_dump(mode="json")) == config
 
 
@@ -244,7 +247,7 @@ def test_feature_graph_valid():
         ({"x": {"inputs": ["nope"]}}, "x", "unknown input or node 'nope'"),
         ({"x": {"inputs": ["y"]}, "y": {"inputs": ["x"]}}, "x", "cycle"),
         ({"x": {"inputs": ["country"], "steps": ["standard"]}}, "x", "must be encoded"),
-        ({"x": {"inputs": ["city"], "steps": ["onehot"]}}, "x", "with `values`"),
+        ({"x": {"inputs": ["city"], "steps": ["onehot"]}}, "x", "`categorical` raw feature"),
         ({"x": {"inputs": ["age", "country"], "steps": ["onehot"]}}, "x", "single"),
         ({"x": {"inputs": ["age"], "steps": ["standard", "onehot"]}}, "x", "first step"),
         (
@@ -254,7 +257,7 @@ def test_feature_graph_valid():
         ),
         ({"x": {"inputs": ["age"], "steps": ["nope"]}}, "x", "Input should be"),
         ({"x": {"inputs": ["age"], "steps": [{"standard": {}, "minmax": {}}]}}, "x", "one key"),
-        ({"age": {"inputs": ["age"]}}, "age", "both inputs and nodes"),
+        ({"age": {"inputs": ["age"]}}, "age", "both raw features and transforms"),
         ({"x": {"inputs": ["age"]}}, "country", "must be encoded"),
         ({"x": {"inputs": ["age"]}}, None, "`output` must name"),
         ({"x": {"inputs": []}}, "x", "at least 1"),
@@ -267,10 +270,10 @@ def test_invalid_feature_graphs(features, output, match):
 
 def test_default_graph_without_features():
     data = _minimal_config(
-        covariates={"a": {"type": "numeric"}, "c": {"type": "categorical", "values": ["x", "y"]}}
+        raw_features={"a": {"type": "numeric"}, "c": {"type": "categorical", "values": ["x", "y"]}}
     )
     config = ExperimentConfig.model_validate(data)
-    assert config.features == {}
+    assert config.transforms == {}
     assert config.output is None
 
 

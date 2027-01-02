@@ -11,11 +11,19 @@ It holds two things:
 
 - the **model state**: the learned parameters of the assignment model, serialized to JSON and
   stored as a blob in model storage;
-- the **feature-graph state**: the running statistics of every [feature graph](feature-graph.md)
-  node at that moment, stored with the version's database row.
+- the **feature-graph state**: the running statistics of every transform in the
+  [feature graph](feature-graph.md) at that moment (see
+  [How Transforms Learn](feature-graph.md#how-transforms-learn)), stored with the version's
+  database row.
 
 The database row in `model_versions` is what makes a version exist. Storage holds blobs by
 version name only. Restoring both kinds of state reproduces the model exactly as it was.
+
+The feature-graph state learns with every assignment, not only at updates, so the live statistics
+run ahead of the latest version. The runner therefore restores the graph state from the latest
+version once, when it starts, and saves the live state back to that version when it shuts down.
+Loading a newer version later swaps the assignment model but leaves the in-memory graph statistics
+alone. The analysis package restores the state stored with whichever version you load.
 
 ## Kinds of Version
 
@@ -26,8 +34,8 @@ version name only. Restoring both kinds of state reproduces the model exactly as
 | `full` | A full retrain | Every recorded response, from the prior |
 
 Models that cannot update incrementally are rebuilt in full instead, and
-[Fixed Probability](models/fixed-probability.md) never updates at all. Which models learn in which
-way is listed under [Model Types](models/index.md#model-types).
+[Fixed Probability](../use/models/fixed-probability.md) never updates at all. Which models learn in
+which way is described under [What a Model Learns From](models/index.md#what-a-model-learns-from).
 
 ## Which Version Learned from Which Response
 
@@ -69,12 +77,38 @@ stateDiagram-v2
     Updating --> Serving: new version recorded and loaded
 ```
 
-- **Web service.** The runner counts responses (or observations, for pair-batch models) against
-  the config's [`updates`](../reference/config-schema.md#updates) thresholds:
-  `incremental_every` for incremental updates, `retrain_every` for full retrains, and an optional
-  `final_update_at` milestone. It checks them in the background, or after every stored response with
-  `mode: response_barrier`. `POST /train` forces a full retrain.
-- **Python.** The `Experiment` API has no monitor: call `exp.train()` when you want a new version.
+Updates are driven by the config's [`updates`](../reference/config-schema.md#updates) block, which
+counts new outcome units: responses, or observations for the pair-batch models.
+
+| Setting | Triggers |
+|---------|----------|
+| `incremental_every` | An incremental update once this many units no version has learned from have accumulated |
+| `retrain_every` | A full retrain once this many units have arrived since the last full rebuild; wins when both are due |
+| `final_update_at` | One last update once this many units exist in total, after which no threshold triggers another |
+
+### In the web service
+
+The runner does this work in the background, so a request never waits for training unless you ask
+it to:
+
+- **The monitor loop** checks the thresholds every `MONITOR_POLL_INTERVAL` seconds. When one is
+  reached it makes the update in a worker thread, records the new version, and loads it; assignments
+  that arrive meanwhile are served by the previous version.
+- **Response barrier.** With `updates.mode: response_barrier` there is no monitor loop. Instead, the
+  thresholds are checked right after each response is stored, and the submission that reaches one
+  makes the update before it returns, while assignments wait. The old version is therefore closed
+  exactly at the threshold: no later participant is assigned by it.
+- **The refresh loop** checks the database every `MODEL_REFRESH_INTERVAL` seconds for versions
+  recorded by another process, and loads the newest.
+- **`POST /train`** makes a full retrain on demand and switches to it.
+
+Updates are serialized, so two never run at once within a runner. Run one runner per experiment:
+the feature-graph statistics and the update lock live in the process, so replicas would diverge
+(see [Scaling and Replicas](../use/deployment.md#scaling-and-replicas)).
+
+### In Python
+
+The `Experiment` API has no background loops: call `exp.train()` when you want a new version.
 
 ## Why It Works This Way
 

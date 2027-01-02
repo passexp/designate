@@ -9,12 +9,12 @@ pip install designate-core            # add [yaml], [postgres], [dolt], [joblib]
 ```
 
 ```python
-from designate import DiscreteTreatments, Experiment, Feature, Numeric, ThompsonSampling
+from designate import DiscreteTreatments, Experiment, Numeric, ThompsonSampling, Transform
 
 exp = Experiment(
     treatments=DiscreteTreatments(labels=["control", "treatment"]),
-    covariates={"age": Numeric(min=18, max=80)},
-    features={"age_s": Feature(inputs=["age"], steps=["standard"])},
+    raw_features={"age": Numeric(min=18, max=80)},
+    transforms={"age_s": Transform(inputs=["age"], steps=["standard"])},
     output="age_s",
     model=ThompsonSampling(),
     seed=0,

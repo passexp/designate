@@ -50,7 +50,7 @@ class ParticipantData:
 
     The canonical data container for participant records, in assignment
     order.  Returned by ``load_participants()`` and accepted by the replay
-    engine, which needs the logged model inputs (``processed``), the
+    engine, which needs the logged output features (``processed``), the
     version that assigned each participant (``model_version``) and the
     version that first learned from its response (``trained_version``).
 
@@ -63,7 +63,7 @@ class ParticipantData:
     """
 
     participant_id: list[str]
-    covariates: list[dict[str, Any]]
+    raw_features: list[dict[str, Any]]
     treatments: list[str | None]
     responses: list[Any]
     created_at: list[datetime | None]
@@ -78,14 +78,14 @@ class ParticipantData:
     """Independently keyed outcomes, in first-recorded order.  Empty for most models."""
 
     def __len__(self) -> int:
-        return len(self.covariates)
+        return len(self.raw_features)
 
     def to_dataframe(self) -> pd.DataFrame:
         """Convert to a pandas DataFrame for ad-hoc analysis and plotting."""
         df = pd.DataFrame(
             {
                 "participant_id": self.participant_id,
-                "raw_data": self.covariates,
+                "raw_data": self.raw_features,
                 "treatment": self.treatments,
                 "response": self.responses,
                 "created_at": self.created_at,
@@ -122,7 +122,7 @@ class ParticipantData:
         known = {r["participant_id"] for r in rows}
         return cls(
             participant_id=[r["participant_id"] for r in rows],
-            covariates=[r["raw_data"] for r in rows],
+            raw_features=[r["raw_data"] for r in rows],
             treatments=[r["treatment"] for r in rows],
             responses=[r["response"] for r in rows],
             created_at=[r["created_at"] for r in rows],
@@ -140,21 +140,21 @@ class ParticipantData:
         )
 
     @classmethod
-    def from_covariates(
+    def from_raw_features(
         cls,
-        covariates: list[dict[str, Any]],
+        raw_features: list[dict[str, Any]],
         responses: list[Any] | None = None,
     ) -> ParticipantData:
-        """Construct from plain covariate dicts (testing / simulation).
+        """Construct from plain raw-feature dicts (testing / simulation).
 
         Ordering is taken as-is from the input list.  Nothing is logged, so
         replay fits a fresh preprocessor and uses
         :meth:`analysis.replay.Schedule.from_updates`.
         """
-        n = len(covariates)
+        n = len(raw_features)
         return cls(
             participant_id=[str(i) for i in range(n)],
-            covariates=covariates,
+            raw_features=raw_features,
             treatments=[None] * n,
             responses=list(responses) if responses is not None else [None] * n,
             created_at=[None] * n,

@@ -80,7 +80,7 @@ as a `fallback_assignment` on `POST /submit-observations`. The service accepts i
 reported probabilities are exactly the uniform ones; see
 [Uniform fallback assignments](../../reference/rest-api.md#uniform-fallback-assignments).
 Fallback participants have no model version and are marked with `"assignment_method":
-"browser_uniform_fallback"` in their raw data, so no covariate may be named `assignment_method`.
+"browser_uniform_fallback"` in their raw data, so no raw feature may be named `assignment_method`.
 
 ## Configuration
 
@@ -92,10 +92,10 @@ Fallback participants have no model version and are marked with `"assignment_met
 | `exploration_floor` | `0.30` | Floor, as a multiple of the uniform probability (must be positive) |
 | `initial_uniform_tasks` | `300` | Pair outcomes collected under uniform assignment |
 
-At least three items are required. The model ignores covariates (`covariates: {}` is allowed) and
+At least three items are required. The model ignores features (`raw_features: {}` is allowed) and
 defines its own response format, so the config must not have an `outcome` block.
 
 ## See also
 
-- [Ranking with Paired Comparisons](../../use/examples/pair-batch-ranking.ipynb) — Example notebook: a
+- [Ranking with Paired Comparisons](../examples/pair-batch-ranking.ipynb) — Example notebook: a
   simulated study from the first batch to the held-out estimates

@@ -26,7 +26,7 @@ An assignment is a `PairAssignment(first, second)` of two distinct arms, ordered
 ```bash
 curl -X POST http://localhost:8000/assign \
   -H "Content-Type: application/json" \
-  -d '{"participant_id": "user-001", "covariates": {"session_count": 3}}'
+  -d '{"participant_id": "user-001", "features": {"session_count": 3}}'
 # → {"participant_id": "user-001", "treatment": "algo_collaborative,algo_hybrid", "model_version": "v..."}
 ```
 
@@ -80,9 +80,9 @@ no simulation. Consequently:
   whole version. Raise `n_mc` if rare pairs matter, or update more often.
 
 Check the minimum logged propensity before inverting weights — see
-[Logged assignments and factual propensities](../../use/analysis/data-and-replay.md#logged-assignments-and-factual-propensities).
+[Logged assignments and factual propensities](../analysis/data-and-replay.md#logged-assignments-and-factual-propensities).
 
-DTS ignores covariates.
+DTS ignores features.
 
 ## Configuration
 
@@ -108,7 +108,7 @@ from designate import DiscreteTreatments, DoubleThompsonSampling, Experiment, In
 
 exp = Experiment(
     treatments=DiscreteTreatments(labels=["algo_a", "algo_b", "algo_c"]),
-    covariates={"session_count": Integer(min=0)},
+    raw_features={"session_count": Integer(min=0)},
     model=DoubleThompsonSampling(alpha=0.5, n_mc=1000),
     seed=42,
 )
@@ -147,7 +147,7 @@ The seed is set with `model.seed` in a config, or `seed=` in the Python API.
   [Assignments and Responses](#assignments-and-responses).
 - **Inference.** DTS is outcome-adaptive, so naive win rates are biased. The logged pair
   probabilities are the factual propensities and can be used for inverse probability weighting.
-  See [Logged assignments and factual propensities](../../use/analysis/data-and-replay.md#logged-assignments-and-factual-propensities).
+  See [Logged assignments and factual propensities](../analysis/data-and-replay.md#logged-assignments-and-factual-propensities).
 
 ## Differences from Wu & Liu (2016)
 

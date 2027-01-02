@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** `POST /submit-features` replaces `POST /submit-covariates`; the request body of it
+  and `POST /assign` carries the raw features as `features` (was `covariates`), and invalid ones
+  are reported with error code `invalid_features` (was `invalid_covariates`). Experiment configs
+  use the new `raw_features:` and `transforms:` keys of `designate-core`.
+
 ## [0.2.0] - 2026-12-08
 
 ### Added

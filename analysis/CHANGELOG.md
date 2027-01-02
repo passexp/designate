@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** `ParticipantData.raw_features` replaces `ParticipantData.covariates`, and
+  `ParticipantData.from_raw_features` replaces `from_covariates`.
+
 ## [0.2.0] - 2026-12-08
 
 ### Changed

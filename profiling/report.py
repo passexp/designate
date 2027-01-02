@@ -34,7 +34,7 @@ WORKLOADS = """\
 | `assign-train-cycle` | assign → submit_outcome, then train, twice over |
 | `replay` | `analysis.replay.replay()` over a finished experiment |
 
-The experiment is a three-arm pricing test with four mixed-type covariates,
+The experiment is a three-arm pricing test with four mixed-type raw features,
 Thompson Sampling, and the in-memory database and model storage."""
 
 

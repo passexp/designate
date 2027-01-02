@@ -11,7 +11,7 @@ from designate.config.schema import (
     ExperimentConfig,
     ExperimentMetadata,
     ModelConfig,
-    NumericCovariate,
+    NumericFeature,
 )
 from designate.db.sqlite import SQLiteBackend
 from designate.models import ModelType
@@ -27,7 +27,7 @@ def make_config(
 ) -> ExperimentConfig:
     return ExperimentConfig(
         experiment=ExperimentMetadata(name="test"),
-        covariates={"age": NumericCovariate()},
+        raw_features={"age": NumericFeature()},
         treatments=DiscreteTreatments(labels=list(labels)),
         model=ModelConfig(type=model_type),
     )

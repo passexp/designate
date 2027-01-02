@@ -24,7 +24,7 @@ from typing import Any, cast
 import numpy as np
 from pydantic import Field
 
-from designate.types import Covariates, DiscreteAssignment, Observation
+from designate.types import DiscreteAssignment, Features, Observation
 
 from .base import UNIFORM_FALLBACK as UNIFORM_FALLBACK
 from .base import ModelMetadata, ModelParams, ObservationStreamModel
@@ -365,13 +365,13 @@ class BTSetDisagreementModel(PairBatchModel):
             self.metadata.n_training_samples += 1
         self.probabilities = self._assignment_probabilities()
 
-    def compute_treatment_probs(self, processed_covariates: Covariates) -> dict[str, float]:
+    def compute_treatment_probs(self, features: Features) -> dict[str, float]:
         """Probability of each pair under the current distribution (pure)."""
         return dict(zip(self.pair_ids, self.probabilities.tolist(), strict=True))
 
-    def assign_treatment(self, covariates: Covariates) -> DiscreteAssignment:
+    def assign_treatment(self, features: Features) -> DiscreteAssignment:
         """Sample one respondent batch; ``last_assignment_probs`` is the pair distribution."""
-        self.last_assignment_probs = self.compute_treatment_probs(covariates)
+        self.last_assignment_probs = self.compute_treatment_probs(features)
         return DiscreteAssignment(self._sample_batch(self.probabilities, self._rng))
 
     def _get_state(self) -> dict[str, Any]:

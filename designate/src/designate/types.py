@@ -1,4 +1,4 @@
-"""Shared types for covariates, observations, and assignment results.
+"""Shared types for output features, observations, and assignment results.
 
 These types live in a separate module (not ``experiment`` or ``models``) to
 avoid circular imports — both the model layer and the experiment API need them.
@@ -12,10 +12,10 @@ from typing import Protocol, Self
 
 import numpy as np
 
-# ── Covariate and response type aliases ──────────────────────────────
+# ── Feature and response type aliases ────────────────────────────────
 
-Covariates = np.ndarray
-"""Single-participant covariates — 1-D float array of shape ``(D,)``."""
+Features = np.ndarray
+"""Single-participant output features — 1-D float array of shape ``(D,)``."""
 
 Response = float | int | bool | str
 """A single participant response.  Numeric for most models; the winning
@@ -29,7 +29,7 @@ class Observation:
     """One assigned unit as seen by a model update.
 
     Attributes:
-        covariates: Processed covariate vector, shape ``(D,)``.
+        features: Output-feature vector, shape ``(D,)``.
         treatment: Stored treatment label (see :meth:`AssignmentResult.to_label`).
         response: Observed outcome, or ``None`` for assignment-time replay.
         propensity: Logged probability with which *treatment* was assigned,
@@ -39,7 +39,7 @@ class Observation:
             is; ``None`` for every other model.
     """
 
-    covariates: Covariates
+    features: Features
     treatment: str
     response: Response | None = None
     propensity: float | None = None

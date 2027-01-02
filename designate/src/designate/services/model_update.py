@@ -117,7 +117,7 @@ class ModelUpdateService:
         rows = self._db.query_observations(_OBSERVATION_FIELDS)
         observations = [
             Observation(
-                covariates=self._covariates(r["processed_data"]),
+                features=self._features(r["processed_data"]),
                 treatment=r["treatment"],
                 response=r["response"],
                 observation_id=r["observation_id"],
@@ -205,13 +205,13 @@ class ModelUpdateService:
     def _query(self, *where: Predicate) -> list[dict[str, Any]]:
         return self._db.query_participants(fields=_FIELDS, where=where, order_by="created_at")
 
-    def _covariates(self, processed: dict[str, float]) -> np.ndarray:
+    def _features(self, processed: dict[str, float]) -> np.ndarray:
         return features_to_array(processed, self._feature_names)
 
     def _observation(self, row: dict[str, Any]) -> Observation:
         treatment = row["treatment"]
         return Observation(
-            covariates=features_to_array(row["processed_data"], self._feature_names),
+            features=features_to_array(row["processed_data"], self._feature_names),
             treatment=treatment,
             response=row["response"],
             propensity=_factual_propensity(row["assignment_probs"], treatment),

@@ -31,7 +31,7 @@ from typing import Any, ClassVar, cast
 import numpy as np
 from pydantic import Field
 
-from designate.types import Covariates, Observation
+from designate.types import Features, Observation
 
 from .base import BaseModel, IncrementalModel, ModelParams
 
@@ -62,17 +62,17 @@ class EpsGreedyMixin(BaseModel):
         return cast(EpsGreedyParams, self._params)
 
     @abstractmethod
-    def score_treatments(self, processed_covariates: Covariates) -> dict[str, float]:
+    def score_treatments(self, features: Features) -> dict[str, float]:
         """Deterministic score per treatment that the exploration policy wraps."""
 
-    def compute_treatment_probs(self, processed_covariates: Covariates) -> dict[str, float]:
+    def compute_treatment_probs(self, features: Features) -> dict[str, float]:
         """Epsilon-greedy policy over :meth:`score_treatments` (pure query).
 
         With probability ``1 - epsilon`` the best-scoring treatment is
         selected; with probability ``epsilon`` a treatment is chosen
         uniformly at random.  Does not mutate model state.
         """
-        scores = self.score_treatments(processed_covariates)
+        scores = self.score_treatments(features)
         if not scores:
             raise ValueError("score_treatments() returned an empty dict")
 
@@ -111,7 +111,7 @@ class BootstrapTSMixin(IncrementalModel):
         return self.params.n_replicas
 
     @abstractmethod
-    def score_replica(self, processed_covariates: Covariates, replica_idx: int) -> dict[str, float]:
+    def score_replica(self, features: Features, replica_idx: int) -> dict[str, float]:
         """Point estimate per treatment under replica *replica_idx* (higher is better)."""
 
     @abstractmethod
@@ -125,11 +125,11 @@ class BootstrapTSMixin(IncrementalModel):
     def _reset(self) -> None:
         self.init_replicas()
 
-    def compute_treatment_probs(self, processed_covariates: Covariates) -> dict[str, float]:
+    def compute_treatment_probs(self, features: Features) -> dict[str, float]:
         labels = self.treatment_labels
         wins = np.zeros(len(labels))
         for b in range(self.n_replicas):
-            scores = self.score_replica(processed_covariates, b)
+            scores = self.score_replica(features, b)
             values = np.array([scores[t] for t in labels])
             best = np.flatnonzero(values == values.max())
             wins[best[int(self._rng.integers(len(best)))]] += 1

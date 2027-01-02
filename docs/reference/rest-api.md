@@ -7,7 +7,7 @@ value sent by the client in that header, or a generated 16-character id.
 | Method | Path | Success | Description |
 |--------|------|---------|-------------|
 | POST | [`/assign`](#post-assign) | `200` | Assign a participant and return the treatment |
-| POST | [`/submit-covariates`](#post-submit-covariates) | `202` | Start an assignment in the background |
+| POST | [`/submit-features`](#post-submit-features) | `202` | Start an assignment in the background |
 | GET | [`/assign-treatment/{participant_id}`](#get-assign-treatmentparticipant_id) | `200` | Wait for a background assignment, then return the treatment |
 | GET | [`/get-treatment/{participant_id}`](#get-get-treatmentparticipant_id) | `200` | Look up a stored treatment |
 | POST | [`/submit-response`](#post-submit-response) | `204` | Record a participant's response, once |
@@ -53,7 +53,7 @@ browsable at `/docs`), which is the authoritative contract.
 |------|--------|---------|
 | `unauthorized` | `401` | API keys are configured and the request has no valid `X-API-Key` header (every endpoint except `/health`) |
 | `invalid_request` | `422` | The body, path or query does not match the endpoint's schema (a missing field, a wrong type, an unknown field in a `fallback_assignment`, `timeout` out of range). `detail` is FastAPI's list of validation errors |
-| `invalid_covariates` | `422` | A covariate is missing or invalid for the config |
+| `invalid_features` | `422` | A raw feature is missing or invalid for the config's `raw_features` |
 | `invalid_response` | `422` | A response is `null` or not valid for the model or the config's `outcome` block |
 | `invalid_observation` | `422` | An observation id is repeated or not in the participant's assignment, or an outcome is invalid |
 | `invalid_fallback` | `422` | A fallback assignment is not a valid uniform draw for the model |
@@ -84,7 +84,7 @@ return:
 | Field | Type | Description |
 |-------|------|-------------|
 | `participant_id` | string | As submitted |
-| `treatment` | string | The stored assignment label: an arm label, `"A,B"` for models that assign pairs (`double_thompson_sampling`), or a JSON batch payload for `bt_set_disagreement` and `pairwise_rank_then_evaluate` (see [BT Set-Disagreement](../understand/models/bt-set-disagreement.md)) |
+| `treatment` | string | The stored assignment label: an arm label, `"A,B"` for models that assign pairs (`double_thompson_sampling`), or a JSON batch payload for `bt_set_disagreement` and `pairwise_rank_then_evaluate` (see [BT Set-Disagreement](../use/models/bt-set-disagreement.md)) |
 | `model_version` | string or null | The version stored with the participant's assignment (for a participant assigned earlier, the version that assigned them); `null` for a [uniform fallback](#uniform-fallback-assignments) |
 
 Model versions have the form `vYYYYMMDDTHHMMSSffffff` (UTC).
@@ -93,21 +93,21 @@ Model versions have the form `vYYYYMMDDTHHMMSSffffff` (UTC).
 
 ## POST `/assign`
 
-Validate the covariates, assign a treatment and store it, in one call.
+Validate the raw features, assign a treatment and store it, in one call.
 
 **Request:**
 
 ```json
 {
   "participant_id": "user-001",
-  "covariates": {"age": 32, "country": "DE"}
+  "features": {"age": 32, "country": "DE"}
 }
 ```
 
 | Field | Type | Description |
 |-------|------|-------------|
 | `participant_id` | string | Unique participant identifier |
-| `covariates` | object | Covariate name → value, validated against the config's [`covariates`](config-schema.md#covariates) |
+| `features` | object | Raw feature name → value, validated against the config's [`raw_features`](config-schema.md#raw-features) |
 
 **Response** (`200 OK`): the [treatment object](#the-treatment-object).
 
@@ -118,12 +118,12 @@ assignment and returns its result.
 
 | Status | Condition |
 |--------|-----------|
-| `422` | A covariate is missing, out of bounds, not in `values`, of the wrong kind or non-finite (`detail` names it), or the body is malformed |
+| `422` | A raw feature is missing, out of bounds, not in `values`, of the wrong kind or non-finite (`detail` names it), or the body is malformed |
 | `503` | No model is loaded |
 
 ---
 
-## POST `/submit-covariates`
+## POST `/submit-features`
 
 Start assigning a participant in the background and return immediately.
 Retrieve the result with [`GET /assign-treatment/{participant_id}`](#get-assign-treatmentparticipant_id).
@@ -145,7 +145,7 @@ one is started).
 
 | Status | Condition |
 |--------|-----------|
-| `422` | Invalid covariates (checked before anything starts; `detail` names the problem) or a malformed body |
+| `422` | Invalid raw features (checked before anything starts; `detail` names the problem) or a malformed body |
 
 If the background assignment fails later (for example no model is loaded),
 the error is kept and returned by the next
@@ -349,7 +349,7 @@ uniform distribution as `assignment_probs`.
 
 Resending the same batch is a no-op. An assignment made by the service is
 replaced only while it has no observation (its result was lost in transit),
-and the covariates stored with it are kept;
+and the raw features stored with it are kept;
 otherwise, and for a different fallback batch, the request fails with
 `fallback_conflict`. Models that take no fallback, and
 `pairwise_rank_then_evaluate` after its ranking is frozen, reject it with
@@ -420,10 +420,10 @@ Otherwise the status is `503 Service Unavailable` and the same object, with
 ## GET `/schema`
 
 The loaded experiment config as JSON, with every default filled in
-(`ExperimentConfig.model_dump(mode="json")`), for example
-`"features": {}`, `"output": null`, `"outcome": null`, `"balancer": null`
-and `"updates": {"incremental_every": 50, "retrain_every": 500}` when those
-blocks were omitted.
+(`ExperimentConfig.model_dump(mode="json")`). The input schema is under
+`"raw_features"`; omitted blocks appear with their defaults, for example
+`"transforms": {}`, `"output": null`, `"outcome": null`, `"balancer": null`
+and `"updates": {"incremental_every": 50, "retrain_every": 500}`.
 
 ---
 
@@ -446,7 +446,7 @@ per process.
 
 | Field | Description |
 |-------|-------------|
-| `assignments_total` | Successful calls to the assignment service (`/assign` and background assignments), including ones that returned an existing treatment; failed ones (for example invalid covariates) are not counted |
+| `assignments_total` | Successful calls to the assignment service (`/assign` and background assignments), including ones that returned an existing treatment; failed ones (for example invalid raw features) are not counted |
 | `responses_total` | Responses recorded successfully (retries of a stored response are not counted) |
 | `observations_total` | Observations created or revised by `POST /submit-observations` |
 | `training_runs_total` | Completed model updates: `POST /train`, automatic full rebuilds and incremental updates; failed ones are not counted |

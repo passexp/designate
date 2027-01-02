@@ -138,14 +138,14 @@ class AssignmentService:
             )
             logger.info("Absorbed %d assignments made after the loaded version", len(missing))
 
-    def assign(self, participant_id: str, covariates: dict[str, Any]) -> AssignmentResult:
-        """Preprocess covariates, assign a treatment, and persist the result.
+    def assign(self, participant_id: str, raw_features: dict[str, Any]) -> AssignmentResult:
+        """Transform raw features, assign a treatment, and persist the result.
 
         Raises:
             RuntimeError: If no model is loaded.
-            ValueError: If the covariates fail validation.
+            ValueError: If the raw features fail validation.
         """
-        encoded = self._preprocessor.encode(covariates)
+        encoded = self._preprocessor.encode(raw_features)
 
         with self._lock:
             model = self.model
@@ -161,7 +161,7 @@ class AssignmentService:
                 index = self._db.count_assigned(self._model_version)
             result = model.assign(features, key=participant_id, assignment_index=index)
             fields: dict[str, Any] = {
-                "raw_data": covariates,
+                "raw_data": raw_features,
                 "processed_data": self._preprocessor.as_dict(features),
                 "treatment": result.to_label(),
                 "model_version": self._model_version,
@@ -192,15 +192,15 @@ class AssignmentService:
         self._db.set_preprocessor(version, data)
         logger.info("Saved preprocessor state for version %s", version)
 
-    def predict(self, covariates: dict[str, Any]) -> dict[str, float]:
-        """Treatment probabilities for raw *covariates*, without assigning or learning."""
-        encoded = self._preprocessor.encode(covariates)
+    def predict(self, raw_features: dict[str, Any]) -> dict[str, float]:
+        """Treatment probabilities for *raw_features*, without assigning or learning."""
+        encoded = self._preprocessor.encode(raw_features)
         with self._lock:
             return self.model.compute_treatment_probs(self._preprocessor.graph.transform(encoded))
 
-    def validate(self, covariates: dict[str, Any]) -> None:
-        """Raise ``ValueError`` if *covariates* fail validation (nothing is recorded)."""
-        self._preprocessor.encode(covariates)
+    def validate(self, raw_features: dict[str, Any]) -> None:
+        """Raise ``ValueError`` if *raw_features* fail validation (nothing is recorded)."""
+        self._preprocessor.encode(raw_features)
 
     def record_response(self, participant_id: str, response: Any) -> bool:
         """Validate and store a participant's response; the server stamps its time.
@@ -282,7 +282,7 @@ class AssignmentService:
         :meth:`BaseModel.uniform_fallback` (the pair-batch models; see
         :meth:`PairBatchModel.uniform_fallback` for what they accept).  The
         row records ``"assignment_method": "browser_uniform_fallback"`` in
-        ``raw_data`` (next to any covariates already stored, which are
+        ``raw_data`` (next to any raw features already stored, which are
         kept with their ``processed_data``), the uniform distribution as
         ``assignment_probs`` and no model version.  Registering the same
         batch again is a no-op.  A different existing assignment is
@@ -328,7 +328,7 @@ class AssignmentService:
                 "assignment_probs": model.uniform_probs(),
                 "model_version": None,
             }
-            # Keep the covariates of a row the service already has: the
+            # Keep the raw features of a row the service already has: the
             # preprocessor learned from them.
             if existing is not None and isinstance(existing["raw_data"], dict):
                 fields["raw_data"] = {**existing["raw_data"], **fields["raw_data"]}

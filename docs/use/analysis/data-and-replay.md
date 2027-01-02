@@ -58,17 +58,17 @@ len(participants)  # number of participants
 
 ### `ParticipantData`
 
-A structured dataclass carrying covariates, outcomes, and timestamps:
+A structured dataclass carrying raw features, outcomes, and timestamps:
 
 | Field | Type | Description |
 |-------|------|-------------|
 | `participant_id` | `list[str]` | Unique participant identifiers |
-| `covariates` | `list[dict[str, Any]]` | Raw covariate dicts |
+| `raw_features` | `list[dict[str, Any]]` | Raw feature dicts as the client sent them (`raw_data`) |
 | `treatments` | `list[str \| None]` | Assigned treatment labels |
 | `responses` | `list[Any]` | Outcomes (`None` if not yet observed) |
 | `created_at` | `list[datetime \| None]` | Assignment times (timezone-aware, UTC) |
 | `response_time` | `list[datetime \| None]` | Times the responses were recorded (timezone-aware, UTC) |
-| `processed` | `list[dict[str, float] \| None]` | The logged model input (`processed_data`), keyed by feature name |
+| `processed` | `list[dict[str, float] \| None]` | The logged output features (`processed_data`), keyed by feature name |
 | `assignment_probs` | `list[dict[str, float] \| None]` | The logged assignment probabilities |
 | `model_version` | `list[str \| None]` | The version that assigned the participant |
 | `trained_version` | `list[str \| None]` | The first version that learned from the response |
@@ -102,8 +102,8 @@ For manual construction (simulations, testing):
 ```python
 from analysis.data import ParticipantData
 
-participants = ParticipantData.from_covariates(
-    covariates=[{"age": 32}, {"age": 45}],
+participants = ParticipantData.from_raw_features(
+    raw_features=[{"age": 32}, {"age": 45}],
     responses=[1.0, 0.0],
 )
 ```
@@ -177,8 +177,8 @@ config = load_config("experiment.yaml")
 pre = load_preprocessor(config, db)                              # latest version
 pre = load_preprocessor(config, db, version="v20260215T120000000000")
 
-pre.feature_names                        # model-input column names
-pre.transform({"age": 32, "score": 0.8}) # feature vector, without updating state
+pre.feature_names                        # output-feature names
+pre.transform({"age": 32, "score": 0.8}) # output features, without updating state
 ```
 
 It raises `RuntimeError` if no state was stored with the version, and `ValueError` if the stored
@@ -211,7 +211,7 @@ model version, from a generator keyed by the experiment seed and the version's t
 The treatment is then drawn from that logged vector, so it is the exact assignment probability of
 the design as run. Its values are multiples of `1/n_mc`, and an arm with probability zero is never
 assigned. For Thompson Sampling and Double Thompson Sampling, every participant under a version
-logs the same vector; for Linear Thompson Sampling it also depends on the participant's covariates.
+logs the same vector; for Linear Thompson Sampling it also depends on the participant's output features.
 Check for near-zero values before inverting them. For Double Thompson Sampling the
 keys are pair labels such as `"A,B"`, matching the stored treatment.
 
@@ -346,9 +346,9 @@ worker environment. The `statistic` callable must still be picklable when
 `simulate(config, data, schedule, seed=...)` runs one replication and returns a
 `ReplicationResult` (`probs`, `assignments`, `treatment_labels`, rows in participant order).
 
-For data that was never served — a planned covariate stream, say — build `ParticipantData`
-with `from_covariates`. Nothing was logged, so replay fits a fresh preprocessor on the raw
-covariates, and `Schedule.from_updates(config, data)` gives the schedule production follows in
+For data that was never served — a planned stream of raw features, say — build `ParticipantData`
+with `from_raw_features`. Nothing was logged, so replay fits a fresh preprocessor on the raw
+features, and `Schedule.from_updates(config, data)` gives the schedule production follows in
 `updates.mode: response_barrier` if every response arrived right after its assignment: after each
 response it checks the thresholds with the rule `MonitorService` applies (including
 `updates.final_update_at`) and makes the update `ModelUpdateService` would make:
@@ -357,7 +357,7 @@ response it checks the thresholds with the rule `MonitorService` applies (includ
 from analysis.data import ParticipantData
 from analysis.replay import Schedule, simulate
 
-data = ParticipantData.from_covariates(
+data = ParticipantData.from_raw_features(
     [{"age": 32, "score": 0.8}, {"age": 45, "score": 0.6}],
     responses=[1.0, 0.0],
 )

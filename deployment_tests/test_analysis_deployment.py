@@ -42,7 +42,7 @@ def _assign_participant(
         "/assign",
         json={
             "participant_id": pid,
-            "covariates": {"age": age, "score": score},
+            "features": {"age": age, "score": score},
         },
     )
 

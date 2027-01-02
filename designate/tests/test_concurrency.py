@@ -20,7 +20,7 @@ from designate.config.schema import (
     ExperimentConfig,
     ExperimentMetadata,
     ModelConfig,
-    NumericCovariate,
+    NumericFeature,
 )
 from designate.db.base import ModelVersion, VersionKind
 from designate.db.sqlite import SQLiteBackend
@@ -36,8 +36,8 @@ from designate.types import AssignmentResult, DiscreteAssignment
 def config() -> ExperimentConfig:
     return ExperimentConfig(
         experiment=ExperimentMetadata(name="concurrency-test"),
-        covariates={
-            "age": NumericCovariate(),
+        raw_features={
+            "age": NumericFeature(),
         },
         treatments=DiscreteTreatments(labels=["A", "B"]),
         model=ModelConfig(type=ModelType.FIXED_PROBABILITY),
@@ -48,8 +48,8 @@ def config() -> ExperimentConfig:
 def normalized_config() -> ExperimentConfig:
     return ExperimentConfig(
         experiment=ExperimentMetadata(name="concurrency-norm-test"),
-        covariates={
-            "age": NumericCovariate(),
+        raw_features={
+            "age": NumericFeature(),
         },
         treatments=DiscreteTreatments(labels=["A", "B"]),
         model=ModelConfig(type=ModelType.FIXED_PROBABILITY),

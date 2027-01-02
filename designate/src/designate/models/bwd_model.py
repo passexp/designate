@@ -22,9 +22,9 @@ from typing import Any, cast
 import numpy as np
 from pydantic import Field
 
-from designate.types import AssignmentResult, Covariates, DiscreteAssignment, Observation
+from designate.types import AssignmentResult, DiscreteAssignment, Features, Observation
 
-from .base import AssignmentTimeModel, CovariateModel, ModelParams
+from .base import AssignmentTimeModel, FeatureModel, ModelParams
 
 # ── Internal binary walker ───────────────────────────────────────────
 
@@ -143,7 +143,7 @@ class BWDParams(ModelParams):
         delta: Failure-probability bound.
         q: Target allocation — ``None`` for uniform, a float (probability
             of the second arm) for two treatments, or one weight per treatment.
-        intercept: Add an intercept term to covariates.
+        intercept: Add an intercept term to the output features.
         phi: Robustness (1 = full balance, 0 = pure randomisation).
         initial_N: Initial walk horizon.  The walk doubles its horizon when
             exhausted; a larger start gives tighter bounds from the first
@@ -157,7 +157,7 @@ class BWDParams(ModelParams):
     initial_N: int = Field(default=128, ge=1)
 
 
-class BWDModel(CovariateModel, AssignmentTimeModel):
+class BWDModel(FeatureModel, AssignmentTimeModel):
     """Covariate-adaptive assignment via the Balancing Walk Design.
 
     ``compute_treatment_probs`` is read-only; ``assign_treatment`` samples
@@ -224,21 +224,21 @@ class BWDModel(CovariateModel, AssignmentTimeModel):
 
     # ── Model interface ──────────────────────────────────────────
 
-    def compute_treatment_probs(self, processed_covariates: Covariates) -> dict[str, float]:
+    def compute_treatment_probs(self, features: Features) -> dict[str, float]:
         K = len(self.treatment_labels)
         probs = [0.0] * K
-        self._accumulate_probs(0, processed_covariates, 1.0, probs)
+        self._accumulate_probs(0, features, 1.0, probs)
         total = sum(probs)
         probs = [p / total for p in probs] if total > 0 else [1.0 / K] * K
         return dict(zip(self.treatment_labels, probs, strict=True))
 
-    def assign_treatment(self, covariates: Covariates) -> AssignmentResult:
+    def assign_treatment(self, features: Features) -> AssignmentResult:
         """Walk the tree, letting each walker sample its direction and advance."""
-        self.last_assignment_probs = self.compute_treatment_probs(covariates)
+        self.last_assignment_probs = self.compute_treatment_probs(features)
         cur = 0
         node = self._nodes[cur]
         while isinstance(node, _Walker):
-            cur = _right(cur) if node.step(covariates, self._rng.random()) else _left(cur)
+            cur = _right(cur) if node.step(features, self._rng.random()) else _left(cur)
             node = self._nodes[cur]
         self.metadata.n_training_samples += 1
         return DiscreteAssignment(label=self.treatment_labels[node])
@@ -246,7 +246,7 @@ class BWDModel(CovariateModel, AssignmentTimeModel):
     def absorb(self, observations: Sequence[Observation]) -> None:
         """Advance the walk by forcing the recorded treatments, in order."""
         for obs in observations:
-            self._walk_path(0, obs.covariates, self._label_index(obs.treatment))
+            self._walk_path(0, obs.features, self._label_index(obs.treatment))
         self.metadata.n_training_samples += len(observations)
 
     # ── Serialization ────────────────────────────────────────────

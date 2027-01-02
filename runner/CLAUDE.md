@@ -13,7 +13,8 @@ from the config's `updates:` block → full or incremental update) and the refre
 loop (loads newer versions recorded by other processes). On shutdown it saves
 the preprocessor state.
 
-Endpoints: `POST /assign`, `POST /submit-covariates` (202),
+Endpoints: `POST /assign`, `POST /submit-features` (202; body
+`{participant_id, features}`, as for `/assign`; invalid raw features → 422 `invalid_features`),
 `GET /assign-treatment/{id}`, `GET /get-treatment/{id}`,
 `POST /submit-response` (204; write-once; server stamps `response_time`; identical
 retries are no-ops; 422 for observation-stream models), `POST /submit-observations`
